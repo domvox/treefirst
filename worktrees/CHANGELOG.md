@@ -1,0 +1,60 @@
+## [0.4.0]
+
+Needs Pi Roam 1.12.0. The first release of this fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT), as
+`domko.worktrees`. It reads nothing the original recorded and takes over none of its
+worktrees.
+
+### Added
+
+- A gate on every tool call of a session's agents (subagents and code mode too): where the place switch is on, `bash`,
+  `write` and `edit` run only in a worktree git says is the session's own, on the machine the call runs on; every other
+  tool that may change something is blocked.
+- Create and Attach in the Worktree pane, for a person with Configure. Each worktree is locked in git and names its
+  session; none is taken over.
+- An orchestrator, off by default: one session of a project starts up to 8 workers, each a session with a worktree of
+  its own, and reads what they did. A task is sent only once the worker's own gate answers.
+- Pull requests on GitHub and Forgejo in the pane: how the branch stands, checks, reviews and the commit they are of. A
+  person sends a draft after a question that names commit, branch and place; nothing is forced or merged, and one that may
+  have been opened is not asked for twice.
+- Other open worktrees that change the same files in their commits.
+- Go on later: how the worktree stood, with a note, as a text for a fresh context of the same session.
+- Clean up worktrees…: a person removes one after a look at what goes, never forced. The branch stays.
+
+### Changed
+
+- git 2.33 or newer is needed.
+- Runs on the public Pi Roam (`@earendil-works/pi-roam`), its dependencies pinned to npm.
+
+### Removed
+
+- The automatic worktree at a session's start: a plugin can't guarantee it (`README.md`, "No automatic mode").
+- The agents' `checkout`, and Forget in the list of worktrees.
+
+# Before the fork
+
+What follows is of `atlas.worktrees`, by its author.
+
+## [0.1.1]
+
+### Fixed
+
+- A connection to an SSH host that broke while git made a worktree left that worktree and its branch behind, in no list.
+  They are now taken back, by the session itself when the host is back within about half a minute, else by the next
+  worktree made in that repository. One that someone has worked in since is kept and listed.
+- After such a break the session stayed in the project's folder. Its worktree is now made again.
+- The time bounds on git were 1000 times too long, so a remote that hung held a session's first request for hours. A
+  fetch now ends after 30 seconds, and the worktree starts at the local default branch.
+
+## [0.1.0]
+
+### Added
+
+- A switch per place, off by default: each new session there gets a git worktree on a new branch, beside the project's
+  repository, before its agent's first turn, and works there.
+- Worktree pane and chip in a session: the branch, what it was made from and the folder, or why there is none; and a
+  start on an existing branch or pull request.
+- The list of worktrees made at a place, with their session and state on disk; Remove (never forced, never by itself)
+  and Forget.
+- Agent tools `atlas__worktrees__tools__info` and `__checkout`, each with its switch under Settings → Agent tools →
+  Worktree tools.
+- The store (tables `worktrees` and `starts`, version 1).

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="358" viewBox="0 0 1100 358" role="img" aria-labelledby="title summary">
+  <title id="title">From a session to a pull request</title>
+  <desc id="summary">The plugin checks the worktree before an edit. You confirm a push and pull request. The pane reads checks and reviews when agents finish, when you return after a minute or more, or on Refresh.</desc>
+  <rect width="1100" height="358" fill="#f0f5f4"/>
+  <g font-family='-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif' fill="#142e35">
+    <g text-anchor="middle" font-size="43" font-weight="600">
+      <text x="152" y="80">Session</text>
+      <text x="544" y="80">Worktree</text>
+      <text x="916" y="80">Pull request</text>
+    </g>
+    <g fill="none" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M152 135 H493 M477 119 L493 135 477 151" stroke="#087565"/>
+      <path d="M544 135 H865 M849 119 L865 135 849 151" stroke="#a45719"/>
+      <path d="M916 135 V240 Q916 282 874 282 H775 M308 282 H194 Q152 282 152 240 V186 M136 202 L152 186 168 202" stroke="#3c5faa"/>
+      <g fill="#f0f5f4">
+        <circle cx="152" cy="135" r="20" stroke="#087565"/>
+        <circle cx="544" cy="135" r="20" stroke="#a45719"/>
+        <circle cx="916" cy="135" r="20" stroke="#3c5faa"/>
+      </g>
+    </g>
+    <circle cx="152" cy="135" r="9" fill="#087565"/>
+    <circle cx="544" cy="135" r="9" fill="#a45719"/>
+    <circle cx="916" cy="135" r="9" fill="#3c5faa"/>
+    <g font-size="32" text-anchor="middle" font-weight="500" fill="#38535e">
+      <text x="343" y="197">Worktree check</text>
+      <text x="730" y="197">You confirm</text>
+      <text x="542" y="294">Checks and reviews</text>
+    </g>
+  </g>
+</svg>

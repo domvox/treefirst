@@ -1,0 +1,46 @@
+# Treefirst security
+
+The plugin helps prevent accidental edits in the wrong checkout. **Worktrees are not a sandbox.**
+A command can leave its starting folder and act with your operating system permissions.
+
+## Reporting
+
+On this repository’s GitHub page, open **Security → Report a vulnerability**. Include the plugin and Pi Roam versions, the operating system and steps to reproduce the issue in a test repository. Omit credentials, private code and personal data. Please keep vulnerability reports out of public issues.
+
+## Limits
+
+- **Shell commands can reach anything.** `bash` starts in the worktree, but a command may name any path, use the network, run `git push`, or call `gh` or `tea`, all without the plugin’s question.
+- **Reading is not restricted.** Agents can read files outside the worktree, secrets included.
+- **Worktrees share Git data** including branches, tags, the stash, configuration and remotes. Filters named by the repository (LFS, for example) still run. Turning hooks off is a setting a command can undo.
+- **Ports, databases, caches and services are shared.** A session’s subagents share its worktree.
+- **Other tools.** While a worktree is required, the plugin blocks agents from using MCP tools, typing in terminals or running unrecognized tools, even inside their own worktree.
+- **Outside the checks.** The plugin does not check your own terminal, the Files pane or MCP servers started outside a tool call. Another plugin’s hook may change a call after this one looked at it.
+- **A plugin that is off or removed guards nothing.** “Disable here” on the switch instead blocks `bash`, `write`, `edit` and whatever else may change something. Reading, drafts and calls to subagents and workers still run, and those are held to the same rule.
+- **Pi Roam updates itself.** If the plugin can’t be loaded on the new version, Pi starts without it. [Check the switch](INSTALL.md#after-pi-roam-updates) after every update.
+- **Races remain** between a check and a write, removal or change in permissions. An ignored file written at the moment of removal is deleted.
+- **The pane shows the last status it read.** It reads again when the session’s agents stop, or when you return to the window after a minute or more. Use **Refresh** for other changes, including those in another session.
+- **If the forge cannot say whether a pull request exists**, the pane blocks sending. A draft can stay visible with its send action disabled.
+- **If the reply to a pull request is lost**, check the forge directly, and leave the question open if you are unsure. The server blocks a second opening until the first is settled. After two minutes, a mistaken **There is none** while the forge still hides the request can allow a later, separately confirmed send to ask for a duplicate.
+
+## Less common cases
+
+- **If the machine drops right after a pull request was opened**, the answer waits for each save of that draft still on its way, up to about 30 seconds each. The pull request is opened once.
+- **Drafts.** What you type is saved when you press **Review and send…**. Before that a reload loses it, also while sending is blocked. If you edit one draft in two windows, the one saved last stays. Keep a copy of a long text. A draft whose save fails after a discard and a return to the pane can be lost, and an agent’s slow proposal can appear after a discard.
+- **“Go on later”** does not compare files git ignores.
+- **After a crash**, commands already started may still run and commit. Stop them before you go on.
+- **Disks.** On Linux, a copy of a repository under an unmounted disk’s folder is taken for the repository.
+- **SSH.** Where your SSH configuration redirects a host name is not checked.
+- Windows hosts are not supported.
+
+## From the session to the forge
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg">
+  <img src="images/architecture-light.svg" alt="The plugin checks the worktree before an edit. You confirm the push and pull request. The pane reads checks and reviews from the forge.">
+</picture>
+
+## Data and network
+
+- The plugin keeps no token. `gh` and `tea` use their own sign-ins on the session’s machine.
+- It talks to the git remote (fetch, and push after confirmation) and, for pull requests, to the forge.
+- Pi stores folder names, branches, drafts and notes. Keep passwords out of notes. **Go on later** stores a checksum of uncommitted changes, not copies of the files.

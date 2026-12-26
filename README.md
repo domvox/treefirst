@@ -1,0 +1,68 @@
+# Treefirst · Git worktrees for Pi Roam
+
+Treefirst gives each worker its own Git worktree and asks before it pushes.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/hero-dark.svg">
+  <img src="images/hero-light.svg" alt="Treefirst in a sample repository. Cart, Discount and Notes each made a commit on a separate branch. Main stayed at 87f2d97.">
+</picture>
+
+**Never merges. Not a sandbox.** With the project switch on, the plugin blocks an agent’s `write`, `edit` and `bash` until the session has its own worktree. A shell can still write elsewhere or push. Even in a worktree, agents cannot use MCP tools, open or type in terminals, or call [tools outside the allowed list](worktrees/README.md#what-the-gate-does).
+
+The pane shows its **last reading**. Use **Refresh** for changes elsewhere. If Pi loses the reply when opening a pull request, check GitHub or Forgejo before you answer the prompt. A Pi update can leave the plugin unloaded and agents unrestricted. [Read the limits](SECURITY.md).
+
+<p align="center">
+  <a href="demo/treefirst-x.mp4"><img width="520" src="images/poster.png" alt="Open the 39-second silent demo. The pane flags a shared file, then asks before opening a pull request. After a restart the same request is still open."></a>
+</p>
+
+The film and screenshots use a scripted model and forge in a made-up shop repository.
+
+## Try it in a test project
+
+In Pi the plugin is called **Worktrees** (ID `domko.worktrees`).
+
+Use **Pi Roam 1.12.0** on macOS or Linux with Git 2.33+ and Node.js 26.15.1+ (bundled with the desktop app). For pull requests, sign in with `gh` for github.com or `tea` for Forgejo on the machine running the session.
+
+1. [Clone or unpack the plugin](INSTALL.md#install). In **Plugins → Add plugin**, enter the full path of the folder containing `package.json` and `worktrees/`. Choose **Look up → Install**. Keep the folder in place.
+2. In your test project, open **Settings → Worktrees → Override here**. Check that **Agents need a worktree of their own** is on.
+3. [Try a blocked command](INSTALL.md#check-the-switch), then choose **+ → Worktree → Create worktree** in the session and try it again.
+
+## Work in parallel
+
+Turn on **This session may start workers** in the Worktree pane. One session can [start up to eight workers](worktrees/README.md#orchestrator). Each worker uses the model at your expense.
+
+Cart and Discount both changed `lib/prices.mjs`. **Same files** compares [committed changes](worktrees/README.md#same-files-in-two-worktrees) and flags a possible conflict.
+
+<p align="center">
+  <img width="365" src="images/workers.png" alt="Cart, Discount and Notes are all at work on different branches.">
+  <img width="365" src="images/same-files.png" alt="Cart’s pane flags the file lib/prices.mjs on Discount’s branch.">
+</p>
+
+## Review and send
+
+In the pane, choose **Prepare pull request…** and fill in the draft. **Review and send…** shows the destination, branch and commit. You confirm before the plugin pushes or opens a [pull request](worktrees/README.md#pull-request).
+
+<p align="center">
+  <img width="400" src="images/confirmation.png" alt="Push and open would send Cart’s commit 6cf7b7db and open a pull request into main in the example shop.">
+</p>
+
+**Approved** applies only to the reviewed commit. When Cart commits again, the pane shows **Out of date**.
+
+<p align="center">
+  <img width="365" src="images/approved.png" alt="The review matches the latest commit, 6cf7b7db.">
+  <img width="365" src="images/out-of-date.png" alt="The approval is out of date. The new commit is c737a098.">
+</p>
+
+[Go on later](worktrees/README.md#go-on-later) saves the worktree state and a note for a fresh context in the same session.
+
+## What was tested
+
+On macOS, version 0.4.0 passed 310 server tests and 105 Chromium page tests. On Linux, 306 server tests passed, three were skipped and one SSH test failed. It passed on its own after we set a Git name and email address.
+
+Separate runs used real GitHub and Forgejo with a scripted model, and real GPT-6.3 Astra with a scripted forge. No run paired a real model with a real forge. [Test details and gaps](TESTED.md)
+
+## Origin and license
+
+A modified fork of Pepijn Senders’ [`atlas.worktrees` 0.1.1](https://github.com/PepijnSenders/pi-roam-plugins/tree/9fe38debd781c480f26e82edeb9c0afe678f204c). Pepijn Senders does not maintain or endorse this fork. It is independent of Earendil, the makers of Pi Roam.
+
+[MIT license](LICENSE) · [Reference](worktrees/README.md) · [Changes](worktrees/CHANGELOG.md) · [Run the checks](CONTRIBUTING.md)

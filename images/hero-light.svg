@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="380" viewBox="0 0 1100 380" role="img" aria-labelledby="title summary">
+  <title id="title">Treefirst · Three workers in separate worktrees</title>
+  <desc id="summary">In this example main stayed at 87f2d97. Cart, Discount and Notes each committed on a separate branch.</desc>
+  <rect width="1100" height="380" fill="#f0f5f4"/>
+  <g font-family='-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif' fill="#132f36">
+    <text x="54" y="62" font-size="44" font-weight="650">Treefirst</text>
+    <text x="1045" y="60" font-size="32" fill="#38535e" text-anchor="end">Git worktrees for Pi Roam</text>
+    <g transform="translate(0 74)">
+    <text x="54" y="106" font-size="29" fill="#38535e">Unchanged in this run</text>
+    <text x="54" y="170" font-size="56" font-weight="600">main</text>
+    <text x="54" y="224" font-size="37" fill="#38535e" font-family="ui-monospace,Menlo,Consolas,monospace">87f2d97</text>
+    <g fill="none" stroke-width="7">
+      <path d="M288 153 H316 C410 153 416 60 510 60 H562" stroke="#087565"/>
+      <path d="M288 153 H316 C410 153 416 246 510 246 H562" stroke="#3c5faa"/>
+      <path d="M288 153 H562" stroke="#a45719"/>
+      <circle cx="288" cy="153" r="18" stroke="#132f36" fill="#f0f5f4"/>
+    </g>
+    <g transform="translate(562 60)">
+      <circle r="19" fill="#f0f5f4" stroke-width="6" stroke="#087565"/>
+      <circle r="10" fill="#087565"/>
+      <text x="54" y="16" font-size="47" font-weight="600">Cart</text>
+      <text x="482" y="13" text-anchor="end" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="37" fill="#38535e">6cf7b7d</text>
+    </g>
+    <g transform="translate(562 153)">
+      <circle r="19" fill="#f0f5f4" stroke-width="6" stroke="#a45719"/>
+      <circle r="10" fill="#a45719"/>
+      <text x="54" y="16" font-size="47" font-weight="600">Discount</text>
+      <text x="482" y="13" text-anchor="end" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="37" fill="#38535e">507aede</text>
+    </g>
+    <g transform="translate(562 246)">
+      <circle r="19" fill="#f0f5f4" stroke-width="6" stroke="#3c5faa"/>
+      <circle r="10" fill="#3c5faa"/>
+      <text x="54" y="16" font-size="47" font-weight="600">Notes</text>
+      <text x="482" y="13" text-anchor="end" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="37" fill="#38535e">6242ae0</text>
+    </g>
+    </g>
+  </g>
+</svg>

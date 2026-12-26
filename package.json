@@ -1,0 +1,14 @@
+{
+	"name": "treefirst",
+	"version": "0.4.0",
+	"private": true,
+	"description": "Treefirst gives each worker its own Git worktree in Pi Roam and asks before it pushes.",
+	"license": "MIT",
+	"type": "module",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "1.12.0"
+	},
+	"chord": {
+		"plugins": ["worktrees"]
+	}
+}
