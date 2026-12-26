@@ -5,6 +5,7 @@ Try the plugin in a disposable Git project first. Read the [limits](SECURITY.md)
 ## Requirements
 
 - Pi Roam 1.12.0 and Node.js 26.15.1 or later. The desktop app includes Node.js.
+- To install from the repository’s HTTPS address, npm on the PATH of the machine running Pi Roam. The desktop app does not include npm. Check with `npm --version`.
 - macOS or Linux with Git 2.33 or later and a POSIX shell on each machine that runs sessions. Removing a worktree on macOS also needs the system’s `lsof`.
 - For pull requests, sign in on the session’s machine with `gh` for github.com or `tea` for Forgejo.
 - Remove the original `atlas.worktrees` first. In the 26 December 2026 test, version 0.1.1 did not load on Pi Roam 1.12.0. This fork does not take over its records or worktrees.
@@ -26,9 +27,15 @@ Alternatively, download the source archive for **v0.4.0** from **Releases** and 
 
 Pi Roam 1.12.0 also accepts a Git repository’s HTTPS address directly in **Add plugin**. Without a tag or commit, Pi follows the default branch. Use the release archive for a fixed version.
 
-We have not yet tried installing Treefirst directly from this repository’s HTTPS address.
+With the `pi-roam` command, leave Pi running, enter the line below and confirm the preview:
 
-If you have the `pi-roam` command, you can install from the root folder instead. Leave Pi running.
+```sh
+pi-roam plugin install https://github.com/domvox/treefirst
+```
+
+Pi runs `npm install` for every install from an address. If it says “installing its dependencies failed”, check that npm is on the PATH. We [tested both ways](TESTED.md) with npm available, on a copy of the desktop runtime. We have not checked whether the native macOS app finds npm on your PATH.
+
+To install the folder with the `pi-roam` command instead, run this in the root folder. Leave Pi running.
 
 ```sh
 pi-roam plugin install "$PWD" --yes

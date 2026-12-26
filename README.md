@@ -21,7 +21,7 @@ The film and screenshots use a scripted model and forge in a made-up shop reposi
 
 In Pi the plugin is called **Worktrees** (ID `domko.worktrees`).
 
-Use **Pi Roam 1.12.0** on macOS or Linux with Git 2.33+ and Node.js 26.15.1+ (bundled with the desktop app). For pull requests, sign in with `gh` for github.com or `tea` for Forgejo on the machine running the session.
+Use **Pi Roam 1.12.0** on macOS or Linux with Git 2.33+ and Node.js 26.15.1+ (bundled with the desktop app). To install from the repository’s address you also need [npm on your PATH](INSTALL.md#requirements). For pull requests, sign in with `gh` for github.com or `tea` for Forgejo on the machine running the session.
 
 1. [Clone or unpack the plugin](INSTALL.md#install). In **Plugins → Add plugin**, enter the full path of the folder containing `package.json` and `worktrees/`. Choose **Look up → Install**. Keep the folder in place.
 2. In your test project, open **Settings → Worktrees → Override here**. Check that **Agents need a worktree of their own** is on.
