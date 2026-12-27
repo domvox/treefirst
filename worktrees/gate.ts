@@ -43,7 +43,7 @@ export const FREE: ReadonlySet<string> = new Set([
 	"pi__docs__tools__list",
 	"pi__docs__tools__read",
 	// A question to people of the session, its state, and taking it back: text in Pi. Not the rest of that namespace:
-	// `ask_elevation` asks for rights, `request` for a thing.
+	// `ask_elevation` asks for rights, `request` for a thing. `withdraw` closes one of those, too, if still open.
 	"pi__things__workspace__ask",
 	"pi__things__workspace__requests",
 	"pi__things__workspace__withdraw",

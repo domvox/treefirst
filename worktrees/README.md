@@ -42,7 +42,8 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
 A question needs no worktree. It waits in the Inbox of the people who may answer, and the answer goes back to the agent
 that asked. An answer gives no rights and lifts no block. The agent writes the question, its choices and its reason, and
 can put any text there: read it as the agent's word, not as Pi's or this plugin's. `requests` and `withdraw` reach what
-this session's agents asked for, not other sessions'.
+this session's agents asked for, not other sessions'. `withdraw` also closes a request for rights or for a thing that the
+session left open earlier. It only takes back: it approves nothing.
 
 Verified means, asked of git at each call: the folder is there; it is a linked worktree, not the main checkout; it is
 the one made for this very session, as git recorded when it made it, of the same repository; and it is on its own branch
