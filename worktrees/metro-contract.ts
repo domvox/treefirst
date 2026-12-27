@@ -44,7 +44,9 @@ export type StationName = Static<typeof StationName>;
 /**
  * Why something is not known: the person lacks Configure on the session's agents or Use on its machine (`noRight`), the
  * machine did not answer, git can't say, origin's default branch is not known here, a pull request was asked for and the
- * forge does not show it, the worktree changed while it was read, or what the forge or its command said.
+ * forge does not show it, several pull requests of the branch matter (more than one is open, or one is and another one is
+ * of this very commit), of which nothing more is said, the worktree changed while it was read, or what the forge or its
+ * command said.
  */
 export const NOT_KNOWN = [
 	"noRight",
@@ -53,6 +55,7 @@ export const NOT_KNOWN = [
 	"noBase",
 	"openingUnclear",
 	"openingUnseen",
+	"severalPulls",
 	"moved",
 	...FORGE_REASONS,
 ] as const;
@@ -106,7 +109,10 @@ export type PullFact = Static<typeof PullFact>;
 
 const CHECKS = { commit: Commit, passed: Count, failed: Count, pending: Count };
 
-/** Why something said earlier no longer counts: of another commit, or files here are not committed. */
+/**
+ * Why something said earlier no longer counts: it is of another commit than the one here, older or newer, which is not
+ * known; or files here are not committed; or the forge itself holds it for out of date.
+ */
 export const OldWhy = oneOf("commit", "uncommitted", "forge");
 export type OldWhy = Static<typeof OldWhy>;
 
@@ -145,7 +151,7 @@ export const ReviewFact = union([
 ]);
 export type ReviewFact = Static<typeof ReviewFact>;
 
-/** Whether the branch is merged. `old`: it was, and there are commits here since. */
+/** Whether the branch is merged: this very commit, with nothing uncommitted. `old`: it was, and more is here than that. */
 export const MergedFact = union([
 	NotYet,
 	Reading,
