@@ -13,7 +13,7 @@ const given = process.argv.slice(2);
 await copyPlugin();
 try {
 	await mkdir(join(COPY, "test"));
-	const pages = (await readdir(HERE)).filter((name) => /\.(tsx|node\.ts)$/.test(name));
+	const pages = (await readdir(HERE)).filter((name) => /(\.(tsx|node\.ts)|-fixtures\.ts)$/.test(name));
 	for (const name of pages) await cp(join(HERE, name), join(COPY, "test", name));
 	const files = given.filter((each) => each.endsWith(".tsx"));
 	const child = spawn(
