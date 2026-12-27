@@ -7,121 +7,14 @@ import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import { checkValue } from "@earendil-works/pi-roam/v1";
 import type { WorktreeId } from "../contract.ts";
 import { addressOf } from "../forge.ts";
-import type { Checks, PullRequest, Sent } from "../lifecycle-contract.ts";
-import {
-	type Line,
-	MetroMap,
-	NOT_KNOWN,
-	type NotKnown,
-	type Stands,
-	type Stations,
-	type Wait,
-} from "../metro-contract.ts";
-import {
-	type End,
-	type ForgeRead,
-	type ForgeReading,
-	type GitRead,
-	type GitReading,
-	type LineFacts,
-	lineOf,
-	mapOf,
-	notKnown,
-	sharedOf,
-} from "../metro-lines.ts";
+import { type Line, MetroMap, NOT_KNOWN, type Stations, type Wait } from "../metro-contract.ts";
+import { type End, type ForgeRead, type LineFacts, lineOf, mapOf, notKnown, sharedOf } from "../metro-lines.ts";
 import type { Review } from "../readiness-contract.ts";
+import { factsOf, forgeOf, gitOf, pullOf, type Reads, reviewOf, type Says } from "./metro-facts.ts";
 import { AT, BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
 
 const commit = (short: string) => short.padEnd(40, "0");
 const [HERE, OTHER] = [commit("aa"), commit("bb")];
-
-const ORIGIN = addressOf("https://git.example.test/acme/shop.git")!;
-type Reads = Partial<Omit<GitRead, "kind">>;
-/** What git read: at commit `at`, a count of nothing new unless a test says otherwise. */
-const gitOf = (at: string, more: Reads = {}): GitRead => ({
-	kind: "read",
-	commit: at,
-	uncommitted: 0,
-	at: AT,
-	base: commit("ba5e"),
-	count: 0,
-	origin: ORIGIN,
-	...more,
-});
-/** What the forge said of the one pull request there is, each part of the commit it has unless a test says of which. */
-type Says = Partial<Pick<ForgeRead, "at" | "host" | "whole">> & {
-	readonly about?: string;
-	readonly uncommitted?: number;
-	readonly pull?: PullRequest | Sent | NotKnown | null;
-	readonly stands?: Stands | NotKnown;
-	readonly checks?: Checks | NotKnown | null;
-	readonly checked?: string;
-	readonly reviews?: { readonly commit: string; readonly reviews: readonly Review[] } | NotKnown | null;
-};
-function forgeOf(commitThen: string, says: Says = {}): ForgeRead {
-	const {
-		about = commitThen,
-		uncommitted = 0,
-		pull = null,
-		stands = "same",
-		checks = null,
-		checked,
-		reviews = null,
-	} = says;
-	const of = pull !== null && "number" in pull ? pull.commit : "";
-	return {
-		kind: "read",
-		at: says.at ?? AT,
-		of: gitOf(about, { uncommitted }),
-		host: says.host ?? "git.example.test",
-		pulls: pull === null ? [] : "number" in pull ? [pull] : pull,
-		stands: of === "" ? [] : [{ of, said: stands }],
-		checks: checks === null ? null : { of: checked ?? of, said: checks },
-		reviews:
-			reviews === null
-				? null
-				: "kind" in reviews
-					? { of, said: reviews }
-					: { of: reviews.commit, said: reviews.reviews },
-		whole: says.whole ?? true,
-	};
-}
-const pullOf = (number: number, title: string, at: string, more: Partial<PullRequest> = {}): PullRequest => ({
-	number,
-	title,
-	state: "open",
-	url: `https://git.example.test/acme/shop/pulls/${number}`,
-	commit: at,
-	base: "main",
-	...more,
-});
-const reviewOf = (at: string, more: Partial<Review> = {}): Review => ({
-	by: "recenzent",
-	said: "approved",
-	commit: at,
-	whose: "other",
-	stale: false,
-	...more,
-});
-const factsOf = (n: number, git: GitReading, forge: ForgeReading, more: Partial<LineFacts> = {}): LineFacts => ({
-	session: `s${n}` as SessionId,
-	name: `Line ${n}`,
-	worktree: `w${n}` as WorktreeId,
-	branch: `pi/${n}`,
-	worker: true,
-	createdAt: n,
-	agent: "idle",
-	may: true,
-	git,
-	forge,
-	parted: false,
-	settled: true,
-	draft: "",
-	asks: [],
-	shared: { kind: "read", with: [], unread: 0 },
-	busy: false,
-	...more,
-});
 
 /** What the reader and Pi have to say for the mockup's six lines. */
 function mockup(): LineFacts[] {
