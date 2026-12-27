@@ -1,3 +1,11 @@
+## [Unreleased]
+
+### Added
+
+- Where a worktree is needed, agents may ask people of their session a question, see how it stands and take it back
+  (`ask`, `requests` and `withdraw` of `pi__things__workspace`), with or without a worktree. Asking for rights
+  (`ask_elevation`) or for a thing, and the rest of that namespace, stay blocked.
+
 ## [0.4.0]
 
 Needs Pi Roam 1.12.0. The first release of this fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT), as

@@ -42,6 +42,11 @@ export const FREE: ReadonlySet<string> = new Set([
 	"domko__worktrees__workers__list",
 	"pi__docs__tools__list",
 	"pi__docs__tools__read",
+	// A question to people of the session, its state, and taking it back: text in Pi. Not the rest of that namespace:
+	// `ask_elevation` asks for rights, `request` for a thing. `withdraw` closes one of those, too, if still open.
+	"pi__things__workspace__ask",
+	"pi__things__workspace__requests",
+	"pi__things__workspace__withdraw",
 	// A subagent's own calls are gated as the main agent's are.
 	"pi__subagents__tools__spawn",
 	"pi__subagents__tools__send",

@@ -1,17 +1,32 @@
 // The gate's parts by themselves: the check a pinned `bash` makes in its own shell (run by a real one), where a `write`
-// or `edit` may go, and how the switch is read. The gate whole, on a real server: `server.test.ts`.
+// or `edit` may go, and how the switch is read; and, on a real server, the questions agents may ask people through it.
+// The rest of the gate whole, on a real server: `server.test.ts`.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
-import { constant, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import {
+	constant,
+	BACKGROUND_CONTEXT as context,
+	idOf,
+	Request,
+	RequestInbox,
+	ThingsList,
+	until,
+} from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { CompatibleKind } from "@earendil-works/pi-roam/v1/providers";
+import { type ExecutionEnv, Things } from "@earendil-works/pi-roam/v1/server";
+import { type TestHarness, within } from "@earendil-works/pi-roam/v1/testing";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import { FREE, guarded, nearestOf, neededBy, placedIn } from "../gate.ts";
-import { git, type Repositories, repositories } from "./repositories.ts";
+import { orchestration, started } from "./orchestration.ts";
+import { git, mainState, type Repositories, repositories } from "./repositories.ts";
+import { standIn } from "./stand-in.ts";
+import { assertBlocked, call, calls, type World, world } from "./world.ts";
 
 let at: Repositories;
 let env: ExecutionEnv;
@@ -131,4 +146,142 @@ it("takes the switch nearest the session, whatever order they come in", () => {
 it("frees no tool that runs or changes something where the agents work", () => {
 	const names = [...FREE].filter((name) => /bash|write|edit|open|exec|install|switch|mcp|apply/.test(name));
 	assert.deepEqual(names, []);
+});
+
+/** The namespace of Pi's tools for places and things, and the three of it that are free. */
+const PLACES = "pi__things__workspace__";
+const [ASK, REQUESTS, WITHDRAW] = [`${PLACES}ask`, `${PLACES}requests`, `${PLACES}withdraw`];
+
+it("frees three tools for places and things: ask a question, read one's own, withdraw one", () => {
+	assert.deepEqual([...FREE].filter((name) => name.startsWith(PLACES)).sort(), [ASK, REQUESTS, WITHDRAW]);
+});
+
+describe("a question to a person", () => {
+	const QUESTION = "Which currency do prices use?";
+	let w: World;
+	let model: ModelChoice;
+	let models: Awaited<ReturnType<typeof standIn>>;
+	let main: readonly string[];
+	before(async () => {
+		models = await standIn("", [
+			"codemode",
+			{ code: `return await tools.${ASK}({ question: "${QUESTION}", why: "The task names none." });` },
+		]);
+		w = await world({ dataDir: models.dataDir });
+		main = mainState(w.at.shop);
+		const pi = await w.t.host.root(async (root) => (await root.get(Things, {})).pi({}, root), context);
+		const provider = await w.as(async (ctx) => {
+			const list = await ctx.get(ThingsList, { workspace: pi, kind: CompatibleKind.name, from: "" });
+			const { rows } = await until(list.list, (each) => each.rows.length > 0, within("the stand-in", ctx));
+			return idOf(CompatibleKind, rows[0]!)!;
+		});
+		model = { provider, model: "stand-in", thinking: "off" } as unknown as ModelChoice;
+	});
+	after(async () => {
+		await w?.close();
+		models?.close();
+	});
+	afterEach(() => {
+		assert.deepEqual(mainState(w.at.shop), main, "the main checkout is untouched");
+		assert.deepEqual(w.t.errors, []);
+	});
+
+	/** What the owner may answer now in their Inbox of session `session`'s, whatever its type. */
+	const waiting = (session: string) =>
+		w.as(async (ctx) => {
+			const { rows } = await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 100 }, ctx);
+			return rows.filter((row) => row.conversation?.session === session);
+		});
+	const questions = async (session: string) => (await waiting(session)).map((row) => row.description);
+	/** What the script `code` of `h`'s agent returned: agents reach these tools by code mode only. */
+	const script = async (h: TestHarness, code: string) => {
+		const { text } = await call(h, "codemode", { code: `return JSON.stringify(await (async () => { ${code} })());` });
+		assert.match(text, /\{.*\}/, text);
+		return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+	};
+	/** That `h`'s agents can change nothing, for `why`. */
+	const held = async (h: TestHarness, why: RegExp) => {
+		for (const result of await calls(h, [
+			["bash", { command: "echo x > marker" }],
+			["write", { path: "marker", content: "x" }],
+			["edit", { path: "readme", edits: [{ oldText: "readme", newText: "x" }] }],
+		]))
+			assertBlocked(result, why);
+	};
+
+	it("of an orchestrator's worker reaches the one who may answer, and the answer the worker", async () => {
+		const o = orchestration(() => w);
+		const h = await o.orchestrator(await o.project("Asks", model));
+		const { session } = started(await o.start(h, "a"));
+		await o.read(h, "a");
+		const [asked] = await waiting(session);
+		assert.deepEqual([asked?.description, asked?.why], [QUESTION, "The task names none."]);
+		const answer = "Zloty, in grosze";
+		assert.equal(
+			models.asked.some(({ text }) => text.includes(answer)),
+			false,
+		);
+		await w.as(async (ctx) =>
+			(await ctx.get(Request, { request: asked!.request })).answer!({ answer: { text: answer } }, ctx),
+		);
+		const told = () => models.asked.some(({ text }) => text.includes(answer) && text.includes(asked!.request));
+		for (let tries = 0; tries < 400 && !told(); tries++) await new Promise((next) => setTimeout(next, 50));
+		assert.ok(told(), "the worker's model got the answer to that question");
+	});
+
+	it("is asked, read and withdrawn without a worktree, where still nothing can be written", async () => {
+		const h = await w.session();
+		const { request } = await script(h, `return await tools.${ASK}({ question: "${QUESTION}" });`);
+		assert.deepEqual(await questions(h.session), [QUESTION]);
+		const { rows } = await script(h, `return await tools.${REQUESTS}({});`);
+		assert.deepEqual(
+			rows.map((row: { request: string; status: string }) => [row.request, row.status]),
+			[[request, "open"]],
+		);
+		const withdrawn = await script(h, `return await tools.${WITHDRAW}({ request: "${request}" });`);
+		assert.deepEqual(withdrawn, { request, status: "closed" });
+		assert.deepEqual(await questions(h.session), []);
+		await held(h, /is not a worktree made for this session/);
+	});
+
+	/** That other tools of the namespace, called as they would work, are blocked for `why` (`NAME`: the tool's). */
+	const othersBlocked = async (h: TestHarness, why: string) => {
+		const at = { workspace: h.session };
+		const args: Record<string, object> = {
+			ask_elevation: { ...at, why: "To change more." },
+			drop_elevation: at,
+			request: { kind: CompatibleKind.name, why: "To use another model." },
+			request_schema: { kind: CompatibleKind.name },
+			set_role: { ...at, party: { kind: "person", person: w.owner.person }, role: "viewer" },
+			make_group: { name: "Ours" },
+			rename: { name: "Renamed" },
+			move: { ...at, to: h.session },
+			archive: at,
+			remove: at,
+			things: {},
+			workspaces: {},
+		};
+		const said = await script(
+			h,
+			`const said = ([name, args]) => tools["${PLACES}" + name](args).then(() => "RAN", (error) => String(error));
+return Object.fromEntries(await Promise.all(Object.entries(${JSON.stringify(args)}).map(async (each) => [each[0], await said(each)])));`,
+		);
+		for (const name of Object.keys(args))
+			assert.match(said[name], new RegExp(`nothing was run.*${why.replace("NAME", PLACES + name)}`), name);
+	};
+
+	it("is all that is free of its namespace: asking for rights or a thing, making and changing are blocked", async () => {
+		const h = await w.session();
+		await othersBlocked(h, "NAME can't be held to a worktree");
+		assert.deepEqual(await waiting(h.session), [], "no one was asked for anything");
+	});
+
+	it("is asked where the switch is disabled too, and all else that was blocked there stays blocked", async () => {
+		const h = await w.session();
+		await w.moveTo(await w.project("Disabled", { on: undefined }), h);
+		await script(h, `return await tools.${ASK}({ question: "${QUESTION}" });`);
+		assert.deepEqual(await questions(h.session), [QUESTION]);
+		await held(h, /switch of this place can't be read/);
+		await othersBlocked(h, "switch of this place can't be read");
+	});
 });

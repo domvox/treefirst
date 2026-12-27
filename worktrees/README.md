@@ -35,8 +35,15 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
 | `read`, `codemode`, `info`, the docs tools, the subagent tools, a terminal's `list`, `read` and `capture` | run |
 | the orchestrator's `start`, `message`, `read` and `list` | run; the server refuses them without the role |
 | `domko__worktrees__drafts__propose` | runs; it only writes a draft in Pi |
+| `pi__things__workspace__ask`, `requests` and `withdraw`: ask people of the session a question, see how it stands, take it back | run |
 | `bash`, `write`, `edit` | run only in the session's own verified worktree |
-| everything else: opening or typing in terminals, MCP servers, making things, switching plugins, unknown tools | blocked |
+| everything else: opening or typing in terminals, MCP servers, asking for rights (`ask_elevation`) or for a thing (`request`), making, sharing or changing things, switching plugins, unknown tools | blocked |
+
+A question needs no worktree. It waits in the Inbox of the people who may answer, and the answer goes back to the agent
+that asked. An answer gives no rights and lifts no block. The agent writes the question, its choices and its reason, and
+can put any text there: read it as the agent's word, not as Pi's or this plugin's. `requests` and `withdraw` reach what
+this session's agents asked for, not other sessions'. `withdraw` also closes a request for rights or for a thing that the
+session left open earlier. It only takes back: it approves nothing.
 
 Verified means, asked of git at each call: the folder is there; it is a linked worktree, not the main checkout; it is
 the one made for this very session, as git recorded when it made it, of the same repository; and it is on its own branch
@@ -49,7 +56,7 @@ A session is never put back in the main checkout to go on.
 
 **Disable here** on the switch does not turn the gate off: agents then can't read it, and every call that
 needs it is blocked, `bash`, `write` and `edit` among them, each after waiting those 15 seconds. What the table's first
-three rows name still runs. To turn it off at a place, **Override here** and switch it off; while it is disabled
+four rows name still runs. To turn it off at a place, **Override here** and switch it off; while it is disabled
 there, first take that back (the project's settings → **Disabled here** → **Enable**).
 
 ## Create and Attach
