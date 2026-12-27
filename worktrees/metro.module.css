@@ -1,0 +1,2343 @@
+/* Metro (metro-map.tsx). Its ground, text, rules and focus are Pi's own tokens, so a person's theme holds here too. Only
+ * what a map needs beside them is Metro's: eight line colours, the yellow of what waits, and the red of what is to be
+ * fixed, each once, with a light and a dark value (at least 4.5:1 in both on Pi's canvas and on its surface, where a
+ * line's details stand, and under the letter on it: `test/metro-page.test.tsx` computes it).
+ * It follows its own width, never the window's: a narrow pane on a wide screen is narrow. Nothing here moves but one
+ * small pulse per working line and a moment when a mark changed, both by `transform` and `opacity` alone. */
+
+.metro {
+	--metro-line-1: light-dark(oklch(0.556 0.212 257), oklch(0.719 0.155 254));
+	--metro-line-2: light-dark(oklch(0.533 0.135 157), oklch(0.744 0.155 159));
+	--metro-line-3: light-dark(oklch(0.56 0.213 302), oklch(0.747 0.16 303));
+	--metro-line-4: light-dark(oklch(0.532 0.112 206), oklch(0.768 0.133 201));
+	--metro-line-5: light-dark(oklch(0.577 0.204 352), oklch(0.736 0.174 351));
+	--metro-line-6: light-dark(oklch(0.494 0.068 261), oklch(0.729 0.071 261));
+	--metro-line-7: light-dark(oklch(0.566 0.167 48), oklch(0.776 0.149 59));
+	--metro-line-8: light-dark(oklch(0.514 0.141 279), oklch(0.744 0.132 277));
+	--sun: oklch(0.872 0.176 91);
+	--night: oklch(0.195 0.012 260);
+	--ticket: light-dark(oklch(0.968 0.059 94), oklch(0.279 0.038 89));
+	--error: light-dark(oklch(0.551 0.206 25), oklch(0.739 0.161 25));
+
+	--paper: var(--semantic-color-background-canvas);
+	--inset: var(--semantic-color-background-surface);
+	--ink: var(--semantic-color-text-primary);
+	--muted: var(--semantic-color-text-secondary);
+	--line: var(--semantic-color-border-secondary);
+	--hollow: var(--semantic-color-border-primary);
+	--focus: var(--semantic-color-focus-ring);
+	--track: color-mix(in oklch, var(--ink) 22%, var(--paper));
+	--seam: color-mix(in oklch, var(--ink) 15%, var(--ticket));
+	--surface: var(--paper);
+
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--breathe: cubic-bezier(0.45, 0, 0.55, 1);
+
+	container: metro / inline-size;
+	flex: 1 0 auto;
+	inline-size: 100%;
+	min-inline-size: 0;
+	color: var(--ink);
+	font-family: var(--semantic-font-family-ui);
+	font-size: 1rem;
+	line-height: 1.4;
+	text-wrap: pretty;
+	overflow-wrap: break-word;
+}
+
+/* The side entry scrolls by itself, so the map's head stays at the pane's own edge; on a page of its own the page's main
+ * area scrolls, with an edge around it. */
+.pane {
+	block-size: 100%;
+	padding: var(--semantic-dimension-space-padding-medium);
+	overflow: auto;
+}
+
+.whole {
+	display: flex;
+	flex: 1 0 auto;
+}
+
+:where(.metro) :where(h1, h2, h3, p, ul, dl, dd) {
+	margin: 0;
+	padding: 0;
+}
+
+:where(.metro ul) {
+	list-style: none;
+}
+
+:where(.metro button) {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+:where(.metro a) {
+	color: inherit;
+	text-decoration: none;
+}
+
+:where(.metro button, .metro a):focus-visible {
+	outline: 3px solid var(--focus);
+	outline-offset: 2px;
+}
+
+:where(.metro svg) {
+	display: block;
+	flex: none;
+	inline-size: 1.2em;
+	block-size: 1.2em;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.page {
+	/* What it stands in has its own edge around it: only a wide page gets more. */
+	--edge: clamp(0rem, 4.1cqi - 1.75rem, 2.5rem);
+	--space: clamp(0.875rem, 0.44rem + 1.65cqi, 1.625rem);
+	--radius: 1rem;
+	display: grid;
+	gap: var(--space);
+	grid-template-columns: minmax(0, 1fr);
+	inline-size: min(100% - 2 * var(--edge), 74rem);
+	margin-inline: auto;
+	padding-block-end: var(--space);
+}
+
+/* The head */
+
+.mast,
+.brand,
+.tools {
+	display: flex;
+	align-items: center;
+	min-inline-size: 0;
+}
+
+.mast {
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.brand {
+	gap: 0.625rem;
+}
+
+.brand h1 {
+	flex: none;
+	font-size: clamp(1.375rem, 1.19rem + 0.8cqi, 1.75rem);
+	font-weight: 750;
+	line-height: 1.08;
+	letter-spacing: -0.035em;
+}
+
+.mark {
+	inline-size: 2.25rem;
+	block-size: 2.25rem;
+	stroke: var(--paper);
+	stroke-width: 3.7;
+}
+
+.mark rect {
+	fill: var(--ink);
+	stroke: none;
+}
+
+.mark circle {
+	fill: var(--ink);
+	stroke-width: 2;
+}
+
+.place {
+	min-inline-size: 0;
+	border-inline-start: 1px solid var(--track);
+	margin-inline-start: 0.375rem;
+	padding-inline-start: 1rem;
+	overflow: clip;
+	color: var(--muted);
+	font-size: 0.9375rem;
+	font-weight: 520;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tools {
+	flex: none;
+	gap: 0.5rem;
+}
+
+.read {
+	margin-inline-end: 0.375rem;
+	color: var(--muted);
+	font-size: 0.875rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.round {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: 2rem;
+	block-size: 2rem;
+	border-radius: 50%;
+	color: var(--muted);
+}
+
+.round {
+	border: 1px solid var(--line);
+	background: var(--paper);
+	text-align: center;
+}
+
+.round svg {
+	inline-size: 1rem;
+	block-size: 1rem;
+}
+
+.round[aria-busy="true"] {
+	color: var(--hollow);
+}
+
+.round:active,
+.ticket:active,
+.link:active,
+.meet:active,
+.shared:active {
+	opacity: 0.68;
+}
+
+/* What waits */
+
+.bang {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	inline-size: 1.75rem;
+	block-size: 1.75rem;
+	border-radius: 50%;
+	background: var(--sun);
+	color: var(--night);
+	font-size: 1.0625rem;
+	font-weight: 800;
+	line-height: 1;
+}
+
+/* More than one: how many, in one sign. */
+.bang[data-many] {
+	grid-auto-flow: column;
+	gap: 0.125rem;
+	inline-size: auto;
+	padding-inline: 0.5rem;
+	border-radius: 2rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.bang b {
+	font-size: 0.9375em;
+	font-weight: 700;
+}
+
+.notice {
+	display: grid;
+	grid-template-columns: minmax(12.5rem, 23%) minmax(0, 1fr);
+	border-radius: var(--radius);
+	background: var(--ticket);
+}
+
+.sum {
+	display: flex;
+	align-items: center;
+	gap: 0.875rem;
+	border-start-start-radius: inherit;
+	border-end-start-radius: inherit;
+	padding: 1rem var(--space);
+	background: var(--sun);
+	color: var(--night);
+}
+
+.sum h2 {
+	font-size: clamp(1.125rem, 0.75rem + 0.85cqi, 1.375rem);
+	font-weight: 730;
+	line-height: 1.14;
+	letter-spacing: -0.025em;
+	text-wrap: balance;
+}
+
+.sum p {
+	margin-block-start: 0.2rem;
+	font-size: 0.8125rem;
+	font-weight: 500;
+	line-height: 1.3;
+}
+
+.sum .bang {
+	inline-size: 2.25rem;
+	block-size: 2.25rem;
+	background: var(--night);
+	color: var(--sun);
+	font-size: 1.375rem;
+}
+
+/* A hair between two tickets, whichever way they wrap: the ground between them shows. */
+.tickets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1px;
+	border-start-end-radius: inherit;
+	border-end-end-radius: inherit;
+	overflow: clip;
+	background: var(--seam);
+}
+
+.tickets > li {
+	display: grid;
+	flex: 1 1 17rem;
+	min-inline-size: 0;
+}
+
+.ticket {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.8125rem;
+	min-block-size: 5.25rem;
+	padding: 0.875rem var(--space);
+	background: var(--ticket);
+}
+
+.ticket:focus-visible {
+	outline-offset: -4px;
+	border-radius: 0.5rem;
+}
+
+.ticket > span:not(.badge) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.12rem;
+	min-inline-size: 0;
+}
+
+.ticket b {
+	overflow: clip;
+	font-size: 1rem;
+	font-weight: 670;
+	letter-spacing: -0.012em;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tickets > .rest {
+	flex-basis: 100%;
+}
+
+.rest > .ticket {
+	min-block-size: 2.75rem;
+	padding-block: 0.5rem;
+}
+
+.ticket > b {
+	grid-column: 1 / -1;
+	font-size: 0.9375rem;
+	font-weight: 600;
+	text-align: center;
+}
+
+.ticket span > span {
+	display: -webkit-box;
+	overflow: clip;
+	font-size: 0.90625rem;
+	line-height: 1.35;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+/* The page's own words, and short: how many checks were skipped is never cut off. */
+.ticket:is([data-metro-wait="merge"], [data-metro-wait="unchecked"]) span > span {
+	-webkit-line-clamp: none;
+}
+
+.quiet {
+	--sign: 1.5rem;
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	font-size: 1.0625rem;
+	font-weight: 600;
+	letter-spacing: -0.012em;
+}
+
+.quiet > span > span {
+	display: block;
+}
+
+.quiet > svg {
+	inline-size: 1.5rem;
+	block-size: 1.5rem;
+	color: var(--metro-line-2);
+}
+
+/* A line's letter */
+
+.badge {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	inline-size: 2rem;
+	block-size: 2rem;
+	border-radius: 0.6rem;
+	background: var(--route);
+	color: light-dark(white, var(--night));
+	font-size: 1.0625rem;
+	font-weight: 740;
+	line-height: 1;
+}
+
+.ticket .badge {
+	inline-size: 1.75rem;
+	block-size: 1.75rem;
+	border-radius: 0.5rem;
+	font-size: 0.9375rem;
+}
+
+.badgeSmall {
+	inline-size: 1.125rem;
+	block-size: 1.125rem;
+	border-radius: 0.3rem;
+	font-size: 0.75rem;
+}
+
+/* Colours come round again after eight lines: from there a line runs in two rails, and its letter is outlined. */
+.badge[data-rails] {
+	box-shadow: inset 0 0 0 0.15rem var(--route);
+	background: var(--surface);
+	color: var(--route);
+}
+
+/* The map. The stations stand on one axis in every line, the two or more of an interchange included. */
+
+.board {
+	--side: clamp(0.875rem, 2.15cqi, 1.75rem);
+	--who: clamp(13.875rem, 25cqi, 18.5rem);
+	--end: 1.25rem;
+	--lane: clamp(4.375rem, 3.8rem + 2.05cqi, 5.25rem);
+	--wire: 0.4375rem;
+	--bend: 1.5rem;
+	--rise: 1.25rem;
+	--reach: 63%;
+	--socket: 1.875rem;
+	--plate: 1.125rem;
+	--sign: 1.5rem;
+	--third: calc((100% - 2 * var(--side) - var(--who) - var(--end)) / 6);
+	--zones:
+		linear-gradient(var(--line) 0 0) calc(var(--side) + var(--who) + 2 * var(--third)) 0 / 1px 100% no-repeat,
+		linear-gradient(var(--line) 0 0) calc(var(--side) + var(--who) + 5 * var(--third)) 0 / 1px 100% no-repeat;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--paper);
+}
+
+.axis,
+.row {
+	display: grid;
+	grid-template-columns: var(--who) minmax(0, 1fr) var(--end);
+	padding-inline: var(--side);
+}
+
+.axis {
+	position: sticky;
+	z-index: 6;
+	inset-block-start: 0;
+	align-items: end;
+	border-block-end: 1px solid var(--line);
+	border-start-start-radius: inherit;
+	border-start-end-radius: inherit;
+	padding-block: 0.625rem 0.6875rem;
+	background: var(--zones), var(--paper);
+}
+
+.counts {
+	display: flex;
+	align-items: baseline;
+	gap: 0.625rem;
+}
+
+.counts h2 {
+	font-size: 1.0625rem;
+	font-weight: 690;
+	line-height: 1.3;
+	letter-spacing: -0.015em;
+}
+
+.atWork {
+	color: var(--muted);
+	font-size: 0.8125rem;
+}
+
+.atWork::before {
+	margin-inline-end: 0.625rem;
+	content: "·";
+}
+
+.zones,
+.route {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	text-align: center;
+}
+
+.zones {
+	row-gap: 0.25rem;
+	color: var(--ink);
+	font-size: 0.875rem;
+	font-weight: 560;
+	line-height: 1.3;
+}
+
+.zones > :not(.station) {
+	overflow: clip;
+	padding-inline: 0.375rem;
+	color: var(--muted);
+	font-size: 0.75rem;
+	font-weight: 450;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.zones > :nth-child(1) {
+	grid-column: span 2;
+}
+
+.zones > :nth-child(2) {
+	grid-column: span 3;
+}
+
+.network {
+	position: relative;
+	isolation: isolate;
+	background: var(--zones);
+}
+
+/* What takes the focus never comes to stand under the map's head, which stays. */
+.network :is(button, a) {
+	scroll-margin-block: 6rem 0.5rem;
+}
+
+.row {
+	--y: -0.375rem;
+	position: relative;
+	min-block-size: var(--lane);
+	scroll-margin-block: 5rem 0.5rem;
+}
+
+.row:first-child {
+	padding-block-start: 0.375rem;
+}
+
+.press {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+}
+
+.press:focus-visible {
+	z-index: 5;
+	outline-offset: -4px;
+	border-radius: 0.625rem;
+}
+
+.identity,
+.route,
+.hall,
+.chevron {
+	grid-row: 1;
+	pointer-events: none;
+}
+
+.route,
+.hall {
+	grid-column: 2;
+}
+
+.chevron {
+	grid-column: 3;
+	align-self: center;
+	justify-self: end;
+	inline-size: 1.0625rem;
+	block-size: 1.0625rem;
+	color: var(--hollow);
+}
+
+.row[data-open] .chevron {
+	rotate: 90deg;
+	color: var(--ink);
+}
+
+.identity {
+	display: flex;
+	align-items: center;
+	gap: 0.8125rem;
+	padding-block: 0.5rem;
+	padding-inline-end: 0.75rem;
+	min-inline-size: 0;
+}
+
+.name {
+	display: grid;
+	gap: 0.12rem;
+	min-inline-size: 0;
+}
+
+.title {
+	display: flex;
+	align-items: baseline;
+	gap: 0.5rem;
+	min-inline-size: 0;
+}
+
+.title > bdi {
+	display: -webkit-box;
+	overflow: clip;
+	font-size: clamp(0.90625rem, 0.75rem + 0.4cqi, 1.0625rem);
+	font-weight: 650;
+	line-height: 1.25;
+	letter-spacing: -0.012em;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.here {
+	flex: none;
+	border-radius: 0.3125rem;
+	padding: 0.05rem 0.375rem;
+	background: var(--ink);
+	color: var(--paper);
+	font-size: 0.6875rem;
+	font-weight: 600;
+	line-height: 1.4;
+	white-space: nowrap;
+	translate: 0 -0.0625rem;
+}
+
+.state {
+	min-inline-size: 0;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+	font-size: 0.84375rem;
+	line-height: 1.35;
+}
+
+.state > b {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.row[data-waits] .state {
+	color: var(--ink);
+}
+
+.pulse {
+	position: relative;
+	display: inline-block;
+	flex: none;
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	border-radius: 50%;
+	margin-inline: 0.15rem 0.5625rem;
+	background: var(--route);
+	vertical-align: 0.06em;
+}
+
+.pulse::before {
+	position: absolute;
+	inset: -0.2rem;
+	border-radius: inherit;
+	background: var(--route);
+	opacity: 0.18;
+	content: "";
+}
+
+/* A line that shares files with one that is not beside it: a sign that leads there, never a bridge over strangers. */
+.meets {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem;
+	margin-block-start: 0.125rem;
+}
+
+.meet {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	min-inline-size: 1.5rem;
+	min-block-size: 1.5rem;
+	border: 1px solid var(--track);
+	border-radius: 0.5rem;
+	padding-inline: 0.3rem 0.1875rem;
+	background: var(--paper);
+	font-size: 0.75rem;
+	pointer-events: auto;
+}
+
+/* Stations */
+
+.stop {
+	position: relative;
+	display: grid;
+	align-self: center;
+	inset-block-start: var(--y);
+	place-items: center;
+	block-size: 0;
+}
+
+.pin {
+	position: relative;
+	z-index: 1;
+	display: grid;
+	place-items: center;
+	inline-size: 0;
+	block-size: 0;
+}
+
+.caption {
+	position: absolute;
+	inset-block-start: 1rem;
+	color: var(--muted);
+	font-size: 0.8125rem;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.4;
+	white-space: nowrap;
+	/* The zones' rule stops at a word that is as wide as its station. */
+	padding-inline: 0.125rem;
+	background: linear-gradient(var(--surface) 0 0) center / 100% 1.1em no-repeat;
+}
+
+/* The name of a branch may be of any length. */
+.stop[data-at="merged"] .caption {
+	max-inline-size: 7.5rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.stop[data-under="failed"] .caption {
+	color: var(--error);
+	font-weight: 620;
+}
+
+/* Each mark has a shape of its own: read in grey it says the same. */
+.node {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	inline-size: var(--plate);
+	block-size: var(--plate);
+	border: 0.275rem solid var(--route);
+	border-radius: 50%;
+	background: var(--surface);
+	font-size: 0.875rem;
+	font-weight: 740;
+	line-height: 1;
+}
+
+.node svg {
+	inline-size: 0.9375rem;
+	block-size: 0.9375rem;
+	stroke-width: 3;
+}
+
+.node[data-sign="start"] {
+	background: var(--route);
+}
+
+.node[data-sign="start"]::after,
+.node[data-sign="working"]::after {
+	inline-size: 0.4rem;
+	block-size: 0.4rem;
+	border-radius: 50%;
+	background: var(--surface);
+	content: "";
+}
+
+.node[data-sign="working"] {
+	inline-size: calc(var(--plate) + 0.25rem);
+	block-size: calc(var(--plate) + 0.25rem);
+	border-width: 0.1875rem;
+}
+
+.node[data-sign="working"]::after {
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	background: var(--route);
+}
+
+.node[data-sign="ticked"] {
+	inline-size: calc(var(--plate) + 0.1875rem);
+	block-size: calc(var(--plate) + 0.1875rem);
+	border: 0;
+	background: var(--route);
+	color: light-dark(white, var(--night));
+}
+
+/* Half of it: what passed is there, and some of it has no verdict. */
+.node[data-sign="partly"] {
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border-width: 0.1875rem;
+	background: linear-gradient(90deg, var(--route) 50%, var(--surface) 50%);
+}
+
+.node:is([data-sign="failed"], [data-sign="going"], [data-sign="unknown"], [data-sign="old"]) {
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border-width: 0.1875rem;
+}
+
+.node[data-sign="going"] {
+	color: var(--route);
+}
+
+.node[data-sign="going"] svg {
+	stroke-width: 2.4;
+}
+
+.node[data-sign="failed"] {
+	border-color: var(--error);
+	color: var(--error);
+}
+
+.node[data-sign="unknown"] {
+	border: 2px dashed var(--muted);
+	color: var(--muted);
+}
+
+.node[data-sign="old"] {
+	border: 0;
+	color: var(--muted);
+}
+
+.node[data-sign="old"] svg {
+	inline-size: 100%;
+	block-size: 100%;
+	stroke-width: 2;
+}
+
+.node:is([data-sign="notYet"], [data-sign="reading"]) {
+	inline-size: 0.65625rem;
+	block-size: 0.65625rem;
+	border: 2px solid var(--hollow);
+}
+
+.node[data-sign="reading"] {
+	inline-size: 0.875rem;
+	block-size: 0.875rem;
+	border-style: dotted;
+}
+
+.route .node {
+	position: absolute;
+}
+
+.quiet .node {
+	color: var(--muted);
+}
+
+/* Nobody looks here any more: a tick at the rail, no stop still ahead. */
+.node[data-sign="notRead"],
+.key .node[data-sign="notRead"],
+.fact .node[data-sign="notRead"] {
+	inline-size: 0.1875rem;
+	block-size: 0.75rem;
+	border: 0;
+	border-radius: 1px;
+	background: var(--hollow);
+	box-shadow: 0 0 0 0.125rem var(--surface);
+}
+
+/* Rails */
+
+/* Two of two pixels with two between them: whole ones, so that both are as bright. */
+.row[data-rails] {
+	--wire: 0.375rem;
+}
+
+.rail {
+	position: absolute;
+	inset-inline-end: 50%;
+	display: grid;
+	align-items: center;
+	inline-size: calc(100% + 0.5px);
+	block-size: 0;
+}
+
+.rail::before {
+	position: absolute;
+	inline-size: 100%;
+	block-size: var(--wire);
+	background: var(--route);
+	content: "";
+}
+
+.rail:has(.turn)::before {
+	display: none;
+}
+
+.stop[data-rail="bare"] .rail::before {
+	block-size: 0.125rem;
+	background: var(--track);
+}
+
+.stop[data-rail="dashed"] .rail::before {
+	block-size: 0.1875rem;
+	background: repeating-linear-gradient(90deg, var(--route) 0 0.375rem, transparent 0.375rem 0.625rem);
+}
+
+.stop[data-rail="doubt"] .rail::before {
+	block-size: 0.1875rem;
+	background: repeating-linear-gradient(90deg, var(--hollow) 0 0.3125rem, transparent 0.3125rem 0.625rem);
+}
+
+.row[data-rails] .stop[data-rail="whole"] .rail::before {
+	background: linear-gradient(
+		var(--route) 0 0.125rem,
+		var(--surface) 0.125rem calc(100% - 0.125rem),
+		var(--route) calc(100% - 0.125rem)
+	);
+}
+
+.turn,
+.branch > svg {
+	overflow: visible;
+	inline-size: 100%;
+	block-size: 100%;
+	stroke: var(--route);
+	stroke-linecap: butt;
+	stroke-width: var(--wire);
+}
+
+.core {
+	display: none;
+	stroke: var(--surface);
+	stroke-width: calc(var(--wire) - 0.25rem);
+}
+
+.row[data-rails] :is(.stop[data-rail="whole"] .turn, .branch) .core {
+	display: block;
+}
+
+.stop[data-rail="bare"] .turn {
+	stroke: var(--track);
+	stroke-width: 0.125rem;
+}
+
+.stop[data-rail="dashed"] .turn {
+	stroke-dasharray: 6 4;
+	stroke-width: 0.1875rem;
+}
+
+.stop[data-rail="doubt"] .turn {
+	stroke: var(--hollow);
+	stroke-dasharray: 5 5;
+	stroke-width: 0.1875rem;
+}
+
+/* The branch of a wait: it calls without taking the place of the next station. */
+.branch {
+	position: absolute;
+	z-index: 1;
+	inset-block-end: 0;
+	inset-inline-start: 50%;
+	inline-size: var(--reach);
+	block-size: var(--rise);
+}
+
+.branch[data-way="down"] {
+	inset-block: 0 auto;
+}
+
+.branch[data-way="down"] > svg {
+	transform: scaleY(-1);
+}
+
+.branch[data-back] {
+	inset-inline: auto 50%;
+}
+
+.branch[data-back] > svg {
+	transform: scaleX(-1);
+}
+
+.branch[data-back][data-way="down"] > svg {
+	transform: scale(-1, -1);
+}
+
+.signs {
+	position: absolute;
+	z-index: 1;
+	inset-block-start: 0;
+	inset-inline-start: 100%;
+	display: grid;
+	place-items: center;
+	translate: -50% -50%;
+}
+
+.branch[data-way="down"] > .signs {
+	inset-block: auto 0;
+	translate: -50% 50%;
+}
+
+.branch[data-back] > .signs {
+	inset-inline: auto 100%;
+	translate: 50% -50%;
+}
+
+.branch[data-back][data-way="down"] > .signs {
+	translate: 50% 50%;
+}
+
+/* An interchange: neighbours that change the same files turn towards each other and stop in one hall. Each row draws its
+ * own part of the hall, so that it holds whatever the height of the rows. */
+
+.row[data-join] {
+	--y: 0px;
+	--from-start: 50%;
+	--from-end: 50%;
+}
+
+.row[data-join]:first-child {
+	padding-block-start: 0;
+}
+
+.hall {
+	position: relative;
+	align-self: stretch;
+}
+
+.socket {
+	position: absolute;
+	z-index: 2;
+	inset-inline-start: 25%;
+	inline-size: var(--socket);
+	border: 0.14rem solid var(--ink);
+	background: var(--surface);
+	translate: -50%;
+}
+
+.row[data-join="first"] .socket {
+	inset-block-end: -0.5px;
+	block-size: calc(var(--from-end) - var(--bend) + var(--socket) / 2);
+	border-block-end: 0;
+	border-start-start-radius: 2rem;
+	border-start-end-radius: 2rem;
+}
+
+.row[data-join="middle"] .socket {
+	inset-block: -0.5px;
+	border-block: 0;
+}
+
+.row[data-join="last"] .socket {
+	inset-block-start: -0.5px;
+	block-size: calc(var(--from-start) - var(--bend) + var(--socket) / 2);
+	border-block-start: 0;
+	border-end-start-radius: 2rem;
+	border-end-end-radius: 2rem;
+}
+
+.rail > .turn {
+	position: absolute;
+	inset-block-start: 0;
+	block-size: var(--bend);
+	transform-origin: center top;
+}
+
+.turn[data-way="out"] {
+	transform: scaleX(-1);
+}
+
+.row[data-join="last"] .turn {
+	transform: scaleY(-1);
+}
+
+.row[data-join="last"] .turn[data-way="out"] {
+	transform: scale(-1, -1);
+}
+
+.stop[data-met] .pin {
+	z-index: 3;
+}
+
+.row[data-join="first"] .stop[data-met] .pin {
+	inset-block-start: var(--bend);
+}
+
+.row[data-join="last"] .stop[data-met] .pin {
+	inset-block-start: calc(-1 * var(--bend));
+}
+
+/* The names of the outer lines keep out of the interchange. */
+.row[data-join="first"] .caption {
+	inset-block: auto 1rem;
+}
+
+.row[data-join="middle"] .stop[data-met] .caption {
+	font-size: 0.75rem;
+}
+
+/* Where an outer one waits, its sign has the outside, and the words under its other stations the room between. */
+.row[data-join="first"][data-waits] .stop:not([data-met]) .caption {
+	inset-block: 1rem auto;
+}
+
+.row[data-join="last"][data-waits] .stop:not([data-met]) .caption {
+	inset-block: auto 1rem;
+}
+
+.row[data-join="middle"] {
+	min-block-size: calc(var(--lane) + 1rem);
+}
+
+.row[data-join][data-waits] {
+	min-block-size: calc(var(--lane) + 2rem);
+}
+
+.branch[data-far] {
+	block-size: calc(var(--rise) + var(--bend));
+}
+
+.branch[data-far][data-way="up"] {
+	inset-block-end: calc(-1 * var(--bend));
+}
+
+.branch[data-far][data-way="down"] {
+	inset-block-start: calc(-1 * var(--bend));
+}
+
+.shared {
+	position: absolute;
+	z-index: 4;
+	inset-block-end: 0;
+	inset-inline-start: calc(25% + var(--socket) / 2 + 0.25rem);
+	display: flex;
+	align-items: center;
+	gap: 0.32rem;
+	min-block-size: 1.5rem;
+	border-radius: 0.4rem;
+	padding-inline: 0.375rem;
+	background: var(--paper);
+	font-size: 0.78125rem;
+	font-weight: 560;
+	white-space: nowrap;
+	pointer-events: auto;
+	translate: 0 50%;
+}
+
+.shared svg {
+	inline-size: 1.125em;
+	block-size: 1.125em;
+}
+
+/* Clear of the caption of the station beside it. */
+.row[data-join="middle"] .shared {
+	translate: 0 60%;
+}
+
+/* Below the lines */
+
+.more {
+	border-block-start: 1px solid var(--line);
+	padding: 0.75rem var(--side);
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+
+.more {
+	padding: 0.75rem var(--side);
+}
+
+.key {
+	--route: var(--muted);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem clamp(0.75rem, 2cqi, 1.625rem);
+	border-block-start: 1px solid var(--line);
+	padding: 0.9375rem var(--side);
+	color: var(--muted);
+	font-size: 0.8125rem;
+	line-height: 1.2;
+}
+
+.key > li {
+	--plate: 0.875rem;
+	--sign: 1.125rem;
+	display: grid;
+	grid-template-columns: auto auto;
+	align-items: center;
+	gap: 0.4375rem;
+}
+
+.sample {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.1875rem;
+	min-inline-size: 1.125rem;
+}
+
+.key .bang {
+	inline-size: 1.125rem;
+	block-size: 1.125rem;
+	font-size: 0.75rem;
+}
+
+.key .node {
+	border-width: 0.1875rem;
+	font-size: 0.6875rem;
+}
+
+.key
+	.node:is(
+		[data-sign="partly"],
+		[data-sign="working"],
+		[data-sign="failed"],
+		[data-sign="going"],
+		[data-sign="unknown"]
+	) {
+	border-width: 2px;
+}
+
+.key .node:is([data-sign="notYet"], [data-sign="reading"]) {
+	inline-size: 0.625rem;
+	block-size: 0.625rem;
+	border-width: 2px;
+}
+
+.key .node[data-sign="working"]::after {
+	inline-size: 0.375rem;
+	block-size: 0.375rem;
+}
+
+.key .node:not([data-sign="old"]) svg {
+	inline-size: 0.75rem;
+	block-size: 0.75rem;
+}
+
+/* A line opened: what was read of it, under it, between the same edges */
+
+.details {
+	position: relative;
+	z-index: 5;
+	border-block: 1px solid var(--line);
+	background: var(--inset);
+	scroll-margin-block: 5rem 0.75rem;
+}
+
+.sheet {
+	display: grid;
+	grid-template-columns: var(--who) minmax(0, 1fr);
+	gap: 1rem 0;
+	padding: 1.25rem var(--side) 1.375rem;
+	--surface: var(--inset);
+}
+
+.about {
+	display: grid;
+	align-content: start;
+	justify-items: start;
+	gap: 0.625rem;
+	min-inline-size: 0;
+	padding-inline-end: 1.25rem;
+	font-size: 0.875rem;
+}
+
+.aboutHead {
+	display: flex;
+	align-items: start;
+	gap: 0.75rem;
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.aboutHead h3 {
+	flex: 1;
+	min-inline-size: 0;
+	padding-block-start: 0.25rem;
+	font-size: 1.0625rem;
+	font-weight: 680;
+	line-height: 1.3;
+	letter-spacing: -0.015em;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.about p {
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+
+.links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.link {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	min-block-size: 2rem;
+	border: 1px solid var(--track);
+	border-radius: 0.6rem;
+	padding-inline: 0.75rem 0.625rem;
+	background: var(--paper);
+	color: var(--ink);
+	font-size: 0.84375rem;
+	font-weight: 560;
+}
+
+.link svg {
+	inline-size: 1.05em;
+	block-size: 1.05em;
+	color: var(--muted);
+}
+
+.times {
+	color: var(--muted);
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.facts {
+	display: grid;
+	align-content: start;
+	gap: 0.75rem;
+	min-inline-size: 0;
+}
+
+.ask,
+.both {
+	border-radius: 0.75rem;
+	padding: 0.75rem 0.875rem;
+	font-size: 0.90625rem;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.ask {
+	display: flex;
+	align-items: start;
+	gap: 0.625rem;
+	background: var(--ticket);
+}
+
+.ask > span:last-child {
+	min-inline-size: 0;
+	max-block-size: 14rem;
+	overflow: auto;
+	white-space: pre-line;
+}
+
+.ask .bang {
+	inline-size: 1.3125rem;
+	block-size: 1.3125rem;
+	font-size: 0.875rem;
+}
+
+.both {
+	display: grid;
+	justify-items: start;
+	gap: 0.5rem;
+	border: 1px solid var(--line);
+	background: var(--paper);
+}
+
+.files {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.3125rem;
+	max-block-size: 9rem;
+	overflow: auto;
+	font-size: 0.8125rem;
+}
+
+.code {
+	border-radius: 0.25rem;
+	padding: 0.0625rem 0.3125rem;
+	background: color-mix(in oklch, var(--ink) 6%, transparent);
+	font-family: var(--semantic-font-family-code);
+	font-size: 0.8125rem;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.code[data-struck] {
+	background: none;
+	color: var(--muted);
+	text-decoration: line-through;
+}
+
+.table {
+	display: grid;
+}
+
+.fact {
+	position: relative;
+	display: grid;
+	grid-template-columns: 7rem minmax(0, 1fr);
+	--plate: 1rem;
+	--sign: 1.25rem;
+}
+
+.fact:not(:last-child) {
+	padding-block-end: 0.75rem;
+}
+
+/* The rail runs down from each station to the next, and looks as the one that leads into that one on the map. */
+.fact[data-rail]::before {
+	position: absolute;
+	inset-block-start: 0.65rem;
+	inset-inline-start: 0.525rem;
+	inline-size: 0.2rem;
+	block-size: 100%;
+	background: var(--route);
+	content: "";
+}
+
+.fact[data-rail="bare"]::before {
+	inset-inline-start: 0.5625rem;
+	inline-size: 0.125rem;
+	background: var(--track);
+}
+
+.fact[data-rail="dashed"]::before {
+	background: repeating-linear-gradient(var(--route) 0 0.25rem, transparent 0.25rem 0.45rem);
+}
+
+.fact[data-rail="doubt"]::before {
+	background: repeating-linear-gradient(var(--hollow) 0 0.25rem, transparent 0.25rem 0.5rem);
+}
+
+.fact dt {
+	position: relative;
+	display: grid;
+	grid-template-columns: 1.25rem auto;
+	align-items: center;
+	align-self: start;
+	justify-content: start;
+	justify-items: center;
+	gap: 0.625rem;
+	color: var(--muted);
+	font-size: 0.875rem;
+	font-weight: 560;
+	line-height: 1.4;
+}
+
+.fact .node {
+	border-width: 0.2rem;
+	font-size: 0.75rem;
+}
+
+.fact
+	.node:is(
+		[data-sign="partly"],
+		[data-sign="working"],
+		[data-sign="failed"],
+		[data-sign="going"],
+		[data-sign="unknown"]
+	) {
+	border-width: 2px;
+}
+
+.fact .node:is([data-sign="notYet"], [data-sign="reading"]) {
+	inline-size: 0.625rem;
+	block-size: 0.625rem;
+	border-width: 2px;
+}
+
+.fact .node:is([data-sign="ticked"], [data-sign="old"]) {
+	border: 0;
+}
+
+.fact .node:not([data-sign="old"]) svg {
+	inline-size: 0.8125rem;
+	block-size: 0.8125rem;
+}
+
+.fact dd {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) max-content;
+	align-items: baseline;
+	gap: 0.625rem;
+	font-size: 0.90625rem;
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.fact[data-under="failed"] dd > span {
+	color: var(--error);
+}
+
+.fact:is([data-under="notYet"], [data-under="reading"]) dd {
+	color: var(--muted);
+}
+
+.fact small {
+	display: block;
+	color: var(--muted);
+	font-size: 0.8125rem;
+}
+
+/* No line, or none read so far */
+
+.empty {
+	display: grid;
+	justify-items: center;
+	gap: 0.625rem;
+	padding: clamp(2.5rem, 8cqi, 5.5rem) 1.5rem;
+	text-align: center;
+}
+
+.empty svg {
+	inline-size: 11rem;
+	block-size: 5rem;
+	margin-block-end: 0.75rem;
+	stroke: var(--metro-line-1);
+	stroke-width: 6;
+}
+
+.empty :is(path, circle):nth-of-type(2) {
+	stroke: var(--metro-line-2);
+}
+
+.empty :is(path, circle):nth-of-type(3) {
+	stroke: var(--metro-line-3);
+}
+
+.empty circle {
+	fill: var(--paper);
+	stroke-width: 4;
+}
+
+.empty h2,
+.words h2 {
+	font-size: 1.3125rem;
+	font-weight: 680;
+	letter-spacing: -0.02em;
+	text-wrap: balance;
+}
+
+.empty p,
+.words p {
+	max-inline-size: 26rem;
+	color: var(--muted);
+}
+
+.first {
+	display: grid;
+	background: var(--zones);
+}
+
+.ghost {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	align-items: center;
+	justify-items: center;
+	grid-area: 1 / 1;
+	block-size: var(--lane);
+	margin-inline: calc(var(--side) + var(--who)) calc(var(--side) + var(--end));
+}
+
+.ghost:nth-child(2) {
+	grid-row: 2;
+	opacity: 0.66;
+}
+
+.ghost:nth-child(3) {
+	grid-row: 3;
+	opacity: 0.33;
+}
+
+.ghost > i {
+	position: relative;
+	inline-size: 0.875rem;
+	block-size: 0.875rem;
+	border: 2px dotted var(--hollow);
+	border-radius: 50%;
+}
+
+.ghost > i + i::before {
+	position: absolute;
+	inset-block-start: calc(50% - 1px);
+	inset-inline-end: calc(100% + 2px);
+	inline-size: calc((100cqi - 2 * var(--edge) - 2px - 2 * var(--side) - var(--who) - var(--end)) / 6 - 0.875rem);
+	border-block-start: 2px solid var(--track);
+	content: "";
+}
+
+.words {
+	grid-column: 1;
+	grid-row: 1 / span 3;
+	align-self: center;
+	display: grid;
+	gap: 0.25rem;
+	inline-size: calc(var(--who) + var(--side));
+	padding-inline: var(--side) 1.25rem;
+}
+
+.words h2 {
+	font-size: 1.0625rem;
+}
+
+.words p {
+	font-size: 0.875rem;
+}
+
+/* A pointer over it */
+
+@media (hover: hover) and (pointer: fine) {
+	.row:hover {
+		--surface: color-mix(in oklch, var(--route) 6%, var(--paper));
+		background: color-mix(in oklch, var(--route) 6%, transparent);
+	}
+
+	.row:hover .chevron {
+		color: var(--ink);
+	}
+
+	.ticket:hover {
+		background: color-mix(in oklch, var(--sun) 19%, var(--ticket));
+	}
+
+	:is(.round, .link, .meet):hover {
+		border-color: var(--hollow);
+		color: var(--ink);
+	}
+
+	.shared:hover {
+		background: var(--inset);
+	}
+}
+
+.row:active:not(:has(.meet:active, .shared:active)) .identity {
+	opacity: 0.72;
+}
+
+/* Under a finger */
+@media (pointer: coarse) {
+	:is(.round, .link, .shared, .meet)::after {
+		position: absolute;
+		inset: min(0px, (100% - 44px) / 2);
+		content: "";
+	}
+
+	:is(.link, .meet) {
+		position: relative;
+	}
+}
+
+/* Narrower: names beside shorter rails */
+
+@container metro (inline-size < 68rem) {
+	.aside {
+		display: none;
+	}
+}
+
+@container metro (inline-size < 54rem) {
+	.board {
+		--wire: 0.375rem;
+		--plate: 1rem;
+		--sign: 1.375rem;
+		--bend: 1.25rem;
+		--rise: 1.0625rem;
+		--reach: 58%;
+	}
+
+	.notice {
+		grid-template-columns: minmax(10rem, 26%) minmax(0, 1fr);
+	}
+
+	.sum {
+		gap: 0.625rem;
+		padding-inline: 1rem;
+	}
+
+	.sum .bang {
+		inline-size: 1.875rem;
+		block-size: 1.875rem;
+		font-size: 1.1875rem;
+	}
+
+	.ticket {
+		gap: 0.625rem;
+		padding-inline: 0.875rem;
+	}
+
+	.tickets > li {
+		flex-basis: 14rem;
+	}
+
+	.ticket b {
+		font-size: 0.9375rem;
+	}
+
+	.ticket span > span {
+		font-size: 0.84375rem;
+	}
+
+	.signs > .bang {
+		min-inline-size: 1.5rem;
+		inline-size: auto;
+		block-size: 1.5rem;
+		font-size: 0.9375rem;
+	}
+
+	.zones {
+		font-size: 0.8125rem;
+	}
+
+	.zones > :not(.station) {
+		font-size: 0.71875rem;
+	}
+
+	.state,
+	.caption {
+		font-size: 0.78125rem;
+	}
+
+	/* Clear of the words of the stations beside it. */
+	.beside {
+		display: none;
+	}
+
+	.stop[data-at="merged"] .caption {
+		max-inline-size: 5.5rem;
+	}
+
+	.identity {
+		gap: 0.625rem;
+	}
+
+	.key {
+		display: grid;
+		grid-template-columns: repeat(4, auto);
+		justify-content: space-between;
+	}
+
+	.key > li {
+		justify-content: start;
+	}
+}
+
+/* A word that is wider than its station: there the sign says it, which the key names. */
+@container metro (inline-size < 45rem) {
+	.caption[data-long] {
+		display: none;
+	}
+
+	.stop[data-at="merged"] .caption {
+		max-inline-size: 4rem;
+	}
+}
+
+/* Narrow, as beside a chat: each name above its rails, but the last of an interchange, whose name is below them. The
+ * zones' rule is kept to the rails, so it never runs through a name. */
+
+@container metro (inline-size < 41rem) {
+	.place {
+		display: none;
+	}
+
+	.mark {
+		inline-size: 1.875rem;
+		block-size: 1.875rem;
+	}
+
+	.brand {
+		gap: 0.5rem;
+	}
+
+	.brand h1 {
+		font-size: 1.25rem;
+	}
+
+	.read {
+		font-size: 0.8125rem;
+	}
+
+	.notice {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.sum {
+		border-radius: var(--radius) var(--radius) 0 0;
+		padding: 0.5625rem 0.875rem;
+	}
+
+	.sum > div {
+		display: flex;
+		flex: 1;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0 0.75rem;
+	}
+
+	.sum h2 {
+		font-size: 1.0625rem;
+	}
+
+	.sum p {
+		margin: 0;
+		font-size: 0.75rem;
+	}
+
+	.sum .bang {
+		inline-size: 1.375rem;
+		block-size: 1.375rem;
+		font-size: 0.9375rem;
+	}
+
+	.tickets {
+		border-radius: 0 0 var(--radius) var(--radius);
+	}
+
+	.ticket {
+		gap: 0.75rem;
+		min-block-size: 0;
+		padding: 0.625rem 0.875rem;
+	}
+
+	.quiet {
+		font-size: 1rem;
+	}
+
+	.board {
+		--side: 0.4375rem;
+		--who: 0px;
+		--end: 0px;
+		--wire: 0.3125rem;
+		--plate: 0.9375rem;
+		--sign: 1.25rem;
+		--bend: 1rem;
+		--socket: 1.5rem;
+		--track-size: 3.25rem;
+		--rail-y: 1.4375rem;
+		--rise: 1.125rem;
+		--reach: 52%;
+		--gutter: 1.75rem;
+	}
+
+	.axis {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 0.4375rem;
+		padding-block: 0.5625rem;
+	}
+
+	.counts {
+		padding-inline-start: 0.5rem;
+	}
+
+	.counts h2 {
+		font-size: 0.9375rem;
+	}
+
+	.axis {
+		background: var(--paper);
+	}
+
+	.zones {
+		row-gap: 0.125rem;
+		background:
+			linear-gradient(var(--line) 0 0) calc(100% / 3) 0 / 1px 100% no-repeat,
+			linear-gradient(var(--line) 0 0) calc(100% * 5 / 6) 0 / 1px 100% no-repeat;
+		font-size: 0.75rem;
+	}
+
+	.zones > :not(.station) {
+		padding-inline: 0.125rem;
+		font-size: 0.6875rem;
+	}
+
+	.route {
+		background:
+			linear-gradient(var(--line) 0 0) calc(100% / 3) 0 / 1px 100% no-repeat,
+			linear-gradient(var(--line) 0 0) calc(100% * 5 / 6) 0 / 1px 100% no-repeat;
+	}
+
+	.network {
+		background: none;
+	}
+
+	.row {
+		--y: var(--rail-y);
+		grid-template-columns: minmax(0, 1fr) var(--gutter);
+		grid-template-rows: auto var(--track-size);
+		min-block-size: 0;
+		padding-block: 0.4375rem 0.125rem;
+		scroll-margin-block-start: 6rem;
+	}
+
+	.row:first-child {
+		padding-block-start: 0.4375rem;
+	}
+
+	.row:has(.branch) {
+		row-gap: 0.8125rem;
+	}
+
+	.row + .row:not([data-join="middle"], [data-join="last"]) {
+		border-block-start: 1px solid var(--line);
+	}
+
+	.route,
+	.hall {
+		grid-column: 1 / -1;
+	}
+
+	.route {
+		grid-row: 2;
+	}
+
+	.hall {
+		grid-row: 1 / -1;
+	}
+
+	.chevron {
+		grid-column: 2;
+		margin-inline-end: 0.3125rem;
+	}
+
+	.stop {
+		align-self: start;
+	}
+
+	.identity {
+		grid-column: 1;
+		gap: 0.5625rem;
+		padding: 0 0 0 0.5rem;
+	}
+
+	.identity > .badge {
+		inline-size: 1.625rem;
+		block-size: 1.625rem;
+		border-radius: 0.45rem;
+		font-size: 0.9375rem;
+	}
+
+	.name {
+		display: flex;
+		flex: 1;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0 0.5rem;
+	}
+
+	.title > bdi {
+		font-size: 0.90625rem;
+	}
+
+	.state {
+		font-size: 0.78125rem;
+	}
+
+	.meets {
+		margin-block: 0.0625rem;
+	}
+
+	.caption {
+		inset-block-start: 0.8125rem;
+		font-size: 0.75rem;
+	}
+
+	.node {
+		border-width: 0.21875rem;
+		font-size: 0.75rem;
+	}
+
+	.node svg {
+		inline-size: 0.8125rem;
+		block-size: 0.8125rem;
+	}
+
+	.node:is([data-sign="failed"], [data-sign="going"]) {
+		border-width: 2px;
+	}
+
+	.node[data-sign="start"]::after {
+		inline-size: 0.3125rem;
+		block-size: 0.3125rem;
+	}
+
+	.node[data-sign="working"]::after {
+		inline-size: 0.4375rem;
+		block-size: 0.4375rem;
+	}
+
+	.node[data-sign="notYet"] {
+		inline-size: 0.5625rem;
+		block-size: 0.5625rem;
+	}
+
+	.signs > .bang {
+		min-inline-size: 1.25rem;
+		block-size: 1.25rem;
+		font-size: 0.8125rem;
+	}
+
+	.signs > .bang[data-many] {
+		padding-inline: 0.375rem;
+	}
+
+	/* The rails of an interchange are measured from what stands above and below them: words, a sign with its room, the
+	 * sign of the shared files. */
+	.row[data-join] {
+		--above: 1.875rem;
+		--below: 1.875rem;
+		--track-size: calc(var(--above) + var(--below));
+		--y: var(--above);
+		--from-start: var(--above);
+		--from-end: var(--below);
+		row-gap: 0.125rem;
+		min-block-size: 0;
+		padding-block: 0;
+	}
+
+	.row[data-join="first"],
+	.row[data-join="first"]:first-child {
+		padding-block-start: 0.4375rem;
+	}
+
+	.row[data-join="first"] .caption,
+	.row[data-join="last"][data-waits] .stop:not([data-met]) .caption {
+		inset-block: auto 0.8125rem;
+	}
+
+	.row[data-join="first"][data-waits] .stop:not([data-met]) .caption {
+		inset-block: 0.8125rem auto;
+	}
+
+	.row[data-join="first"][data-waits] {
+		--above: 2.25rem;
+		--below: 2.75rem;
+	}
+
+	.row[data-join="last"][data-waits] {
+		--above: 2.75rem;
+		--below: 2.25rem;
+	}
+
+	.row[data-join="last"] {
+		grid-template-rows: var(--track-size) auto;
+		padding-block-end: 0.5rem;
+	}
+
+	.row[data-join="last"] .route {
+		grid-row: 1;
+	}
+
+	.row[data-join="last"] > :is(.identity, .chevron) {
+		grid-row: 2;
+	}
+
+	/* Three or more: each name stands whole above its own rails, so between them the hall is a thin bridge that passes
+	 * behind the names, with a round for each station. */
+	.row[data-long] .socket {
+		inline-size: 0.1875rem;
+		border: 0;
+		border-radius: 0;
+		background: var(--ink);
+	}
+
+	.row[data-long] .stop[data-met] .pin::before {
+		position: absolute;
+		inline-size: var(--socket);
+		block-size: var(--socket);
+		border: 0.14rem solid var(--ink);
+		border-radius: 50%;
+		background: var(--surface);
+		content: "";
+	}
+
+	.row[data-long][data-join="first"] {
+		--below: 2.75rem;
+	}
+
+	.row[data-long][data-join="first"][data-waits] {
+		--below: 3.5rem;
+	}
+
+	.row[data-join="middle"] {
+		--above: 1.4375rem;
+		--below: 3.5rem;
+	}
+
+	.row[data-join="middle"] .identity {
+		padding-block-start: 0.25rem;
+	}
+
+	.row[data-join="middle"] .chevron {
+		margin-block-start: 0.25rem;
+	}
+
+	.row[data-join="middle"][data-waits] {
+		--above: 2.25rem;
+	}
+
+	.row[data-join="middle"]:has(+ [data-join="last"]) {
+		--below: 2.75rem;
+	}
+
+	.row[data-join="middle"] :is(.title, .state) {
+		position: relative;
+		z-index: 3;
+		padding-inline-end: 0.25rem;
+		background: var(--surface);
+	}
+
+	.row[data-join="middle"] .title {
+		min-inline-size: 5rem;
+	}
+
+	.row[data-join="middle"] .stop[data-met] .caption {
+		inset-block-start: 0.25rem;
+		inset-inline-start: 0.875rem;
+		background: none;
+	}
+
+	.row[data-long] .shared {
+		translate: 0 -0.125rem;
+	}
+
+	.row:has(+ [data-join="last"]) .shared {
+		translate: 0 50%;
+	}
+
+	.shared {
+		inset-inline-start: calc(25% + var(--socket) / 2 + 0.125rem);
+		min-block-size: 1.25rem;
+		font-size: 0.75rem;
+	}
+
+	.key {
+		grid-template-columns: repeat(3, auto);
+		gap: 0.75rem 0.375rem;
+		padding: 0.875rem 0.9375rem;
+		font-size: 0.75rem;
+	}
+
+	.more {
+		padding-inline: 0.9375rem;
+	}
+
+	.sheet {
+		grid-template-columns: minmax(0, 1fr);
+		padding: 1rem 0.9375rem 1.125rem;
+	}
+
+	.about {
+		padding: 0;
+	}
+
+	.fact {
+		grid-template-columns: 6.25rem minmax(0, 1fr);
+	}
+
+	.first {
+		background: none;
+		padding-block: 0.5rem 0.875rem;
+	}
+
+	.ghost {
+		block-size: 2.75rem;
+		margin-inline: var(--side);
+	}
+
+	.words {
+		grid-row: 4;
+		inline-size: auto;
+		padding: 0.5rem 0.9375rem 0.25rem;
+	}
+}
+
+@container metro (inline-size < 22rem) {
+	.key {
+		grid-template-columns: repeat(2, auto);
+		justify-content: start;
+		column-gap: 1.25rem;
+	}
+}
+
+/* What moves: one small ring where an agent works, and a moment of 640 ms where a mark changed, played once. */
+
+@media (prefers-reduced-motion: no-preference) {
+	.pulse[data-metro-pulse]::before {
+		animation: pulse 14s var(--breathe) infinite;
+	}
+
+	/* Never all in one breath. */
+	.row:nth-child(even) .pulse::before {
+		animation-delay: -1.4s;
+	}
+
+	.metro[data-hidden] .pulse::before,
+	.row[data-still] .pulse::before {
+		animation-play-state: paused;
+	}
+
+	.stop[data-metro-moment="arrives"] .rail::before {
+		transform-origin: left center;
+		animation: connect 340ms var(--ease-out) both;
+	}
+
+	.stop[data-metro-moment="arrives"] .rail:not(:has(.turn))::after {
+		position: absolute;
+		inline-size: 100%;
+		block-size: 1.125rem;
+		background: radial-gradient(
+			circle closest-side,
+			var(--route) 50%,
+			var(--paper) 55% 78%,
+			var(--route) 82% 98%,
+			transparent
+		);
+		animation: shuttle 340ms var(--ease-out) both;
+		content: "";
+	}
+
+	.stop[data-metro-moment="arrives"] .node {
+		animation: dock 320ms 215ms var(--ease-out) both;
+	}
+
+	.stop[data-metro-moment="turns"] .node {
+		animation: dock 320ms var(--ease-out) both;
+	}
+
+	.stop[data-metro-moment="arrives"] .pin::after,
+	.stop[data-metro-moment="wait"] .signs::after {
+		position: absolute;
+		inline-size: 1.625rem;
+		block-size: 1.625rem;
+		border: 0.1875rem solid var(--route);
+		border-radius: 50%;
+		animation: echo 390ms 250ms var(--ease-out) both;
+		content: "";
+	}
+
+	.stop[data-metro-moment="wait"] .signs::after {
+		border-color: var(--sun);
+	}
+
+	.stop[data-metro-moment="wait"] .signs > .bang {
+		animation: dock 320ms 120ms var(--ease-out) both;
+	}
+
+	.stop[data-metro-moment="wait"] .branch > svg {
+		animation: reveal 240ms var(--ease-out) both;
+	}
+
+	.stop:is([data-metro-moment="arrives"], [data-metro-moment="turns"]) .caption {
+		animation: reveal 240ms 350ms var(--ease-out) both;
+	}
+
+	.chevron {
+		transition: rotate 160ms var(--ease-out);
+	}
+}
+
+/* Five breaths of 2.8 s in one round: the browser's main thread wakes only where a round begins anew. */
+@keyframes pulse {
+	0%,
+	20%,
+	40%,
+	60%,
+	80%,
+	100% {
+		transform: scale(0.78);
+		opacity: 0.14;
+	}
+	10%,
+	30%,
+	50%,
+	70%,
+	90% {
+		transform: scale(1.24);
+		opacity: 0.27;
+	}
+}
+
+@keyframes connect {
+	from {
+		transform: scaleX(0);
+	}
+}
+
+@keyframes shuttle {
+	from {
+		transform: translateX(-50%);
+		opacity: 0;
+	}
+	15%,
+	78% {
+		opacity: 1;
+	}
+	to {
+		transform: translateX(50%);
+		opacity: 0;
+	}
+}
+
+@keyframes dock {
+	0% {
+		transform: scale(0.48);
+		opacity: 0;
+	}
+	45% {
+		transform: scale(1.24);
+		opacity: 1;
+	}
+	100% {
+		transform: scale(1);
+	}
+}
+
+@keyframes echo {
+	0% {
+		transform: scale(0.72);
+		opacity: 0;
+	}
+	20% {
+		opacity: 0.65;
+	}
+	100% {
+		transform: scale(1.95);
+		opacity: 0;
+	}
+}
+
+@keyframes reveal {
+	from {
+		opacity: 0;
+	}
+}

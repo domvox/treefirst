@@ -22,6 +22,8 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
   its own worktree. See [Orchestrator](#orchestrator).
 - **A reviewer**, off by default: when the orchestrator asks, a fresh session on another model judges one commit of a
   worker against its task. See [Reviewer](#reviewer).
+- **Metro**, a map of all sessions of a project with a worktree: who works, what waits for you, how far each is. See
+  [Metro](#metro).
 - **Pull request** in the pane, on GitHub or Forgejo: how the branch stands, a draft an agent may write, and sending it
   after a person's yes. See [Pull request](#pull-request).
 - **Other open worktrees** in the pane: which of them change files this one changes. See
@@ -339,6 +341,40 @@ removed. **Remove checkout** under a finished review takes its folder away, neve
 files. The files git ignores go with it.
 
 Turning the reviewer or the orchestrator off ends its reviews at once, and a verdict handed in later is not taken.
+
+## Metro
+
+A map of one project, for a person to look at. **+ → Metro** opens it beside a session, and the project has it as a view of
+its own. Each session right in the project that has a worktree of its own is a line with six stations: its copy, commits,
+pull request, checks, review and merge. An orchestrator's workers are there from their start.
+
+- **What waits for you** stands above the map: a question or request of an agent, an approved pull request whose checks
+  passed, a draft to send, commits to push, an agent that stopped with an error, a worktree to repair. "Nothing waits" is
+  said only when that is known of every line.
+- **It only shows.** Metro sends, merges, fetches and changes nothing. A line leads to its session, a pull request to the
+  forge.
+- **It says what it knows.** "Not yet", "not known", "out of date" and "failed" each have a sign of their own. An approval
+  and checks count for the very commit in the worktree, with nothing uncommitted. Skipped checks are never told as passed.
+  "Approved, checks passed" is not "can be merged": conflicts and the forge's own rules are not read.
+- **Two lines meet** where their commits change the same files, by name alone.
+- **For whom:** a person sees the sessions Pi shows them. What git and the forge say of one is for those with Configure on
+  its agents and Use on its machine.
+- **Movement** is one small pulse for each agent at work and a short moment when something changed. It rests while hidden,
+  and with reduced motion.
+
+What to know:
+
+- It is as old as its last reading, which it names. The forge's word may be 5 minutes old, 15 without an open pull request.
+  Metro never fetches: origin's default branch is as your last fetch left it. **Refresh** reads again.
+- With several pull requests of one branch it says so, and nothing of any of them. It reads the first 50 of a list, so
+  another one beyond that may stay unseen.
+- Checks that ended without a verdict (neutral) are told as skipped. Two looks compare numbers: other checks with the same
+  numbers look the same.
+- At most 16 lines are shown, those that ask first. The rest is counted, and counts as not known.
+- What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
+- Verdicts of this plugin's own [Reviewer](#reviewer) are in the Worktree pane, not on the map: its review station is the
+  forge's.
+- While it reads, "Go on later" may ask you to try again.
 
 ## Same files in two worktrees
 

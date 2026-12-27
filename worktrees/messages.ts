@@ -3,6 +3,7 @@
 
 import type { Refusal } from "./contract.ts";
 import { lifecycleDe, lifecycleEn } from "./lifecycle-messages.ts";
+import { metroDe, metroEn } from "./metro-messages.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { reviewerDe, reviewerEn } from "./reviewer-messages.ts";
 
@@ -114,6 +115,7 @@ export const messages = worktreesPlugin.messages({
 		toolList: "List its workers",
 		...lifecycleEn,
 		...reviewerEn,
+		...metroEn,
 	},
 	de: {
 		kindTitle: "Worktrees",
@@ -224,6 +226,7 @@ export const messages = worktreesPlugin.messages({
 		toolList: "Die eigenen Worker auflisten",
 		...lifecycleDe,
 		...reviewerDe,
+		...metroDe,
 	},
 });
 

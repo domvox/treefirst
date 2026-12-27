@@ -138,6 +138,12 @@ describe("a pull request on GitHub", () => {
 		assert.equal("number" in now.pull && now.pull.state, "open");
 		assert.deepEqual(now.checks, { passed: 1, failed: 1, pending: 0 });
 		for (const path of await checked()) assert.match(path, new RegExp(`/commits/${of.made}/(check-runs|status)`));
+		await forge.set({ ...(await forge.get()), checks: ["skipped", "neutral", "success"] });
+		assert.deepEqual((await look(h)).checks, { passed: 1, failed: 0, pending: 0, skipped: 2 });
+		await forge.set({ ...(await forge.get()), checks: ["skipped"] });
+		assert.deepEqual((await look(h)).checks, { passed: 0, failed: 0, pending: 0, skipped: 1 });
+		await forge.set({ ...(await forge.get()), checks: ["success", "failure"] });
+		await look(h);
 		assert.equal((await checked()).length, 2);
 		assert.deepEqual(mainState(w.at.shop), main);
 		assert.deepEqual(await blocked(of), ["nothingNew"]);

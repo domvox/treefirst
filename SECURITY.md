@@ -23,6 +23,7 @@ On this repository’s GitHub page, open **Security → Report a vulnerability**
 - **Pi Roam updates itself.** If the plugin can’t be loaded on the new version, Pi starts without it. [Check the switch](INSTALL.md#after-pi-roam-updates) after every update.
 - **Races remain** between a check and a write, removal or change in permissions. An ignored file written at the moment of removal is deleted.
 - **The pane shows the last status it read.** It reads again when the session’s agents stop, or when you return to the window after a minute or more. Use **Refresh** for other changes, including those in another session.
+- **Metro shows, it does not judge.** “Approved, checks passed” is what the forge said of that commit at the last reading. Look at the pull request before you merge. While someone has Metro open, the plugin asks git and the forge by itself, on the sessions’ machines and with their sign-ins.
 - **If the forge cannot say whether a pull request exists**, the pane blocks sending. A draft can stay visible with its send action disabled.
 - **If the reply to a pull request is lost**, check the forge directly, and leave the question open if you are unsure. The server blocks a second opening until the first is settled. After two minutes, a mistaken **There is none** while the forge still hides the request can allow a later, separately confirmed send to ask for a duplicate.
 

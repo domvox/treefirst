@@ -29,6 +29,9 @@ export const lifecycleEn = {
 	checksPassed: (count: number) => (count === 1 ? "1 check passed" : `${count} checks passed`),
 	checksFailed: (count: number) => `${count} failed`,
 	checksPending: (count: number) => `${count} running`,
+	checksSkipped: (count: number) => `${count} skipped`,
+	checksOnlySkipped: (count: number) =>
+		count === 1 ? "1 check skipped, none passed" : `${count} checks skipped, none passed`,
 	checksUnknown: "checks not known",
 	checksOther: (commit: string) => `The pull request is at ${commit}, not at the last commit here`,
 	checksPart: "Not checked: the files not committed here",
@@ -264,6 +267,9 @@ export const lifecycleDe: { readonly [K in keyof typeof lifecycleEn]: (typeof li
 	checksPassed: (count) => (count === 1 ? "1 Prüfung bestanden" : `${count} Prüfungen bestanden`),
 	checksFailed: (count) => `${count} fehlgeschlagen`,
 	checksPending: (count) => `${count} laufen`,
+	checksSkipped: (count) => `${count} übersprungen`,
+	checksOnlySkipped: (count) =>
+		count === 1 ? "1 Prüfung übersprungen, keine bestanden" : `${count} Prüfungen übersprungen, keine bestanden`,
 	checksUnknown: "Prüfungen nicht bekannt",
 	checksOther: (commit) => `Der Pull Request steht bei ${commit}, nicht beim letzten Commit hier`,
 	checksPart: "Nicht geprüft: die hier nicht committeten Dateien",

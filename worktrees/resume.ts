@@ -19,6 +19,7 @@ import {
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import { WorktreeId } from "./contract.ts";
+import type { Checks } from "./lifecycle-contract.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { NewRecord, ResumeRecord } from "./readiness-contract.ts";
 
@@ -104,12 +105,20 @@ export function serveResumeStore(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
+/** True of a record of any version. */
+const UNRECORDED = "Skipped ones are not recorded; version 0.4.0 counted them as passed.";
+
+/** What is recorded of `checks`: not how many were skipped, which 0.4.0 has no place for and which are none that passed. */
+export const countsOf = ({ passed, failed, pending }: Checks): Checks => ({ passed, failed, pending });
+
 /** What an agent of the same session goes on from: `record` of the worktree on `branch`, which still stands so. */
 export function resumeText(branch: string, record: ResumeRecord): string {
 	const { commit, uncommitted, pull, pullKnown, pullCommit, checks, note, at } = record;
 	const when = new Date(at).toISOString();
 	const counts =
-		checks === null ? "not known" : `${checks.passed} passed, ${checks.failed} failed, ${checks.pending} not done`;
+		checks === null
+			? "not known"
+			: `${checks.passed} passed, ${checks.failed} failed, ${checks.pending} not done. ${UNRECORDED}`;
 	return [
 		"Go on with the work in this session's own git worktree. Look at its state with git before you change anything.",
 		"",

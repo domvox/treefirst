@@ -64,7 +64,7 @@ type PullsNow = { readonly kind: "known"; readonly value: readonly PullRequest[]
  * The pull requests of `branch`, the open one first, held against what is known here: `Sent` while the forge does not show
  * one that was asked for. Nothing is opened without this. `after`: the id of the last one asked for here, "" for none.
  */
-async function pullsNow(
+export async function pullsNow(
 	reached: Reached,
 	branch: string,
 	openings: Openings,
@@ -192,7 +192,10 @@ export async function lookAt(
 	const pulls = await pullsNow(reached, branch, openings, context);
 	const pull = pulls.kind === "known" ? (pulls.value[0] ?? ({ kind: "noPull" } as const)) : pulls;
 	const checks = "number" in pull && isOpen(pull) ? await reached.checks(pull.commit, context) : null;
-	return { ...stands, forge: reached.forge, pull, checks: checks?.kind === "known" ? checks.value : checks };
+	const asked = { ...stands, forge: reached.forge, pull };
+	if (checks?.kind !== "known") return { ...asked, checks };
+	const { skipped, ...counts } = checks.value;
+	return { ...asked, checks: skipped === 0 ? counts : { ...counts, skipped } };
 }
 
 /** A plan with what sending it needs beside it. */

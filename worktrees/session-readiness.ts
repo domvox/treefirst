@@ -16,7 +16,7 @@ import { OpeningStore } from "./openings.ts";
 import { commitOf, lookAt, originOf } from "./pull-request.ts";
 import { type ResumeRecord, SessionReadiness } from "./readiness-contract.ts";
 import { processesIn } from "./removal.ts";
-import { ResumeStore, resumeText } from "./resume.ts";
+import { countsOf, ResumeStore, resumeText } from "./resume.ts";
 import { mainLocation, ticksOn } from "./session.ts";
 import { atWork, openingsFor } from "./session-lifecycle.ts";
 import { admitPresent } from "./session-worktree.ts";
@@ -141,7 +141,8 @@ export function serveSessionReadiness(host: FacetHost<PiRoamPrincipal>, jobs: Jo
 						const after = await originOf(env, row.path, ctx);
 						if (now === undefined || "reason" in after || after.address.url !== origin.address.url)
 							return { kind: "none" as const };
-						return { kind: "read" as const, ...read.value, here: now };
+						const { commit, reviews } = read.value;
+						return { kind: "read" as const, commit, reviews, here: now };
 					});
 				},
 				look: async (_args, ctx) => {
@@ -194,7 +195,7 @@ export function serveSessionReadiness(host: FacetHost<PiRoamPrincipal>, jobs: Jo
 							// One that was sent and that the forge does not show yet is not none.
 							pullKnown: "number" in pull || pull.kind === "noPull",
 							pullCommit: open?.commit ?? "",
-							checks: checks === null || "reason" in checks ? null : checks,
+							checks: checks === null || "reason" in checks ? null : countsOf(checks),
 							note,
 							at: epochNow(),
 						};
