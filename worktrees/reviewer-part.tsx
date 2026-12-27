@@ -69,6 +69,7 @@ export function ReviewerPart({
 type Calls = {
 	readonly setReviewer: SetReviewer;
 	readonly marks: (args: Record<string, never>, ctx: Context) => Promise<ReviewMark[]>;
+	readonly workerModel: (args: Record<string, never>, ctx: Context) => Promise<ModelChoice | null>;
 	readonly report: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<Review | null>;
 	readonly discard: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<DiscardAnswer>;
 };
@@ -79,7 +80,7 @@ function Reviewing({
 	may,
 	again,
 	rows: { setting, asked, others },
-	calls: { setReviewer, marks, report, discard },
+	calls: { setReviewer, marks, workerModel, report, discard },
 }: {
 	readonly session: SessionId;
 	readonly may: boolean;
@@ -108,6 +109,7 @@ function Reviewing({
 					project={role.project}
 					set={setReviewer}
 					used={used}
+					workerModel={workerModel}
 				/>
 			) : null}
 			{role !== undefined && (on !== undefined || runs.length > 0) ? (
@@ -135,15 +137,18 @@ function ReviewerSetting({
 	may,
 	project,
 	set,
+	workerModel,
 }: {
 	readonly on: Setting | undefined;
 	readonly used: number;
 	readonly may: boolean;
 	readonly project: WorkspaceId;
 	readonly set: SetReviewer;
+	readonly workerModel: Calls["workerModel"];
 }) {
 	const { t } = useMessages(messages);
 	const models = useSessionModels(project, "new");
+	const theirs = useWorkerModel(workerModel);
 	const action = useAction();
 	const [model, setModel] = useState<ModelChoice | null>(on?.model ?? null);
 	const [text, setText] = useState(`${on?.runs ?? RUNS_FIRST}`);
@@ -181,6 +186,14 @@ function ReviewerSetting({
 				) : (
 					<ValueRow label={t("reviewerModelLabel")} value={model?.model ?? ""} />
 				)}
+				<ValueRow
+					data={{
+						"data-worktrees-worker-model":
+							theirs === undefined ? "reading" : theirs === null ? "unknown" : "known",
+					}}
+					label={t("workerModelLabel")}
+					value={theirs === undefined ? t("loading") : (theirs?.model ?? t("workerModelUnknown"))}
+				/>
 				{may ? (
 					<InputRow
 						data={{ "data-worktrees-reviewer-runs": "" }}
@@ -194,7 +207,13 @@ function ReviewerSetting({
 			</RowList>
 			{models.kind === "failed" ? <ErrorLine text={models.error} /> : null}
 			{models.kind === "unavailable" ? <ErrorLine text={models.why} /> : null}
-			<RowNote>{t("reviewerModel")}</RowNote>
+			{model !== null && theirs?.model === model.model ? (
+				<RowNote data={{ "data-worktrees-reviewer-same": "" }} Icon={WarningIcon}>
+					{t("reviewerSameModel")}
+				</RowNote>
+			) : (
+				<RowNote>{t("reviewerModel")}</RowNote>
+			)}
 			{on === undefined ? null : (
 				<RowNote data={{ "data-worktrees-reviewer-used": "" }}>{t("reviewerIsOn", used, on.runs)}</RowNote>
 			)}
@@ -234,6 +253,27 @@ function ReviewerSetting({
 			<ErrorLine text={action.error} />
 		</section>
 	);
+}
+
+/** The model new workers start with, asked as the part opens and when the person comes back; `undefined`: not said yet. */
+function useWorkerModel(ask: Calls["workerModel"]): ModelChoice | null | undefined {
+	const action = useAction();
+	const [model, setModel] = useState<ModelChoice | null>();
+	const look = useEffectEvent(async (gone: () => boolean) => {
+		const done = await action.overlap((ctx) => ask({}, ctx));
+		if (!gone()) setModel(done.kind === "done" ? done.value : null);
+	});
+	useEffect(() => {
+		let gone = false;
+		const again = () => void look(() => gone);
+		again();
+		window.addEventListener("focus", again);
+		return () => {
+			gone = true;
+			window.removeEventListener("focus", again);
+		};
+	}, []);
+	return model;
 }
 
 /** Each state's word and weight: only one is good, and none looks like another. */

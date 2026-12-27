@@ -110,6 +110,7 @@ type Says = {
 	readonly report?: Review | null;
 	readonly answer?: SettingAnswer;
 	readonly discard?: DiscardAnswer;
+	readonly workerModel?: Setting["model"];
 };
 
 /** The part over what `says` says; what the page asked its server to do. */
@@ -134,6 +135,7 @@ async function open(says: Says = {}) {
 					ask: async () => ({ kind: "refused", why: "" }),
 					submit: async () => ({ kind: "refused", why: "" }),
 					held: async () => null,
+					workerModel: async () => says.workerModel ?? null,
 					report: async () => says.report ?? null,
 					marks: async () => {
 						if (says.marks === "fails") throw invalid("args", "no");
@@ -206,6 +208,24 @@ describe("the reviewer's setting", () => {
 		await waitFor(() => assert.equal(button("[data-worktrees-reviewer-off]").disabled, false));
 		await p.user.click(button("[data-worktrees-reviewer-off]"));
 		await waitFor(() => assert.deepEqual(calls, [{ model: MODEL, runs: 25 }, null]));
+	});
+
+	it("names the workers' model beside the reviewer's, and says when it is the same one", async () => {
+		await open({ setting: SETTING, workerModel: { ...MODEL, model: "luna" } as Setting["model"] });
+		await waitFor(() => assert.match(text('[data-worktrees-worker-model="known"]'), /New workers use.*luna/));
+		assert.equal(all("[data-worktrees-reviewer-same]").length, 0);
+		assert.match(text("[data-worktrees-reviewer]"), /another model than the worker's/);
+	});
+
+	it("warns of a reviewer on the workers' own model", async () => {
+		await open({ setting: SETTING, workerModel: MODEL });
+		await waitFor(() => assert.match(text("[data-worktrees-reviewer-same]"), /No review starts.*pick another/));
+	});
+
+	it("says that the workers' model is not known where it can't be told", async () => {
+		await open({ setting: SETTING });
+		await waitFor(() => assert.match(text('[data-worktrees-worker-model="unknown"]'), /Not known/));
+		assert.equal(all("[data-worktrees-reviewer-same]").length, 0);
 	});
 
 	it("is only to look at without the right", async () => {

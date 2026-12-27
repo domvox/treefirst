@@ -3,6 +3,8 @@
 // worker was asked, its task and each later message, noted only while a reviewer is on. `reviews`: one row per run,
 // written before anything of it is made, so it counts whatever becomes of it; its report is one `json` column that no
 // list reads. `review-rulings`: one row per question the owner was asked. All go with the orchestrator's session.
+// `reviewer-sessions`: every session ever made as a reviewer, which goes only with that session itself: its gate holds it
+// for good, whatever became of its orchestrator and of its review.
 //
 // What two calls at once must not both do is refused in the transaction that writes, whatever locks are held: a second
 // live run of a worker (`begin`), a verdict for a run that is over (`judge`), any state of one that ended (`advance`).
@@ -35,11 +37,13 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { worktreesFolderOf } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import {
 	Check,
 	Earlier,
 	Finding,
+	Held,
 	NoVerdict,
 	OwnerReason,
 	type Review,
@@ -153,6 +157,8 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		/** How many runs turning on `setting` started. */
 		used: method(obj({ setting: SettingId }), int()),
 		one: method(Of, union([ReviewRow, nul()])),
+		/** What session `session` was ever made to review, `over` unless that is under way; `null`: it is no reviewer. */
+		held: method(obj({ session: str() }), union([Held, nul()])),
 		/** The run session `session` does or did. */
 		doneBy: method(obj({ session: str() }), union([ReviewRow, nul()])),
 		/** A new run's row; `null`: the worker has one under way, or the reviewer is not on as `setting` any more. */
@@ -199,7 +205,7 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		ask: method(Asked),
 		/** What became of question `request`. */
 		rule: method(obj({ request: str(), say: oneOf("goOn", "stop", "none"), person: str(), at: EpochMs })),
-		/** Forgets session `session` as an orchestrator. Safe to repeat. */
+		/** Forgets session `session`, removed for good, as an orchestrator and as a reviewer. Safe to repeat. */
 		forget: method(obj({ session: SessionId })),
 	},
 });
@@ -287,6 +293,12 @@ const Runs = worktreesPlugin.table("reviews", {
 		by_session: ["session", "startedAt"],
 		by_setting: ["setting", "startedAt"],
 	},
+});
+
+const Sessions = worktreesPlugin.table("reviewer-sessions", {
+	version: 1,
+	columns: { session: str(), review: str<ReviewId>(), repository: str(), folder: str(), path: str(), commit: str() },
+	key: ["session"],
 });
 
 const Rulings = worktreesPlugin.table("review-rulings", {
@@ -417,6 +429,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 		const tasks = self.table(Tasks);
 		const runs = self.table(Runs);
 		const rulings = self.table(Rulings);
+		const sessions = self.table(Sessions);
 		type Tx = Parameters<Parameters<typeof self.tx>[0]>[0];
 		const publicSetting = (row: {
 			setting: SettingId;
@@ -559,6 +572,14 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					const row = await tx.get(runs, { review });
 					return row === undefined ? null : rowOf(row as Parameters<typeof rowOf>[0]);
 				}, ctx),
+			held: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					const made = await tx.get(sessions, { session });
+					if (made === undefined) return null;
+					const { session: _session, ...of } = made;
+					// Its run gone with its orchestrator, it is over.
+					return { ...of, over: (await tx.get(runs, { review: made.review }))?.endedAt !== 0 };
+				}, ctx),
 			doneBy: ({ session }, ctx) =>
 				self.tx(
 					async (tx) => (session === "" ? null : ((await all(tx, ofReviewer({ session }))).at(-1) ?? null)),
@@ -627,7 +648,18 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			made: ({ review, ...known }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(runs, { review });
-					if (row !== undefined) tx.put(runs, { ...row, ...known });
+					if (row === undefined) return null;
+					tx.put(runs, { ...row, ...known });
+					const { repository, path, commit } = row;
+					if (known.session !== undefined)
+						tx.put(sessions, {
+							session: known.session,
+							review,
+							repository,
+							folder: worktreesFolderOf(repository),
+							path,
+							commit,
+						});
 					return null;
 				}, ctx),
 			rulings: ({ worker }, ctx) =>
@@ -656,6 +688,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
+					if ((await tx.get(sessions, { session })) !== undefined) tx.delete(sessions, { session });
 					if ((await tx.get(reviewers, { session })) !== undefined) tx.delete(reviewers, { session });
 					for await (const { review } of tx.rows(runs, ofOrchestrator({ orchestrator: session })))
 						tx.delete(runs, { review });

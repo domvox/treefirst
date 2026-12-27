@@ -58,7 +58,7 @@ export default defineFacet((host, self) => {
 	serveToolSwitches(host, ReviewToolsKind, REVIEW_SWITCHES, ReviewSwitches);
 	serveReviewsStore(host);
 	serveSessionReviews(host, jobs);
-	// An orchestrator removed for good takes its role and its lists; its workers' and reviewers' sessions, their worktrees
+	// A reviewer's session removed for good takes with it that it was one; an orchestrator its role and its lists; its workers' and reviewers' sessions, their worktrees
 	// and checkouts stay.
 	// Any session's records of how its worktrees stood go with it.
 	self.contribute(SessionRemoved, async (session, ctx) => {

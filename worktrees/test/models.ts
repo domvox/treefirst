@@ -21,8 +21,8 @@ export type Asked = {
 	readonly said: readonly { readonly role: string; readonly text: string }[];
 };
 
-/** Tool calls, each its name and arguments; or words, which end the run. */
-export type Reply = string | readonly (readonly [string, Record<string, unknown>])[];
+/** Tool calls, each its name and arguments; words, which end the run; or a refusal of the request, which fails it. */
+export type Reply = string | { readonly refused: true } | readonly (readonly [string, Record<string, unknown>])[];
 export type Model = (asked: Asked) => Reply | Promise<Reply>;
 
 /** What the newest message of `asked` says. */
@@ -51,6 +51,11 @@ export async function httpModels(models: Readonly<Record<string, Model>>) {
 		const one: Asked = { model, body, said };
 		asked.push(one);
 		const reply = await models[model]!(one);
+		if (typeof reply !== "string" && "refused" in reply) {
+			response.writeHead(400, { "content-type": "application/json" });
+			response.end(JSON.stringify({ error: { message: "No such luck", type: "invalid_request_error" } }));
+			return;
+		}
 		const chunk = (delta: object, finish_reason: string | null = null) =>
 			`data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
 		response.writeHead(200, { "content-type": "text/event-stream" });

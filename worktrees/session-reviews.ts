@@ -109,6 +109,7 @@ import {
 	sends,
 	type Work,
 	workerFor,
+	workerModel,
 } from "./session-workers.ts";
 import { admitPresent, wordsOf } from "./session-worktree.ts";
 import { WorktreeStore } from "./store.ts";
@@ -262,18 +263,18 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					);
 					return awaitWithContext(judging, ctx);
 				},
-				held: async (_args, ctx) => {
-					const row = await reviews.doneBy({ session }, ctx);
-					if (row === null) return null;
-					const { review, repository, path, commit } = row.line;
-					return {
-						review,
-						repository,
-						folder: worktreesFolderOf(repository),
-						path,
-						commit,
-						over: !isLive(row.line),
-					};
+				held: (_args, ctx) => reviews.held({ session }, ctx),
+				workerModel: async (_args, ctx) => {
+					const now = work();
+					try {
+						return await now.host.root(async (root) => {
+							const role = await store.role({ session }, root);
+							return role === null ? null : await workerModel(now, role.project, root);
+						}, ctx);
+					} catch {
+						ctx.abortSignal?.throwIfAborted();
+						return null;
+					}
 				},
 				report: async ({ review }, ctx) => {
 					const row = await its(review, ctx);

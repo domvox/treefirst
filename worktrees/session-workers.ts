@@ -46,7 +46,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import type { InputAuthor, Location } from "@earendil-works/pi-roam/v1/harness";
+import type { InputAuthor, Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerOfPrincipal,
 	type ExecutionEnv,
@@ -570,6 +570,14 @@ const stateOf = ({ worker, session, worktree, path, branch, started }: WorkerRow
 	started,
 });
 
+/** The model a new worker in `project` starts with: the project's sessions' own, else the orchestrator's; `null`: none. */
+export const workerModel = async (
+	{ host, session }: Pick<Work, "host" | "session">,
+	project: WorkspaceId,
+	root: Root,
+): Promise<ModelChoice | null> =>
+	(await nearestDefaults(project, root)).model ?? (await sessionModel(host, session, root));
+
 /** The worker's session, right below the project at the main checkout, where its agents change nothing. */
 async function makeSession(
 	{ session: orchestrator, reaching, store, host }: Work,
@@ -589,7 +597,7 @@ async function makeSession(
 	} catch {
 		return no("the machine or the folder can't be used now");
 	}
-	const model = (await nearestDefaults(role.project, root)).model ?? (await sessionModel(host, orchestrator, root));
+	const model = await workerModel({ host, session: orchestrator }, role.project, root);
 	if (model === null) return no("neither the project's session defaults nor this session have a model for a worker");
 	const stopped = await going(root);
 	if (stopped !== undefined) return stopped;

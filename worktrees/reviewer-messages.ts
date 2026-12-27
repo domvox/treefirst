@@ -20,6 +20,10 @@ export const reviewerEn = {
 		"It can run commands, which is no sandbox. Its approval is a model's opinion, never a security check.",
 	reviewerModel: "It has to be another model than the worker's: that is checked at each start.",
 	reviewerModelLabel: "Model",
+	workerModelLabel: "New workers use",
+	workerModelUnknown: "Not known",
+	reviewerSameModel:
+		"That is the model new workers start with. No review starts of a worker on the reviewer's own model: pick another.",
 	reviewerRuns: "Reviews at most",
 	reviewerRunsBad: (most: number) => `A number from 1 to ${most}.`,
 	reviewerOn: "Turn on",
@@ -117,6 +121,10 @@ export const reviewerDe: typeof reviewerEn = {
 		"Er kann Befehle ausführen, und das ist keine Sandbox. Seine Zustimmung ist die Meinung eines Modells, nie eine Sicherheitsprüfung.",
 	reviewerModel: "Es muss ein anderes Modell sein als das des Workers: Das wird bei jedem Start geprüft.",
 	reviewerModelLabel: "Modell",
+	workerModelLabel: "Neue Worker nutzen",
+	workerModelUnknown: "Nicht bekannt",
+	reviewerSameModel:
+		"Mit diesem Modell beginnen neue Worker. Für einen Worker mit dem Modell des Reviewers startet kein Review: Wähle ein anderes.",
 	reviewerRuns: "Reviews höchstens",
 	reviewerRunsBad: (most: number) => `Eine Zahl von 1 bis ${most}.`,
 	reviewerOn: "Einschalten",

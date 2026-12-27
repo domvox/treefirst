@@ -83,7 +83,8 @@ export type Reviewer = (context: Context, anew?: boolean) => Promise<Held | null
 /**
  * Asks the server whether session `session` is a reviewer. That it is none is kept, so any other session asks once: a
  * reviewer is told nothing before the server had its gate ask anew (`reviewingNow`). That it is one is asked each time,
- * as its review ends; one that is known no more, its orchestrator removed say, is over and never another's session.
+ * as its review ends. The store keeps which sessions were ever made as reviewers, so one whose orchestrator was removed
+ * is one still, and over; should it be known no more, it is so here all the same.
  */
 export function reviewerOf(session: SessionId): Reviewer {
 	let known: Held | null | undefined;

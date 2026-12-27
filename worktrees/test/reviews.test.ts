@@ -7,9 +7,16 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, Workspace, type WorkspaceId, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	Question,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { RequestOutcomeOf, raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
 import { PlaceKind } from "../contract.ts";
-import { MAX_AT_ONCE } from "../reviewer-contract.ts";
+import { MAX_AT_ONCE, RUN_MINUTES } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
 import { refused, started } from "./orchestration.ts";
 import { git, mainState } from "./repositories.ts";
@@ -21,6 +28,7 @@ import {
 	eventually,
 	finding,
 	finds,
+	later,
 	type R,
 	reviewing,
 	submit,
@@ -252,6 +260,38 @@ describe("a reviewer that gives no verdict", () => {
 		assert.deepEqual([run!.state, run!.why, run!.detail], ["failed", "couldNot", "No compiler."]);
 	});
 
+	it("whose model failed is over", async () => {
+		const { h } = await r.orchestrator("Failed", {}, 1);
+		r.reviewers.set("failed", () => ({ refused: true }));
+		await r.worked(h, "failed");
+		await r.ask(h, "failed", 90);
+		assert.deepEqual(
+			(await r.lines(h)).map(({ state, why }) => [state, why]),
+			[["failed", "agentFailed"]],
+		);
+		assert.equal(await r.mark(h), "owner");
+	});
+
+	it(`that takes over ${RUN_MINUTES} minutes is over when it is asked for next, and its agent is stopped`, async () => {
+		const { h } = await r.orchestrator("Long", {}, 1);
+		let turns = 0;
+		r.reviewers.set("long", (_given, at) => {
+			turns = at;
+			return at === 0 ? bash("sleep 8") : "ok";
+		});
+		await r.worked(h, "long");
+		assert.equal(await kind(r.ask(h, "long", 0)), "reviewing");
+		await later((RUN_MINUTES - 1) * 60_000, () => r.ask(h, "long", 0));
+		assert.equal((await r.lines(h))[0]!.state, "reviewing", "not before");
+		await later((RUN_MINUTES + 1) * 60_000, () => r.ask(h, "long", 0));
+		assert.deepEqual(
+			(await r.lines(h)).map(({ state, why }) => [state, why]),
+			[["failed", "tooLong"]],
+		);
+		await new Promise((next) => setTimeout(next, 9000));
+		assert.equal(turns, 0, "it was stopped in its command");
+	});
+
 	it("whose session a person archived is over", async () => {
 		const { h, place } = await r.orchestrator("Archived", {}, 1);
 		r.reviewers.set("archived", (_given, at) => (at === 0 ? bash("sleep 20") : "ok"));
@@ -300,6 +340,32 @@ describe("the owner", () => {
 		assert.equal(await kind(r.ask(h, "stalled")), "stopped");
 		assert.equal(await r.mark(h), "stopped");
 		assert.equal((await mine()).length, 0);
+	});
+
+	it("is asked anew when the question ran out: no answer is neither a yes nor a stop", async () => {
+		const { h } = await r.orchestrator("Ran out");
+		r.reviewers.set("ranout", () => "No verdict.");
+		await r.worked(h, "ranout");
+		assert.equal(await kind(r.ask(h, "ranout", 100)), "owner");
+		const mine = async () => (await r.inbox()).filter(({ description }) => description.includes("Task ranout"));
+		const [first] = await mine();
+		// Eight days on, past the seven a question lasts; Pi looks at its deadlines anew as another question is raised.
+		await later(8 * 24 * 3600_000, () =>
+			r.w.t.host.root(async (ctx) => {
+				const by = { kind: "person", person: r.w.owner.person } as const;
+				const another = { workspace: h.workspace, input: { question: "Another?" }, why: "", by };
+				await raiseAsServer(await ctx.get(Things, {}), Question, another, ctx);
+				const { outcome } = await ctx.get(RequestOutcomeOf, { request: first!.request });
+				await eventually("the first one's end", () => outcome.value.kind !== "open");
+				assert.equal(outcome.value.kind, "expired");
+			}, context),
+		);
+		const answer = await r.ask(h, "ranout", 0);
+		assert.deepEqual(answer.kind === "owner" && [answer.reason, answer.asked], ["noVerdict", true]);
+		const [again, ...more] = await mine();
+		assert.equal(more.length, 0);
+		assert.notEqual(again!.request, first!.request);
+		assert.equal((await r.lines(h)).length, 2, "nothing ran meanwhile");
 	});
 
 	it("is asked when the worker changed nothing; one who declines stops it", async () => {
@@ -517,6 +583,14 @@ describe("who may", () => {
 		refused(await r.ask(h, "lost"), /may no longer make its sessions here/);
 		assert.equal((await r.lines(h)).length, 0);
 	});
+});
+
+it("says which model new workers start with, and nothing where that can't be told", async () => {
+	const { h, place } = await r.orchestrator("Their model");
+	const of = (session: typeof h.session) => r.person(session, (reviews, ctx) => reviews.workerModel({}, ctx));
+	assert.deepEqual(await of(h.session), r.worker);
+	const other = await r.o.sessionIn(place);
+	assert.equal(await of(other.session), null, "it starts none");
 });
 
 it("a checkout is removed by a person once its review is over, never with a file of its own in it", async () => {

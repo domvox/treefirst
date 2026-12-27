@@ -321,7 +321,8 @@ export type ReviewMark = Static<typeof ReviewMark>;
  *
  * `setReviewer` is a person's, with Configure on the session's agents and the role standing; `null` turns it off, which
  * stops the reviewers under way; asked while it is on, the model and the number of runs change, and those used stay used. `ask` is the orchestrator's own agents', `submit` the reviewer's own. `held` is for the
- * gate of the session's process: `null`, it is no reviewer. `report` is one of the reviews above, whole; `null`: none of
+ * gate of the session's process: `null`, it was never made as a reviewer. `workerModel` is the one new workers of the
+ * orchestrator start with; `null`: that can't be told. `report` is one of the reviews above, whole; `null`: none of
  * them. `marks` is one for each worker of an orchestrator, read anew; whoever may not use the machine gets `notKnown`
  * for what git would have to say. `discard` is a person's, with Configure and Use, and never forced.
  */
@@ -344,6 +345,7 @@ export const SessionReviews = worktreesPlugin.remote("session-reviews", {
 		ask: method(obj({ key: Key, waitSeconds: int({ min: 0, max: MAX_WAIT_SECONDS }) }), AskAnswer),
 		submit: method(Verdict, SubmitAnswer),
 		held: method(obj({}), union([Held, nul()])),
+		workerModel: method(obj({}), union([ModelChoice, nul()])),
 		report: method(obj({ review: ReviewId }), union([Review, nul()])),
 		marks: method(obj({}), arr(ReviewMark)),
 		discard: method(obj({ review: ReviewId }), DiscardAnswer),

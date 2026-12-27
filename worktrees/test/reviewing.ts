@@ -225,6 +225,17 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 }
 export type R = Awaited<ReturnType<typeof reviewing>>;
 
+/** Runs `work` as if it were `ms` later: the server is in this process, so its clock is this one. */
+export async function later<T>(ms: number, work: () => Promise<T>): Promise<T> {
+	const { now } = Date;
+	Date.now = () => now() + ms;
+	try {
+		return await work();
+	} finally {
+		Date.now = now;
+	}
+}
+
 /** Waits for `there`, 30 seconds at most. */
 export async function eventually(what: string, there: () => boolean | Promise<boolean>): Promise<void> {
 	for (let tries = 0; tries < 600; tries++) {

@@ -7,14 +7,14 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { TestHarness } from "@earendil-works/pi-roam/v1/testing";
 import { SessionReviews } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
 import { WorkersStore } from "../workers-store.ts";
 import { git } from "./repositories.ts";
-import { approves, bash, eventually, type R, reviewing } from "./reviewing.ts";
+import { approves, bash, eventually, type R, reviewing, submit } from "./reviewing.ts";
 
 const PATH = process.env.PATH;
 let r: R;
@@ -84,7 +84,21 @@ exec "$real" "$@"
 			["verdict", "approved", "there", true],
 		],
 	);
+	// One more, approved, whose orchestrator is then removed for good: nothing of the review is left.
+	const { h: gone, place } = await r.orchestrator("gone");
+	await r.worked(gone, "gone");
+	assert.equal((await r.ask(gone, "gone")).kind, "approved");
+	const orphan = (await r.lines(gone))[0]!;
 	for (const key of KEYS) await all[key].h.close(context);
+	await gone.close(context);
+	await r.w.as(async (ctx) => {
+		const held = withTicks(await ctx.get(Workspace, { workspace: place.workspace }), "move")!;
+		await held.archiveWorkspace({ workspace: gone.workspace, archived: true }, ctx);
+		await held.removeWorkspace({ workspace: gone.workspace }, ctx);
+	});
+	const rowOf = (host = r.w.t.host) =>
+		host.root(async (ctx) => (await ctx.get(ReviewsStore, {})).one({ review: orphan.review }, ctx), context);
+	await eventually("its row gone", async () => (await rowOf()) === null);
 	const next = await r.w.t.restart(context);
 	try {
 		await writeFile(join(dir, "over"), "");
@@ -96,6 +110,31 @@ exec "$real" "$@"
 			const text = "Sent before.";
 			await control.send({ text, requestId: `review:${review}`, author, whenBusy: "followUp" }, ctx);
 		}, context);
+		// Its process is a new one, which knows of no review: a person's words set it to work again.
+		let seen: readonly string[] = [];
+		r.reviewers.set("gone", (_given, at, asked) => {
+			seen = asked.said.filter(({ role }) => role === "tool").map(({ text }) => text);
+			const tries = ["pi__subagents__tools__spawn({ name: 'x', task: 'x' })", "write({ path: 'x', content: 'x' })"];
+			const each = tries.map(
+				(one) => `try { await tools.${one}; said.push("RAN"); } catch (e) { said.push(String(e)); }`,
+			);
+			if (at === 0) return [["codemode", { code: `const said = []; ${each.join(" ")} return said.join("\\n");` }]];
+			if (at === 1) return bash("echo COMMAND-RAN");
+			if (at === 2) return submit();
+			return at === 3 ? [["read", { path: "readme" }]] : "ok";
+		});
+		await next.host.root(async (ctx) => {
+			const control = await ctx.get(SessionControl, { session: orphan.session as SessionId });
+			const author = { kind: "person", person: r.w.owner.person, name: "Owner" } as const;
+			await control.send({ text: "Go on.", requestId: "after", author, whenBusy: "followUp" }, ctx);
+		}, context);
+		await eventually("its last try", () => seen.length >= 5);
+		const [scripted, command, verdict, read] = seen.slice(-4) as [string, string, string, string];
+		assert.equal(scripted.match(/This session reviews one commit, and \w+ is off in it/g)?.length, 2, scripted);
+		assert.equal(scripted.includes("RAN"), false);
+		assert.match(command, /its review is over/);
+		assert.match(verdict, /reviews nothing/);
+		assert.match(read, /readme/, "it may read on");
 		const ask = async (key: Key, waitSeconds = 60) => {
 			const own = all[key].h.session;
 			const link = await next.client({ kind: "worker", session: own }, context);
