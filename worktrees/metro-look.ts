@@ -101,6 +101,8 @@ export function branches(line: Line): ReadonlyMap<StationName, readonly Wait[]> 
 export type Seen = {
 	readonly under: Readonly<Record<StationName, Drawn>>;
 	readonly waits: readonly string[];
+	/** Every fact of its stations, to tell whether any changed. */
+	readonly facts: string;
 	readonly asks: boolean;
 };
 
@@ -108,10 +110,12 @@ export function seenOf(line: Line, asks: boolean): Seen {
 	const under = {} as Record<StationName, Drawn>;
 	for (const at of STATIONS) {
 		const now = drawnOf(line, at);
-		// An agent that starts or stops changes nothing of the station it stands at.
-		under[at] = now === "working" ? "done" : now;
+		// Whether an agent works there says nothing of the station: what its fact alone would be marked, the only two marks
+		// that its work covers.
+		const { kind } = line.stations[at];
+		under[at] = now === "working" ? (kind === "notYet" || kind === "none" ? "notYet" : "done") : now;
 	}
-	return { under, waits: line.waits.map(waitKey), asks };
+	return { under, waits: line.waits.map(waitKey), facts: JSON.stringify(line.stations), asks };
 }
 
 /** One wait of a line, told from its others. */
@@ -128,10 +132,12 @@ export function momentOf(before: Seen, now: Seen, line: Line): Moment | undefine
 	const known = (under: Drawn) => read(under) && under !== "notRead";
 	const fresh = line.waits.find((wait) => {
 		if (before.waits.includes(waitKey(wait))) return false;
-		// What waited before it could be told is found now, not new: a question while nobody could say who asks, and all
-		// that rests on what git and the forge say while part of that was not known. That an agent stopped is Pi's, live.
+		// A question is Pi's, live, and new unless nobody could say before who asks. So is that an agent stopped with an
+		// error. All else rests on what git and the forge say, and is held back while the agent works: it is new only where
+		// that changed, and all of it was known before. Else it is found now, or shows because the agent stopped.
 		if (wait.kind === "asked") return before.asks;
-		return wait.kind === "stopped" || STATIONS.every((at) => read(before.under[at]));
+		if (wait.kind === "stopped") return true;
+		return before.facts !== now.facts && STATIONS.every((at) => read(before.under[at]));
 	});
 	if (fresh !== undefined) return { at: leavesAt(line, fresh.at), kind: "wait" };
 	const at = STATIONS.findLast((station) => {

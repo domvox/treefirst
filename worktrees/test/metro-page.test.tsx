@@ -513,14 +513,11 @@ describe("Metro only shows", () => {
 		await page.user.click(button("s3"));
 		const said = () => text("[data-metro-fact=review] dd");
 		await waitFor(() =>
-			assert.equal(
-				said(),
-				"Do poprawy: ania, bartek i jeszcze 1 kontoi jeszcze 1 konto, dla wcześniejszej wersjic02d9e1",
-			),
+			assert.equal(said(), "Do poprawy: ania, bartek i jeszcze 1 kontoi jeszcze 1 konto, dla innej wersjic02d9e1"),
 		);
 		tell(of({ more: 0, others: 3 }));
 		await waitFor(() =>
-			assert.equal(said(), "Do poprawy: ania, bartek" + "i jeszcze 3 konta, dla wcześniejszych wersji" + "c02d9e1"),
+			assert.equal(said(), "Do poprawy: ania, bartek" + "i jeszcze 3 konta, dla innych wersji" + "c02d9e1"),
 		);
 		tell(of({ more: 0, others: 0 }));
 		await waitFor(() => assert.equal(said(), "Do poprawy: ania, bartekc02d9e1"));
