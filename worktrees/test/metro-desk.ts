@@ -48,6 +48,10 @@ export async function desk(count = 1, shared = false) {
 	const forge = {
 		pulls: rows.map(({ branch }, i) => pullOf(i + 1, branch, heads[i]!, { user: { login: "ann" } })),
 		checks: ["success"],
+		/** The states of its statuses, which it keeps apart from its check-runs. */
+		statuses: [] as string[],
+		/** What its lists show while they are behind, not what is so. */
+		listed: undefined as undefined | ReturnType<typeof pullOf>[],
 		/** A repository that has none. */
 		unknown: "",
 		reviews: (number: number): unknown[] => [
@@ -58,15 +62,18 @@ export async function desk(count = 1, shared = false) {
 		if (forge.unknown !== "" && args.includes(`repos/${forge.unknown}`)) return [];
 		const path = args.split(" ").at(-1)!.replace("repos/acme/shop", "").replace(/\?.*$/, "");
 		const [, number = "", reviews] = /^\/pulls\/(\d+)(\/reviews)?$/.exec(path) ?? [];
-		if (path === "/pulls") return forge.pulls.filter(({ head }) => args.includes(`head=acme:${head.ref} `));
+		if (path === "/pulls")
+			return (forge.listed ?? forge.pulls).filter(({ head }) => args.includes(`head=acme:${head.ref} `));
 		if (reviews !== undefined) return forge.reviews(Number(number));
 		if (number !== "") return forge.pulls[Number(number) - 1];
 		if (path.endsWith("/check-runs"))
 			return {
 				total_count: forge.checks.length,
-				check_runs: forge.checks.map((conclusion) => ({ status: "completed", conclusion })),
+				check_runs: forge.checks.map((each) =>
+					each === "queued" ? { status: each, conclusion: null } : { status: "completed", conclusion: each },
+				),
 			};
-		return { total_count: 0, statuses: [] };
+		return { total_count: forge.statuses.length, statuses: forge.statuses.map((status) => ({ status })) };
 	};
 	const ran: Command[] = [];
 	const errors: unknown[] = [];

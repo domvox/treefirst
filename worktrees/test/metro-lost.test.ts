@@ -406,7 +406,9 @@ describe("the reader alone", () => {
 				readings.want([{ row, working, touchedAt: touchedAt as EpochMs }], mode, ctx);
 				await readings.done();
 				const calls = (await forge.calls()).slice(asked);
-				return [counted - git, calls.filter((each) => each.at(-1)!.endsWith("/pulls")).length];
+				// Each reading begins with a list; that of an open one ends with another, after its checks.
+				const isList = calls.map((each) => each.at(-1)!.endsWith("/pulls"));
+				return [counted - git, isList.filter((is, i) => is && (i === 0 || isList[i - 1])).length];
 			};
 			const MIN = 60_000;
 			const set = (more: Record<string, unknown>) =>

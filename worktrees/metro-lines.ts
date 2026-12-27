@@ -82,8 +82,9 @@ export type GitReading =
 /**
  * One reading of the forge, its first question asked at `at`, of what git had read right before (`of`). `pulls`: every pull
  * request of the branch, the open one first, then the newest, each as the forge had it last. `stands`: how the commit here
- * stands to those of them that matter. `checks` and `reviews`: of the open one's commit as each was asked for. `whole`: all of
- * it was so together, and `of` was still so after it; else why that can't be said.
+ * stands to those of them that matter. `checks`: of the open one's commit; that all passed, or that there are none, is `whole`
+ * only when two looks in a row said so, as one asks for them in parts. `reviews`: of pull request `number` at the commit it had.
+ * `whole`: all of it was so together, and `of` was still so after it; else why that can't be said.
  */
 export type ForgeRead = {
 	readonly kind: "read";
@@ -93,7 +94,7 @@ export type ForgeRead = {
 	readonly pulls: readonly PullRequest[] | Sent | NotKnown;
 	readonly stands: readonly Of<Stands>[];
 	readonly checks: Of<Checks> | null;
-	readonly reviews: Of<readonly Review[]> | null;
+	readonly reviews: (Of<readonly Review[]> & { readonly number: number }) | null;
 	readonly whole: true | NotKnown;
 };
 export type ForgeReading = typeof READING | ForgeRead;
@@ -162,17 +163,21 @@ const allOf = (fact: typeof NOT_YET | typeof READING | NotKnown, copy: CopyFact 
 	merged: fact,
 });
 
-/** The pull request a line shows: the open one; else the one everything here was merged with; else the newest. */
-function shownOf(pulls: readonly PullRequest[], { commit, count }: GitRead): PullRequest | undefined {
-	const merged = pulls.filter(({ state }) => state === "merged");
-	return (
-		pulls.find(isOpen) ??
-		merged.find((pull) => pull.commit === commit) ??
-		(count === 0 ? merged[0] : undefined) ??
-		pulls[0]
-	);
-}
 const isOpen = ({ state }: PullRequest) => state === "open" || state === "draft";
+
+/**
+ * The pull requests of a branch at commit `commit` when more than one matters: more than one is open, or one is and another
+ * one is of this very commit. Which of them a person means nobody here can know.
+ */
+export function severalIn(pulls: readonly PullRequest[], commit: string): readonly PullRequest[] {
+	const open = pulls.filter(isOpen);
+	const matter = open.length === 0 ? [] : pulls.filter((pull) => isOpen(pull) || pull.commit === commit);
+	return matter.length > 1 ? matter : [];
+}
+
+/** The pull request a line shows: the open one; else the one that merged what is here; else the newest. */
+const shownOf = (pulls: readonly PullRequest[], { commit }: GitRead): PullRequest | undefined =>
+	pulls.find(isOpen) ?? pulls.find((pull) => pull.state === "merged" && pull.commit === commit) ?? pulls[0];
 
 /** How the commit here stands to that of `pull`. */
 function standsOf({ of, stands }: ForgeRead, { commit }: GitRead, pull: PullRequest): Stands | NotKnown {
@@ -209,8 +214,8 @@ function stationsOf(facts: LineFacts): { stations: Stations; tree: TreeFact } {
 		if (count > 0) return { kind: "some", count };
 		return had ? { kind: "some", count: null } : NOT_YET;
 	};
-	const hanging = (fact: typeof NOT_YET | typeof READING | NotKnown) => ({
-		stations: { ...allOf(fact, copy), commits: commits(false) },
+	const hanging = (fact: typeof NOT_YET | typeof READING | NotKnown, had = false) => ({
+		stations: { ...allOf(fact, copy), commits: commits(had) },
 		tree,
 	});
 	if (forge.kind === "reading") return hanging(READING);
@@ -224,6 +229,9 @@ function stationsOf(facts: LineFacts): { stations: Stations; tree: TreeFact } {
 			pulls.expected === 0 ? notKnown("openingUnclear") : notKnown("openingUnseen", `#${pulls.expected}`),
 		);
 	}
+	const several = severalIn(pulls, git.commit);
+	if (several.length > 0)
+		return hanging(notKnown("severalPulls", several.map(({ number }) => `#${number}`).join(", ")), true);
 	const pull = shownOf(pulls, git);
 	if (pull === undefined) return hanging(NOT_YET);
 	const said = standsOf(forge, git, pull);
@@ -256,16 +264,19 @@ function stationsOf(facts: LineFacts): { stations: Stations; tree: TreeFact } {
 	};
 }
 
-/** Whether the branch is merged, by whichever of its pull requests, none of which is open. */
+/**
+ * Whether the branch is merged, by whichever of its pull requests, none of which is open. Only one that was at this very
+ * commit merged what is here: that origin's default branch has it all, too, says nothing of where that one went.
+ */
 function mergedOf(forge: ForgeRead, git: GitRead, pulls: readonly PullRequest[]): MergedFact {
-	const merged = pulls.filter(({ state }) => state === "merged");
-	const [first] = merged;
-	if (first === undefined) return NOT_YET;
-	const its = merged.find(({ commit }) => commit === git.commit) ?? (git.count === 0 ? first : undefined);
-	if (its !== undefined) return { kind: "merged", into: its.base.slice(0, 500) };
-	const all = merged.map((pull) => ({ pull, stands: standsOf(forge, git, pull) }));
+	const all = pulls
+		.filter(({ state }) => state === "merged")
+		.map((pull) => ({ into: pull.base.slice(0, 500), stands: standsOf(forge, git, pull) }));
+	if (all.length === 0) return NOT_YET;
+	const same = all.find(({ stands }) => stands === "same");
+	if (same !== undefined) return { kind: git.uncommitted === 0 ? "merged" : "old", into: same.into };
 	const before = all.find(({ stands }) => stands === "ahead");
-	if (before !== undefined) return { kind: "old", into: before.pull.base.slice(0, 500) };
+	if (before !== undefined) return { kind: "old", into: before.into };
 	// Neither: whether what is here went with one of them can't be told.
 	return all.map(({ stands }) => stands).find((stands) => typeof stands !== "string") ?? notKnown("gitSilent");
 }
@@ -276,10 +287,12 @@ function checksOf(forge: ForgeRead, { commit }: PullRequest, tree: Tree, bound: 
 	const checks = forge.checks.said;
 	if (!isKnown(checks)) return checks;
 	const { passed, failed, pending } = checks;
-	if (passed + failed + pending === 0) return { kind: "none", commit };
 	const said = { commit, passed, failed, pending };
 	if (failed > 0) return { kind: "failed", ...said };
 	if (pending > 0) return { kind: "running", ...said };
+	if (passed === 0) return { kind: "none", commit };
+	// That they passed, now or for another commit, is said of a whole reading alone.
+	if (forge.whole !== true) return forge.whole;
 	if (tree.uncommitted > 0) return { kind: "old", ...said, why: "uncommitted" };
 	if (commit !== tree.commit) return { kind: "old", ...said, why: "commit" };
 	return bound === true ? { kind: "passed", ...said } : bound;
@@ -287,7 +300,7 @@ function checksOf(forge: ForgeRead, { commit }: PullRequest, tree: Tree, bound: 
 
 /** What the reviews of open pull request `pull` come to for what is here. */
 function reviewOf(forge: ForgeRead, pull: PullRequest, tree: Tree, bound: true | NotKnown): ReviewFact {
-	if (forge.reviews?.of !== pull.commit) return notKnown("moved");
+	if (forge.reviews?.of !== pull.commit || forge.reviews.number !== pull.number) return notKnown("moved");
 	const asked = forge.reviews.said;
 	if (!isKnown(asked)) return asked;
 	const reviews = [...asked];
@@ -405,7 +418,8 @@ function saysOf(stations: Stations, waits: readonly Wait[], agent: AgentNow): Sa
 		reviewOld: review.kind === "old",
 		checksOld: checks.kind === "old",
 		checksRunning: checks.kind === "running",
-		inReview: pull.kind === "open",
+		// One that is approved waits for no review: that of a draft may be there before it is ready.
+		inReview: pull.kind === "open" && review.kind !== "approved",
 		merged: merged.kind === "merged",
 		closed: pull.kind === "closed",
 		working: agent === "working",

@@ -61,6 +61,20 @@ it("does not believe everything: each way to be wrong is found", async () => {
 		"merged as not yet": stations(({ stations: { merged } }) =>
 			merged.kind === "merged" ? { merged: { kind: "notYet" } } : {},
 		),
+		"merged into another branch": stations(({ stations: { merged } }) =>
+			"into" in merged ? { merged: { ...merged, into: "wrong-branch" } } : {},
+		),
+		"a pull request into another branch": stations(({ stations: { pull } }) =>
+			"into" in pull ? { pull: { ...pull, into: "wrong-branch" } } : {},
+		),
+		"one of several": stations(({ stations: { pull } }) =>
+			pull.kind === "unknown" && pull.reason === "severalPulls" ? { pull: { kind: "notYet" } } : {},
+		),
+		"running as passed": stations(({ stations: { checks } }) =>
+			checks.kind === "running"
+				? { checks: { ...checks, kind: "passed", passed: checks.passed + checks.pending, pending: 0 } }
+				: {},
+		),
 		"nothing unsure": (map) => ({ ...map, unsure: 0 }),
 		"nothing waits": each(() => ({ waits: [] })),
 		"always to be sent": each(({ waits, tree }) =>
@@ -73,7 +87,7 @@ it("does not believe everything: each way to be wrong is found", async () => {
 	};
 	for (const [what, lie] of Object.entries(lies)) {
 		let found = false;
-		for (let seed = 1; seed <= 600 && !found; seed++)
+		for (let seed = 1; seed <= 3000 && !found; seed++)
 			found = (await run(planOf(seed), { lie })).failure !== undefined;
 		assert.ok(found, what);
 	}

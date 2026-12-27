@@ -34,6 +34,12 @@ const NEAR = [
 	"push",
 	"dirty",
 	"clean",
+	"status",
+	"swap",
+	"swap",
+	"merge",
+	"openBeside",
+	"lag",
 ];
 const LATER = [0, 4_000, 7_000, 20_000, 61_000, 180_000, 360_000, 700_000, 1_000_000];
 
@@ -63,6 +69,7 @@ export function planOf(seed: number): Plan {
 				how: 48 * 7 * next(8) + (kind === "open" ? 1 : 0),
 			}))
 		: ["open", "check", "review", "review"].slice(0, next(5)).map((kind) => event(0, kind));
+	if (isNear && next(3) === 0) start.push({ when: 0, kind: "swap", of: 0, how: 0 });
 	const some = Array.from({ length: 1 + next(9) }, () => event(next(span)));
 	// Things happen close to one another.
 	const close = some.flatMap((each) => (next(3) === 0 ? [event(each.when + 1 + next(8))] : []));
@@ -107,7 +114,13 @@ export async function run(
 		world.now.trees.flatMap(({ placed, working, touchedAt }, i) =>
 			placed ? [{ row: world.rows[i]!, working, touchedAt: touchedAt as EpochMs }] : [],
 		);
-	const want = (mode: Mode) => readings.want(agents(), mode, context);
+	const want = (mode: Mode) => {
+		const gone = readings
+			.known(world.rows.map(({ worktree }) => worktree))
+			.flatMap((each) => (each.gone ? [each.worktree] : []));
+		const wishes = agents().filter(({ row }) => !gone.includes(row.worktree));
+		readings.want(wishes, mode, context, gone);
+	};
 	const tell = (isDone = false) => {
 		if (!isNew && !isDone) return;
 		isNew = false;

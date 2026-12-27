@@ -2,7 +2,8 @@
 // `metro-reads.ts` when one is made). Each is made in one go and never added to later. What it says was so together is
 // asked for before and after: a worktree's commit and files are one look (`lookOf`), origin's default branch is asked for
 // around it, and around all of a forge's answers there is such a look (`stillAs`), and for what is good the forge is
-// asked once more (`forgeOf`). What did not stay the same is said to have changed.
+// asked once more (`forgeOf`). What did not stay the same is said to have changed. A list may be behind: of one pull request
+// the forge's word on that very one holds against it.
 //
 // Only reads: nothing is fetched, pushed, written or asked of origin itself, and an opening that is not settled stays so
 // (`pullsNow` could settle it, the Worktree pane does). What needs no file of the worktree runs in the repository's main
@@ -10,13 +11,13 @@
 
 import type { Context, EpochMs } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
-import { isOpen, type Reached } from "./forge.ts";
+import { type Asked, isOpen, type Reached } from "./forge.ts";
 import { type Ran, succeeded } from "./git-run.ts";
 import { countOf } from "./git-state.ts";
 import type { PullRequest, Sent, Unknown } from "./lifecycle-contract.ts";
 import type { NotKnown, Stands } from "./metro-contract.ts";
 import { onlyReads } from "./metro-env.ts";
-import { type Both, type ForgeRead, type GitRead, isKnown, notKnown, type Of } from "./metro-lines.ts";
+import { type Both, type ForgeRead, type GitRead, isKnown, notKnown, type Of, severalIn } from "./metro-lines.ts";
 import { type Opening, placeKey } from "./openings.ts";
 import { between, type Changes, changesOf, originDefault } from "./overlap.ts";
 import { commitOf, type Openings, originOf, pullsNow } from "./pull-request.ts";
@@ -259,50 +260,50 @@ export async function forgeOf(
 	const pulls = await listed();
 	if ("kind" in pulls) return pulls.kind === "unknown" ? unknown(pulls) : told({ pulls, ...nothing, whole: true });
 	const open = pulls.find(isOpen);
-	const matter = open === undefined ? pulls.filter(({ state }, i) => i === 0 || state === "merged") : [open];
 	const stands: Of<Stands>[] = [];
+	const matter = open === undefined ? pulls.filter(({ state }, i) => i === 0 || state === "merged") : [open];
 	for (const commit of new Set(matter.slice(0, MERGED + 1).map((each) => each.commit)))
 		stands.push({ of: commit, said: await standsTo(env, repository, of.commit, commit, context) });
-	if (open === undefined) return told({ ...nothing, pulls, stands, whole: true });
+	// Of several nothing more is said, so nothing more is asked.
+	if (open === undefined || severalIn(pulls, of.commit).length > 0)
+		return told({ ...nothing, pulls, stands, whole: true });
 	// One after the other. A forge that keeps one waiting is not asked on, and nothing it said before is gone by.
-	const { commit } = open;
-	const checksNow = async () => {
-		const asked = await reached.checks(commit, context);
-		return asked.kind === "known" ? asked.value : notKnown(asked.reason, asked.detail);
-	};
+	const { commit, number } = open;
+	const checksNow = async () => plain(await reached.checks(commit, context));
 	const said = await checksNow();
-	const checks = { of: commit, said };
+	const once = { of: commit, said };
 	if (!isKnown(said) && isSilence(said)) return unknown(said);
-	const asked = await reached.reviews(open.number, branch, context);
+	const asked = await reached.reviews(number, branch, context);
+	const withNow = (now: PullRequest) => pulls.map((each) => (each.number === number ? now : each));
 	if (asked.kind === "unknown") {
 		const why = notKnown(asked.reason, asked.detail);
-		const reviews = { of: commit, said: why };
 		if (isSilence(why)) return unknown(why);
-		// It may be that it is not open any more: how it is by now is what is said of it.
-		const now = await listed();
-		if ("kind" in now && now.kind === "unknown") return unknown(now);
-		return told({
-			pulls: now,
-			stands,
-			checks,
-			reviews,
-			whole: !("kind" in now) && areSame(pulls, now) ? why : MOVED,
-		});
+		// It may be that it is not open any more: the forge is asked for that very one, as a list may be behind.
+		const now = plain(await reached.pull(number, branch, context));
+		if (!isKnown(now)) return unknown(now);
+		if (now === null) return unknown(why);
+		const reviews = { of: commit, number, said: why };
+		return told({ pulls: withNow(now), stands, checks: once, reviews, whole: isSame(open, now) ? why : MOVED });
 	}
 	// It comes with its reviews once more: only then is it known to have been one and the same since.
 	const { pull: later, commit: reviewed, reviews: given } = asked.value;
-	const reviews = { of: reviewed, said: given };
-	const withLater = pulls.map((each) => (each.number === later.number ? later : each));
-	if (!isSame(open, later)) return told({ pulls: withLater, stands, checks, reviews, whole: MOVED });
-	const isGood = given.some((each) => each.said === "approved" && each.whose === "other" && each.commit === of.commit);
-	if (!isGood) return told({ pulls: withLater, stands, checks, reviews, whole: true });
-	// Approved is said of one moment at which it was open, and checked, as well: both are asked for around the reviews.
+	const reviews = { of: reviewed, number, said: given };
+	if (!isSame(open, later)) return told({ pulls: withNow(later), stands, checks: once, reviews, whole: MOVED });
+	// That all passed, or that there are none, is said of two looks alone that say the same.
+	const isAsked = isKnown(said) && said.failed + said.pending === 0;
+	const again = isAsked ? await checksNow() : said;
+	if (!isKnown(again) && isSilence(again)) return unknown(again);
+	// The list comes last: whether another one is there by now, or this one was over before all of that was asked.
 	const now = await listed();
 	if ("kind" in now) return now.kind === "unknown" ? unknown(now) : told({ pulls: now, ...nothing, whole: MOVED });
-	const again = { of: commit, said: await checksNow() };
-	const isAll = areSame(pulls, now) && JSON.stringify(again.said) === JSON.stringify(said);
-	return told({ pulls: now, stands, checks: again, reviews, whole: isAll ? true : MOVED });
+	const areStill = areSame(pulls, now);
+	const checks = { of: commit, said: again };
+	// Two that differ, the last of which has nothing against it, are no answer: it is asked again at once.
+	const isOdd = isAsked && isKnown(again) && again.failed + again.pending === 0 && again.passed !== said.passed;
+	return told({ pulls: now, stands, checks, reviews, whole: areStill && !isOdd ? true : MOVED });
 }
+const plain = <T>(asked: Asked<T>): T | NotKnown =>
+	asked.kind === "known" ? asked.value : notKnown(asked.reason, asked.detail);
 
 /** Whether a forge said nothing at all, rather than something: the next one would wait as long. */
 export const isSilence = ({ reason, detail }: NotKnown | Unknown): boolean =>

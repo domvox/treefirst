@@ -58,7 +58,9 @@ export type Moment = {
 	/** Which of `PLACES` origin is. */
 	readonly origin: 0 | 1;
 	readonly pulls: readonly [readonly Pull[], readonly Pull[]];
+	/** Each commit's check-runs, and its statuses, which a forge keeps apart and answers one after the other. */
 	readonly checks: Readonly<Record<string, readonly string[]>>;
+	readonly statuses: Readonly<Record<string, readonly string[]>>;
 	/** By place and worktree: `0-1`. */
 	readonly openings: Readonly<Record<string, Opening>>;
 };
@@ -97,11 +99,15 @@ export const KINDS: readonly (readonly [string, number])[] = [
 	["pushElsewhere", 4],
 	["open", 4],
 	["openElsewhere", 2],
+	["openBeside", 2],
+	["lag", 3],
 	["close", 5],
 	["merge", 5],
 	["draft", 4],
 	["ready", 3],
-	["check", 8],
+	["check", 7],
+	["status", 4],
+	["swap", 2],
 	["review", 10],
 	["base", 4],
 	["takeOver", 4],
@@ -125,7 +131,21 @@ const sha = (n: number) => (n + 1).toString(16).padStart(4, "0").repeat(10);
 const said = (exitCode: number, stdout = "", stderr = "") => ({ exitCode, stdout, stderr });
 
 /** One answer of the forge about pull request `pull` of place `place`. */
-export type Answer = { readonly at: number; readonly row: number; readonly place: 0 | 1; readonly pull: Pull };
+export type Answer = {
+	readonly at: number;
+	readonly row: number;
+	readonly place: 0 | 1;
+	readonly pull: Pull;
+	/** It is from a list, which may be behind; else of that very one. */
+	readonly isListed: boolean;
+};
+/** A list that was behind, as it was given. */
+export type Behind = {
+	readonly at: number;
+	readonly row: number;
+	readonly place: 0 | 1;
+	readonly pulls: readonly Pull[];
+};
 
 export class World {
 	readonly commits = new Map<string, Commit>();
@@ -134,6 +154,9 @@ export class World {
 	/** What the forge said of each pull request, and when it answered for which worktree at all. */
 	readonly answers: Answer[] = [];
 	readonly forge: { readonly at: number; readonly row: number }[] = [];
+	readonly behind: Behind[] = [];
+	/** What lists show while they are behind, and how many more of them do. */
+	#lag: { readonly pulls: Moment["pulls"]; left: number } | undefined;
 	/** When any command was asked. */
 	readonly asked: number[] = [];
 	/** What happened, in words, when asked for. */
@@ -165,7 +188,16 @@ export class World {
 				draft: true,
 			};
 		});
-		this.moments.push({ at: 1_000_000, trees, base: root, origin: 0, pulls: [[], []], checks: {}, openings: {} });
+		this.moments.push({
+			at: 1_000_000,
+			trees,
+			base: root,
+			origin: 0,
+			pulls: [[], []],
+			checks: {},
+			statuses: {},
+			openings: {},
+		});
 		this.rows = trees.map((_, i) => ({
 			worktree: `w${i}` as WorktreeId,
 			session: `s${i}` as SessionId,
@@ -253,7 +285,8 @@ export class World {
 		const { trees, origin, pulls, base } = this.now;
 		const tree = trees[of]!;
 		const mine = pulls[origin].filter((each) => each.of === of);
-		const open = mine.find(({ state }) => state === "open");
+		const isOpen = mine.filter(({ state }) => state === "open");
+		const open = isOpen[(how >> 6) % Math.max(1, isOpen.length)];
 		const any = mine[how % Math.max(1, mine.length)];
 		const files = [["shared"], [`file-${of}`], ["shared", "more"]][how % 3]!;
 		const add = (commit: string, more: Partial<Pull> = {}) => {
@@ -271,7 +304,12 @@ export class World {
 			push: () => open && this.#pull(origin, open.number, { commit: tree.commit }),
 			pushElsewhere: () =>
 				open && this.#pull(origin, open.number, { commit: this.#make([open.commit], ["theirs"], how % 3 === 0) }),
-			open: () => open === undefined && add(tree.commit, { draft: how % 5 === 0 }),
+			open: () =>
+				open === undefined && add(tree.commit, { draft: how % 5 === 0, base: how % 7 === 0 ? "release" : "main" }),
+			openBeside: () => add(how % 3 === 0 ? tree.commit : (open?.commit ?? tree.commit), { base: "release" }),
+			lag: () => {
+				this.#lag = { pulls, left: 1 + (how % 5) };
+			},
 			openElsewhere: () => add(tree.commit, { state: "closed", base: "release" }),
 			close: () => open && this.#pull(origin, open.number, { state: "closed" }),
 			merge: () => {
@@ -292,6 +330,19 @@ export class World {
 					[],
 				];
 				this.#set({ checks: { ...this.now.checks, [target()]: each[how % each.length]! } });
+			},
+			status: () => {
+				const each = [["success"], ["pending"], ["failure"], ["success", "pending"], []][how % 5]!;
+				this.#set({ statuses: { ...this.now.statuses, [target()]: each } });
+			},
+			// Something runs all the while, but not the same: each part of it alone says that all is well at some moment.
+			swap: () => {
+				const commit = target();
+				const [runs, states] = [this.now.checks[commit] ?? [], this.now.statuses[commit] ?? []];
+				if (states.includes("pending")) {
+					this.#set({ checks: { ...this.now.checks, [commit]: [...runs, "queued"] } });
+					this.#set({ statuses: { ...this.now.statuses, [commit]: states.map(() => "success") } });
+				} else this.#set({ statuses: { ...this.now.statuses, [commit]: [...states, "pending"] } });
 			},
 			review: () => {
 				if (open === undefined) return;
@@ -350,7 +401,7 @@ export class World {
 		}
 		const was = this.moments.length;
 		acts[kind]!();
-		if (this.moments.length > was || kind === "look")
+		if (this.moments.length > was || kind === "look" || kind === "lag")
 			this.story?.push(`  ${this.now.at}  * ${kind} of ${of} (${how}): ${this.#words(of)}`);
 	}
 	#fault: { readonly how: (typeof FAULTS)[number]; readonly on: string } | undefined;
@@ -361,7 +412,7 @@ export class World {
 		const mine = pulls[origin].filter((each) => each.of === of);
 		const said = mine.map(
 			(p) =>
-				`#${p.number} ${p.state}${p.draft ? " draft" : ""} ${p.commit.slice(0, 4)} [${p.reviews.map((r) => `${r.by} ${r.state} ${r.commit.slice(0, 4)}`)}] checks ${this.now.checks[p.commit] ?? "none"}`,
+				`#${p.number} ${p.state}${p.draft ? " draft" : ""} ${p.commit.slice(0, 4)} [${p.reviews.map((r) => `${r.by} ${r.state} ${r.commit.slice(0, 4)}`)}] ${p.base} checks ${this.now.checks[p.commit] ?? "none"} statuses ${this.now.statuses[p.commit] ?? "none"}`,
 		);
 		return `at ${commit.slice(0, 4)} +${files}, base ${base.slice(0, 4)}, ${PLACES[origin]} ${said.join(" ")}`;
 	}
@@ -374,6 +425,7 @@ export class World {
 	/** Nothing more happens by itself. */
 	quiet(): void {
 		this.#left = [];
+		this.#lag = undefined;
 		this.#fault = undefined;
 	}
 
@@ -497,12 +549,12 @@ export class World {
 	#gh(row: number, args: readonly string[]) {
 		const [, owner, name, path = ""] = /^repos\/([^/]+)\/([^/?]+)(\/[^?]*)?/.exec(args.at(-1)!) ?? [];
 		const place = PLACES.indexOf(`${owner}/${name}` as (typeof PLACES)[number]) as 0 | 1;
-		const { at, pulls, checks } = this.now;
+		const { at, pulls, checks, statuses } = this.now;
 		this.forge.push({ at, row });
 		const json = (value: unknown) => said(0, JSON.stringify(value));
 		const full = { full_name: PLACES[place] };
-		const told = (pull: Pull) => {
-			this.answers.push({ at, row, place, pull });
+		const told = (pull: Pull, isListed = false) => {
+			this.answers.push({ at, row, place, pull, isListed });
 			return {
 				number: pull.number,
 				title: `Pull ${pull.number}`,
@@ -517,7 +569,19 @@ export class World {
 		};
 		if (path === "/pulls") {
 			const [, branch] = /head=[^:]+:(\S+)/.exec(args.join(" ")) ?? [];
-			return json(pulls[place].filter((each) => `pi/${each.of}` === branch).map(told));
+			const lag = this.#lag;
+			if (lag !== undefined) {
+				lag.left -= 1;
+				if (lag.left <= 0) this.#lag = undefined;
+				// Of a review it says nothing.
+				const behind = lag.pulls[place].map((each) => ({
+					...each,
+					reviews: pulls[place][each.number - 1]!.reviews,
+				}));
+				this.behind.push({ at, row, place, pulls: behind });
+			}
+			const listed = lag?.pulls[place] ?? pulls[place];
+			return json(listed.filter((each) => `pi/${each.of}` === branch).map((each) => told(each, true)));
 		}
 		const [, number, reviews] = /^\/pulls\/(\d+)(\/reviews)?$/.exec(path) ?? [];
 		if (number !== undefined) {
@@ -528,7 +592,10 @@ export class World {
 				: json(pull.reviews.map(({ by, state, commit }) => ({ state, commit_id: commit, user: { login: by } })));
 		}
 		const [, commit, what] = /^\/commits\/([0-9a-f]+)\/(check-runs|status)$/.exec(path) ?? [];
-		if (what === "status") return json({ total_count: 0, statuses: [] });
+		if (what === "status") {
+			const all = statuses[commit!] ?? [];
+			return json({ total_count: all.length, statuses: all.map((status) => ({ status })) });
+		}
 		const all = checks[commit!] ?? [];
 		const runs = all.map((each) =>
 			each === "queued" ? { status: each, conclusion: null } : { status: "completed", conclusion: each },

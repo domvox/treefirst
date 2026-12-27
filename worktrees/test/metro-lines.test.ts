@@ -259,9 +259,42 @@ describe("a merged branch", () => {
 		const later = lineOf(ready({ commit: OTHER, count: 1 }, { about: OTHER, pull, stands: "ahead" }));
 		assert.deepEqual(later.stations.merged, { kind: "old", into: "main" });
 		assert.equal(later.marks.merged, "old");
-		// Origin's default branch itself, taken over since: nothing new is here.
-		const caught = lineOf(ready({ commit: OTHER, count: 0 }, { about: OTHER, pull, stands: "ahead" }));
-		assert.deepEqual([caught.stations.merged.kind, caught.marks.pull], ["merged", "done"]);
+		// 22: also when origin's default branch has that one, too: into where it went the merge says nothing of it.
+		const release = { ...pull, base: "release" };
+		const caught = lineOf(ready({ commit: OTHER, count: 0 }, { about: OTHER, pull: release, stands: "ahead" }));
+		assert.deepEqual(caught.stations.merged, { kind: "old", into: "release" });
+		// Nor of what is not committed.
+		assert.equal(lineOf(ready({ uncommitted: 1 }, { uncommitted: 1, pull })).stations.merged.kind, "old");
+	});
+});
+
+describe("a draft that is approved", () => {
+	it("does not say that it waits for a review", () => {
+		const draft = lineOf(ready({}, { pull: { ...pullOf(17, "Dokumentacja", HERE), state: "draft" } }));
+		assert.equal(draft.stations.review.kind, "approved");
+		assert.notEqual(draft.says, "inReview");
+		assert.deepEqual(draft.waits, []);
+	});
+});
+
+describe("19: checks of a reading that is not whole", () => {
+	it("are not said to have passed, not even for another commit", () => {
+		const whole = notKnown("moved");
+		for (const git of [{}, { commit: OTHER }, { uncommitted: 1 }])
+			assert.deepEqual(lineOf(ready(git, { ...git, about: HERE, whole })).stations.checks, whole);
+	});
+});
+
+describe("24: what is of another commit", () => {
+	it("is said to be so, whichever of the two is the older one", () => {
+		const pull = pullOf(17, "Dokumentacja", OTHER);
+		for (const stands of ["ahead", "other"] as const) {
+			const { checks, review } = lineOf(
+				ready({}, { pull, stands, reviews: { commit: OTHER, reviews: [reviewOf(OTHER)] } }),
+			).stations;
+			assert.ok(checks.kind === "old" && review.kind === "old");
+			assert.deepEqual([checks.why, checks.commit, review.why, review.commit], ["commit", OTHER, "commit", OTHER]);
+		}
 	});
 });
 

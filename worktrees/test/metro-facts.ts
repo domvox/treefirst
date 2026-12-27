@@ -43,7 +43,7 @@ export function forgeOf(commitThen: string, says: Says = {}): ForgeRead {
 		checked,
 		reviews = null,
 	} = says;
-	const of = pull !== null && "number" in pull ? pull.commit : "";
+	const [of, number] = pull !== null && "number" in pull ? [pull.commit, pull.number] : ["", 0];
 	return {
 		kind: "read",
 		at: says.at ?? AT,
@@ -56,8 +56,8 @@ export function forgeOf(commitThen: string, says: Says = {}): ForgeRead {
 			reviews === null
 				? null
 				: "kind" in reviews
-					? { of, said: reviews }
-					: { of: reviews.commit, said: reviews.reviews },
+					? { of, number, said: reviews }
+					: { of: reviews.commit, number, said: reviews.reviews },
 		whole: says.whole ?? true,
 	};
 }

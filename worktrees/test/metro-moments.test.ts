@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
+import { claimOf } from "../worktree-git.ts";
 import { type Command, type Desk, desk } from "./metro-desk.ts";
 import { commit, git, pushElsewhere } from "./repositories.ts";
 
@@ -258,6 +259,190 @@ describe("a reading of the forge", () => {
 			};
 			await d.read();
 			assert.deepEqual([d.line().stations.pull.kind, d.line().stations.merged.kind], [kind, merged]);
+			assert.ok(!said.has("open"), "at no moment since");
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("19: calls checks passed only when two looks say so, one approved or not: one look asks for them in parts", async () => {
+		for (const isApproved of [false, true]) {
+			d = await desk();
+			if (!isApproved) d.forge.reviews = () => [];
+			d.forge.statuses = ["pending"];
+			let once = true;
+			d.before = async ({ args }) => {
+				if (!once || !args.includes("/status?")) return;
+				once = false;
+				// The check-runs, asked for with it, are answered first.
+				await wait(0);
+				// Something is pending all the while: another run queues, then the status succeeds.
+				d.forge.checks = ["success", "queued"];
+				d.forge.statuses = ["success"];
+			};
+			const told = new Set<string>();
+			d.told = () => {
+				told.add(d.line().stations.checks.kind);
+			};
+			await d.read();
+			const { checks } = d.line().stations;
+			assert.deepEqual([once, told.has("passed"), d.waits()], [false, false, []]);
+			assert.ok(checks.kind === "running" && checks.passed === 2 && checks.pending === 1, JSON.stringify(checks));
+			d.forge.checks = ["success", "success"];
+			await d.read("now", 20_000);
+			assert.equal(d.line().stations.checks.kind, "passed");
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("19: takes two looks that differ for no answer, and asks twice again at once", async () => {
+		for (const [first, then] of [
+			[[], ["success"]],
+			[["success"], ["success", "success"]],
+		] as const) {
+			d = await desk();
+			d.forge.checks = [...first];
+			let isAsked = false;
+			d.before = ({ args }) => {
+				if (args.includes("/reviews")) isAsked = true;
+				else if (isAsked && args.includes("/check-runs")) d.forge.checks = [...then];
+			};
+			const looks: number[] = [];
+			d.told = () => {
+				if (d.line().stations.checks.kind === "passed")
+					looks.push(d.ran.filter(({ args }) => args.includes("/check-runs")).length);
+			};
+			await d.read();
+			assert.deepEqual([looks[0], d.waits(), d.map().unsure], [4, ["merge"], 0]);
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("20: gives no pull request the reviews of another one that took its place at the same commit", async () => {
+		d = await desk();
+		d.working = true;
+		const [first] = d.forge.pulls;
+		d.forge.reviews = (number) =>
+			number === 1
+				? [
+						{ state: "APPROVED", commit_id: first!.head.sha, user: { login: "bo" } },
+						{ state: "CHANGES_REQUESTED", commit_id: first!.head.sha, user: { login: "cy" } },
+					]
+				: [];
+		let isAsked = false;
+		d.before = ({ args }) => {
+			if (args.includes("/reviews")) isAsked = true;
+			else if (isAsked && args.includes("head=acme:"))
+				d.forge.pulls = [
+					{ ...first!, state: "closed" },
+					{ ...first!, number: 2, base: { ...first!.base, ref: "release" } },
+				];
+		};
+		const said: string[] = [];
+		d.told = () => {
+			const { pull, review } = d.line().stations;
+			if (pull.kind === "open" && pull.number === 2) said.push(review.kind);
+		};
+		await d.read();
+		assert.ok(isAsked);
+		const { pull, checks, review, merged } = d.line().stations;
+		// Neither is told of: which of the two is meant nobody can know.
+		for (const each of [pull, checks, review, merged])
+			assert.ok(each.kind === "unknown" && each.reason === "severalPulls", JSON.stringify(each));
+		assert.deepEqual([said, d.waits(), d.map().unsure], [[], [], 1]);
+	});
+
+	it("20: nor when what is here is of another commit than both", async () => {
+		d = await desk();
+		await commit(d.rows[0]!.path, "later");
+		const [first] = d.forge.pulls;
+		const { sha } = first!.head;
+		d.forge.reviews = (number) =>
+			number === 1
+				? [
+						{ state: "APPROVED", commit_id: sha, user: { login: "bo" } },
+						{ state: "CHANGES_REQUESTED", commit_id: sha, user: { login: "cy" } },
+					]
+				: [];
+		let isAsked = false;
+		d.before = ({ args }) => {
+			if (args.includes("/reviews")) isAsked = true;
+			else if (isAsked && args.includes("head=acme:"))
+				d.forge.pulls = [
+					{ ...first!, state: "closed" },
+					{ ...first!, number: 2, base: { ...first!.base, ref: "release" } },
+				];
+		};
+		const said: string[] = [];
+		const note = () => {
+			const { pull, review } = d.line().stations;
+			if (pull.kind === "open" && pull.number === 2) said.push(review.kind);
+		};
+		d.told = note;
+		await d.read();
+		note();
+		assert.ok(said.length > 0 && !said.includes("changes"), said.join());
+		assert.equal(d.line().stations.review.kind, "notYet", "its own are asked for");
+	});
+
+	it("21: of two open pull requests says that there are several, not that nothing waits", async () => {
+		d = await desk();
+		d.drafts[0] = "Ready to send";
+		const [first] = d.forge.pulls;
+		d.forge.pulls = [first!, { ...first!, number: 2, base: { ...first!.base, ref: "release" } }];
+		d.forge.reviews = (number) =>
+			number === 1 ? [{ state: "APPROVED", commit_id: first!.head.sha, user: { login: "bo" } }] : [];
+		await d.read();
+		const { pull, commits } = d.line().stations;
+		assert.ok(pull.kind === "unknown" && pull.reason === "severalPulls" && pull.detail.includes("#2, #1"));
+		assert.deepEqual([commits, d.waits(), d.map().unsure], [{ kind: "some", count: 1 }, [], 1]);
+		assert.equal(d.since(0, "gh").length, 1, "nothing more is asked of them");
+		// One that is over, of another commit, is none of them.
+		d.forge.pulls = [
+			first!,
+			{ ...first!, number: 2, state: "closed", head: { ...first!.head, sha: "0".repeat(40) } },
+		];
+		await d.read("now", 20_000);
+		assert.deepEqual([d.waits(), d.map().unsure], [["merge"], 0]);
+	});
+
+	it("22: does not say that something was merged where it was not: its commits are in main by another way", async () => {
+		d = await desk();
+		const [first] = d.forge.pulls;
+		const over = { state: "closed", merged_at: "2026-12-27T10:00:00Z" };
+		d.forge.pulls = [
+			{ ...first!, ...over, base: { ...first!.base, ref: "release" } },
+		] as unknown as typeof d.forge.pulls;
+		await commit(d.rows[0]!.path, "later");
+		git(d.at.shop, "update-ref", "refs/remotes/origin/main", git(d.rows[0]!.path, "rev-parse", "HEAD"));
+		await d.read();
+		const { merged } = d.line().stations;
+		assert.deepEqual(merged, { kind: "old", into: "release" });
+		assert.deepEqual([d.line().marks.merged, d.waits()], ["old", []]);
+	});
+
+	it("23: keeps what the forge says of one pull request against a list that is behind", async () => {
+		for (const [more, kind, merged] of [
+			[{ state: "closed" }, "closed", "notYet"],
+			[{ state: "closed", merged_at: "2026-12-27T10:00:00Z" }, "merged", "merged"],
+		] as const) {
+			d = await desk();
+			const said = new Set<string>();
+			d.before = ({ args }) => {
+				if (args.includes("/check-runs") && d.forge.listed === undefined) {
+					d.forge.listed = [...d.forge.pulls];
+					d.forge.pulls[0] = { ...d.forge.pulls[0]!, ...more } as (typeof d.forge.pulls)[number];
+				}
+			};
+			d.told = () => {
+				if (d.forge.listed !== undefined) said.add(d.line().stations.pull.kind);
+			};
+			await d.read();
+			await d.read("now", 20_000);
+			const { stations } = d.line();
+			assert.deepEqual([stations.pull.kind, stations.merged.kind, d.waits()], [kind, merged, []]);
 			assert.ok(!said.has("open"), "at no moment since");
 			await d.close();
 		}
@@ -612,5 +797,39 @@ describe("what is kept", () => {
 		d.now += 31 * MIN;
 		readings.want([], "tick", ctx);
 		assert.deepEqual(Object.values(readings.kept), [0, 0, 0, 0, 0, 0]);
+	});
+
+	it("of worktrees git has no more is nothing, however many there are, and one question asks after them all", async () => {
+		d = await desk(4, true);
+		await d.read();
+		for (const { path } of d.rows) git(d.at.shop, "worktree", "remove", "--force", "--force", path);
+		await d.read("now", 20_000);
+		const { readings, rows, ctx } = d;
+		const ids = rows.map(({ worktree }) => worktree);
+		assert.ok(readings.known(ids).every(({ gone }) => gone));
+		assert.deepEqual([readings.kept.peers, readings.kept.pairs], [0, 0]);
+		const from = d.ran.length;
+		d.now += 11 * MIN;
+		readings.want([], "tick", ctx, ids);
+		await readings.done();
+		assert.deepEqual(
+			d.since(from).map(({ args }) => args.split(" ").slice(0, 2).join(" ")),
+			["worktree list", "symbolic-ref --quiet", "rev-parse --verify"],
+		);
+		assert.ok(d.since(from).every(({ cwd }) => cwd === d.at.shop));
+		assert.deepEqual([readings.kept.peers, readings.kept.pairs], [0, 0]);
+		// Git has one of them again: it is read anew.
+		const { path, branch, worktree } = rows[0]!;
+		git(d.at.shop, "worktree", "add", "--quiet", "--lock", "--reason", claimOf(worktree), path, branch);
+		d.now += 11 * MIN;
+		readings.want([], "tick", ctx, ids);
+		await readings.done();
+		assert.deepEqual(
+			readings.known(ids).map(({ gone }) => gone),
+			[false, true, true, true],
+		);
+		readings.want([{ row: rows[0]!, working: false, touchedAt: 1 as EpochMs }], "new", ctx, ids.slice(1));
+		await readings.done();
+		assert.deepEqual([d.line().stations.copy.kind, d.waits()], ["stands", ["merge"]]);
 	});
 });
