@@ -8,87 +8,12 @@ import { useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
-import {
-	type Line,
-	type Mark,
-	type NotKnown,
-	type Shared,
-	STATIONS,
-	type Stands,
-	type StationName,
-	type Wait,
-} from "./metro-contract.ts";
+import { type Line, type Shared, STATIONS, type StationName } from "./metro-contract.ts";
 import { branches, COLORS, type Drawn, drawnOf, filesOf, letterOf, type Numbers, waitKey } from "./metro-look.ts";
+import { captionOf, MARK_WORDS, STATION_NAMES, saidOf, together, WHY, waitWords, wordOf } from "./metro-words.ts";
 import type { Playing } from "./use-metro.ts";
 
 const useTexts = () => useMessages(messages);
-export type T = ReturnType<typeof useTexts>["t"];
-
-export const STATION_NAMES = {
-	copy: "metroCopy",
-	commits: "metroCommits",
-	pull: "metroPull",
-	checks: "metroChecks",
-	review: "metroReview",
-	merged: "metroMerged",
-} as const satisfies Record<StationName, string>;
-
-export const MARK_WORDS = {
-	you: "metroMarkYou",
-	done: "metroMarkDone",
-	working: "metroMarkWorking",
-	going: "metroMarkGoing",
-	notYet: "metroMarkNotYet",
-	failed: "metroMarkFailed",
-	old: "metroMarkOld",
-	unknown: "metroMarkUnknown",
-	reading: "metroMarkReading",
-	notRead: "metroMarkNotRead",
-} as const satisfies Record<Mark | "notRead", string>;
-
-const SAYS = {
-	asked: "metroSayAsked",
-	merge: "metroSayMerge",
-	unchecked: "metroSayUnchecked",
-	send: "metroSaySend",
-	push: "metroSayPush",
-	look: "metroSayLook",
-	stopped: "metroSayStopped",
-	broken: "metroSayBroken",
-	reading: "metroSayReading",
-	noRight: "metroSayNoRight",
-	unreachable: "metroSayUnreachable",
-	forgeUnknown: "metroSayForgeUnknown",
-	unstarted: "metroSayUnstarted",
-	changes: "metroSayChanges",
-	checksFailed: "metroSayChecksFailed",
-	reviewOld: "metroSayReviewOld",
-	checksOld: "metroSayChecksOld",
-	checksRunning: "metroSayChecksRunning",
-	inReview: "metroSayInReview",
-	merged: "metroSayMerged",
-	closed: "metroSayClosed",
-	working: "metroWorks",
-	idle: "metroSayIdle",
-} as const satisfies Record<Line["says"], string>;
-
-const WHY = {
-	noRight: "metroWhyNoRight",
-	unreachable: "metroWhyUnreachable",
-	gitSilent: "metroWhyGit",
-	noBase: "metroWhyNoBase",
-	openingUnclear: "metroWhyUnclear",
-	openingUnseen: "metroWhyUnseen",
-	moved: "metroWhyMoved",
-	severalPulls: "metroWhySeveral",
-	noTool: "metroWhyNoTool",
-	noSignIn: "metroWhyNoSignIn",
-	manySignIns: "metroWhyManySignIns",
-	otherHost: "metroWhyOtherHost",
-	noAddress: "metroWhyNoAddress",
-	forgeRefused: "metroWhyRefused",
-	unclear: "metroWhySilent",
-} as const satisfies Record<NotKnown["reason"], string>;
 
 /** A time of day, with its day where that is another one. */
 export function timeOf(at: number, locale: string | undefined): string {
@@ -96,28 +21,6 @@ export function timeOf(at: number, locale: string | undefined): string {
 	const time = { hour: "2-digit", minute: "2-digit" } as const;
 	const today = when.toDateString() === new Date().toDateString();
 	return when.toLocaleString(locale, today ? time : { ...time, day: "numeric", month: "short" });
-}
-
-/** What `wait` is about, in one sentence: an agent's question in its own words. */
-export function waitWords(t: T, wait: Wait): string {
-	switch (wait.kind) {
-		case "asked":
-			return wait.question ? wait.text : t("metroWaitAsks", wait.text);
-		case "merge":
-			return t("metroWaitMerge", wait.number);
-		case "unchecked":
-			return t("metroWaitUnchecked", wait.number);
-		case "send":
-			return t("metroWaitSend", wait.title);
-		case "push":
-			return t("metroWaitPush", wait.number);
-		case "look":
-			return wait.expected === 0 ? t("metroWaitLook") : t("metroWaitLookFor", wait.expected);
-		case "stopped":
-			return t("metroWaitStopped");
-		case "broken":
-			return t("metroWaitBroken");
-	}
 }
 
 /** The custom properties of line `number`: its colour, and whether it is drawn in two rails. */
@@ -200,45 +103,6 @@ export function Bang({ count: many = 1 }: { readonly count?: number }) {
 	);
 }
 
-/** The most a station's caption counts up to. */
-const count = (n: number) => (n > 999 ? "999+" : `${n}`);
-
-/** The few letters under a station; `""`: its sign says it all. */
-function captionOf(t: T, { stations }: Line, at: StationName): string {
-	switch (at) {
-		case "copy":
-			return stations.copy.kind === "broken" ? t("metroCapBroken") : "";
-		case "commits":
-			return stations.commits.kind === "some" && stations.commits.count !== null
-				? count(stations.commits.count)
-				: "";
-		case "pull": {
-			const fact = stations.pull;
-			if (fact.kind === "closed") return t("metroCapClosed");
-			if (fact.kind === "open" && fact.draft) return t("metroCapDraft");
-			return fact.kind === "open" || fact.kind === "merged" ? `#${fact.number}` : "";
-		}
-		case "checks": {
-			const fact = stations.checks;
-			if (fact.kind === "none") return t("metroCapNone");
-			if (fact.kind === "running") return t("metroCapRunning");
-			if (fact.kind === "failed") return t("metroCapFailed", fact.failed);
-			if (fact.kind === "old") return t("metroCapOld");
-			return fact.kind === "passed" ? `${count(fact.passed)}/${count(fact.passed)}` : "";
-		}
-		case "review": {
-			const { kind } = stations.review;
-			if (kind === "approved") return t("metroCapApproved");
-			if (kind === "changes") return t("metroCapChanges");
-			return kind === "old" ? t("metroCapOldReview") : "";
-		}
-		case "merged": {
-			const { kind } = stations.merged;
-			return kind === "merged" ? t("metroCapYes") : kind === "old" ? t("metroCapOld") : "";
-		}
-	}
-}
-
 /** The line's place in its interchange: at an end of it, or between two others. */
 export type Join = "first" | "middle" | "last" | undefined;
 
@@ -285,16 +149,6 @@ function Branch({ count: many, at, join }: { readonly count: number; readonly at
 			</span>
 		</span>
 	);
-}
-
-/**
- * The key of a line's one sentence. The server's word is not the whole of it: an open pull request that waits for a review
- * may have its approval already, and with several of them the forge did say something.
- */
-function wordOf({ says, stations: { pull, review } }: Line) {
-	if (says === "forgeUnknown" && pull.kind === "unknown" && pull.reason === "severalPulls") return "metroSaySeveral";
-	if (says !== "inReview" || review.kind !== "approved") return SAYS[says];
-	return pull.kind === "open" && pull.draft ? "metroSayApprovedDraft" : "metroSayApproved";
 }
 
 /** What a line's agents do now, and beside it what else is worth a word. */
@@ -480,110 +334,6 @@ export function LineRow(props: LineRowProps) {
 			)}
 		</li>
 	);
-}
-
-/** What is said of one station in the details: in words, and of which commit. */
-type Said = {
-	readonly text: string;
-	readonly more?: string | undefined;
-	readonly commit?: string;
-	readonly struck?: boolean;
-};
-
-const together = (...parts: readonly string[]) => parts.filter((part) => part !== "").join(" · ");
-
-const OLD = {
-	commit: "metroOldCommit",
-	uncommitted: "metroOldUncommitted",
-	forge: "metroOldForge",
-} as const;
-
-const STANDS = { same: undefined, ahead: "metroFactAhead", other: "metroFactOther" } as const satisfies Record<
-	Stands,
-	string | undefined
->;
-
-/** What is known of `line` at `at`, word for word from its facts. */
-function saidOf(t: T, line: Line, at: StationName): Said {
-	const fact = line.stations[at];
-	if (fact.kind === "reading") return { text: t("metroFactReading") };
-	if (fact.kind === "unknown")
-		return {
-			text: `${t("metroFactUnknown")} ${t(WHY[fact.reason])}`,
-			more: fact.detail === "" ? undefined : fact.detail,
-		};
-	const { pull: request } = line.stations;
-	if (fact.kind === "notYet") {
-		if (drawnOf(line, at) === "notRead") return { text: t("metroFactNotRead") };
-		return { text: t(at === "review" && request.kind === "open" ? "metroFactNoReview" : "metroFactNotYet") };
-	}
-	const { stations, tree } = line;
-	switch (at) {
-		case "copy": {
-			if (stations.copy.kind === "broken") return { text: t("metroFactBroken", stations.copy.detail) };
-			if (tree.kind !== "read") return { text: t("metroFactCopy") };
-			return {
-				text: together(
-					t("metroFactCopy"),
-					tree.uncommitted === 0 ? t("metroFactClean") : t("metroOut", tree.uncommitted),
-				),
-			};
-		}
-		case "commits": {
-			const commit = tree.kind === "read" ? { commit: tree.commit } : {};
-			const some = stations.commits.kind === "some" ? stations.commits.count : null;
-			return { text: some === null ? t("metroFactCommitsIn") : t("metroFactCommits", some), ...commit };
-		}
-		case "pull": {
-			const pull = stations.pull;
-			if (pull.kind !== "open" && pull.kind !== "merged" && pull.kind !== "closed") break;
-			const stands = STANDS[pull.stands];
-			const text =
-				pull.kind === "open"
-					? t(pull.draft ? "metroFactDraft" : "metroFactOpen", pull.number)
-					: pull.kind === "merged"
-						? t("metroFactMergedPull", pull.number, pull.into)
-						: t("metroFactClosed", pull.number);
-			return { text: together(text, stands === undefined ? "" : t(stands)), commit: pull.commit };
-		}
-		case "checks": {
-			const checks = stations.checks;
-			if (checks.kind === "none") return { text: t("metroFactNoChecks"), commit: checks.commit };
-			if (!("passed" in checks)) break;
-			const { passed, failed, pending } = checks;
-			return {
-				text: together(
-					t("metroFactChecks", passed, passed + failed + pending),
-					failed === 0 ? "" : t("metroFactFailed", failed),
-					pending === 0 ? "" : t("metroFactPending", pending),
-					checks.kind === "old" ? t(OLD[checks.why]) : "",
-				),
-				commit: checks.commit,
-				struck: checks.kind === "old",
-			};
-		}
-		case "review": {
-			const review = stations.review;
-			if (!("by" in review)) break;
-			const by = `${review.by.join(", ")}${review.more === 0 ? "" : t("metroByMore", review.more)}`;
-			if (review.kind === "approved") return { text: t("metroFactApproved", by) };
-			// Who said it, how many more did, and the commit are of one another. Others said it of other commits.
-			const more = review.others === 0 ? undefined : t("metroByOthers", review.others);
-			if (review.kind === "changes") return { text: t("metroFactChanges", by), more, commit: review.commit };
-			return {
-				more,
-				text: together(t("metroFactReviewOld", by), t(OLD[review.why])),
-				commit: review.commit,
-				struck: true,
-			};
-		}
-		case "merged": {
-			const merged = stations.merged;
-			if (merged.kind === "merged") return { text: t("metroFactMerged", merged.into) };
-			if (merged.kind === "old") return { text: t("metroFactMergedOld", merged.into) };
-		}
-	}
-	return { text: t("metroFactNotYet") };
 }
 
 /** The address of `line`'s pull request on the forge's own page, and its number; `undefined`: none to go to. */
