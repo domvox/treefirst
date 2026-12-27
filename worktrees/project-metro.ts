@@ -230,8 +230,14 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				);
 				const isGone = ({ own: { row, place } }: (typeof wanted)[number]) =>
 					row !== null && place === "there" && known.get(row.worktree)?.gone === true;
-				// One git has no more is no line: as many more are looked at.
-				const some = wanted.slice(0, MOST_LINES + wanted.filter(isGone).length);
+				// One git has no more is no line. Of those as many are asked about as the map has lines, whose rights they may
+				// lack; however many there are, no more is done for them.
+				const lost = wanted.filter(isGone);
+				const looked = new Set([
+					...wanted.filter((each) => !isGone(each)).slice(0, MOST_LINES),
+					...lost.slice(0, MOST_LINES),
+				]);
+				const some = wanted.filter((each) => looked.has(each));
 				const titles = await Promise.all(
 					some.map(async ({ own: { row } }) =>
 						row === null ? "" : ((await drafts.of({ worktree: row.worktree }, ctx))?.title ?? ""),
@@ -244,9 +250,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					.filter((each) => !(each.may && isGone(each)))
 					.slice(0, MOST_LINES);
 				const isShown = new Set(shown.map(({ session }) => session));
-				const isLeftOut = new Set(
-					some.filter((each, i) => rights[i] && isGone(each)).map(({ session }) => session),
-				);
+				const isLeftOut = new Set(lost.map(({ session }) => session).filter((session) => !isShown.has(session)));
 				told.set({
 					lines: shown.map(({ own, title, may: mayRead, ...its }) =>
 						toldLine({
@@ -260,13 +264,12 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					rest: wanted.map(({ session }) => session).filter((each) => !isShown.has(each) && !isLeftOut.has(each)),
 					asks: asks === undefined ? "unknown" : "known",
 				});
-				// Those git has no more, too: it may have one again.
-				const wishes = some.flatMap(({ session, own: { row, place }, working, touchedAt }, i) =>
-					row !== null && place === "there" && rights[i] && (isShown.has(session) || isLeftOut.has(session))
-						? [{ row, working, touchedAt }]
-						: [],
+				const wishes = shown.flatMap(({ own: { row, place }, working, touchedAt, may: mayRead }) =>
+					row !== null && place === "there" && mayRead ? [{ row, working, touchedAt }] : [],
 				);
-				if (wishes.length > 0) await reads.want({ wishes, mode: how }, ctx);
+				// Git may have one of these again. The others are forgotten in time, and then looked at like any.
+				const gone = some.flatMap((each, i) => (rights[i] && isGone(each) ? [each.own.row!.worktree] : []));
+				if (wishes.length > 0 || gone.length > 0) await reads.want({ wishes, gone, mode: how }, ctx);
 			};
 
 			// A session given a worktree is a line from then on.

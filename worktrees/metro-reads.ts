@@ -150,6 +150,8 @@ type Entry = {
 	/** Those it was wished for together with. */
 	readonly peers: Set<WorktreeId>;
 	gone: boolean;
+	/** When that was asked last; 0: its agent was at work since, and may have it again. */
+	goneAt: number;
 	git?: Kept<GitReading>;
 	forge?: Said & { readonly stops: number };
 	parted: boolean;
@@ -284,6 +286,7 @@ export class Readings {
 			if (entry === undefined || touchedAt < entry.touchedAt) continue;
 			if (!working && (entry.working || touchedAt > entry.touchedAt)) {
 				entry.stops += 1;
+				entry.goneAt = 0;
 				entry.repeated = false;
 			}
 			entry.working = working;
@@ -291,9 +294,17 @@ export class Readings {
 		}
 	}
 
-	/** Starts reading what is due of `wishes`, all of them on one map; `ctx`: what it runs under. */
-	want(wishes: readonly Wish[], mode: Mode, ctx: Context): void {
+	/**
+	 * Starts reading what is due of `wishes`, all of them on one map; `ctx`: what it runs under. `gone`: worktrees of that map
+	 * git had no more: whether it has them again is asked once for each repository, and nothing else is done or kept for them.
+	 */
+	want(wishes: readonly Wish[], mode: Mode, ctx: Context, gone: readonly WorktreeId[] = []): void {
 		const now = this.#around.now();
+		for (const worktree of gone) {
+			const entry = this.#entries.get(worktree);
+			if (entry !== undefined) entry.askedAt = now;
+		}
+		this.#lookForGone(gone, mode, now, ctx);
 		this.#forget(now);
 		this.seen(wishes.map(({ row, ...agents }) => ({ worktree: row.worktree, ...agents })));
 		const all = wishes.map(({ row }) => row.worktree);
@@ -309,6 +320,7 @@ export class Readings {
 					askedAt: now,
 					peers: new Set(),
 					gone: false,
+					goneAt: 0,
 					parted: false,
 					isBehind: false,
 					pairs: new Map(),
@@ -319,7 +331,8 @@ export class Readings {
 			}
 			entry.askedAt = now;
 			if (mode !== "new") entry.repeated = false;
-			for (const other of all) if (other !== row.worktree) entry.peers.add(other);
+			for (const other of all)
+				if (other !== row.worktree && this.#entries.get(other)?.gone !== true) entry.peers.add(other);
 			// What waits may hang on it whatever else is due, and it is one row of the store.
 			this.#track(this.#lookAtOpening(entry, ctx), ctx);
 			if (entry.run !== undefined) continue;
@@ -327,7 +340,7 @@ export class Readings {
 			this.#pass(entry, mode, ctx);
 			started = true;
 		}
-		const wanted = all.flatMap((worktree) => this.#entries.get(worktree) ?? []);
+		const wanted = [...all, ...gone].flatMap((worktree) => this.#entries.get(worktree) ?? []);
 		this.#lookAtChanged(wanted, ctx);
 		// Only then: who is told wishes again.
 		if (started) this.#around.told();
@@ -390,6 +403,42 @@ export class Readings {
 		this.#around.told();
 	}
 
+	/** Asks once for each repository whether git has any of the `gone` again, when that was asked long enough ago. */
+	#lookForGone(gone: readonly WorktreeId[], mode: Mode, now: number, ctx: Context): void {
+		const entries = gone.flatMap((worktree) => this.#entries.get(worktree) ?? []).filter((entry) => entry.gone);
+		const byPlace = new Map<string, Entry[]>();
+		for (const entry of entries) {
+			const place = placeOf(entry.row);
+			byPlace.set(place, [...(byPlace.get(place) ?? []), entry]);
+		}
+		for (const its of byPlace.values()) {
+			const old = now - Math.min(...its.map(({ goneAt }) => goneAt));
+			const isDue =
+				its.some(({ goneAt }) => goneAt === 0) ||
+				(mode !== "new" && old > (mode === "now" ? FRESH_MS : 10 * MINUTE));
+			if (!isDue) continue;
+			for (const entry of its) entry.goneAt = now;
+			this.#track(
+				this.#git.run(its[0]!.row.machine, () => this.#lookAtClaims(its, ctx)),
+				ctx,
+			);
+		}
+	}
+
+	/** Git has worktree `entry` no more: all that was kept for it, and of it for others, goes. */
+	#isGone(entry: Entry): void {
+		[entry.gone, entry.goneAt] = [true, this.#around.now()];
+		for (const other of entry.peers) {
+			const its = this.#entries.get(other);
+			its?.peers.delete(entry.row.worktree);
+			its?.pairs.delete(entry.row.worktree);
+		}
+		entry.peers.clear();
+		entry.pairs.clear();
+		for (const part of ["git", "forge", "changes"] as const) delete entry[part];
+		[entry.parted, entry.isBehind] = [false, false];
+	}
+
 	/** Looks at what has ended for `entries` since they were wished for last. */
 	#lookAtChanged(entries: readonly Entry[], ctx: Context): void {
 		for (const entry of entries)
@@ -416,9 +465,9 @@ export class Readings {
 		for (const entry of entries) {
 			const gone = !isHeld(entry.row, claims);
 			if (entry.gone === gone) continue;
-			entry.gone = gone;
-			// There again: it is read anew.
-			if (!gone) delete entry.git;
+			if (gone) this.#isGone(entry);
+			// There again: it is read anew, with the next wish.
+			else entry.gone = false;
 			this.#around.told();
 		}
 	}
@@ -602,7 +651,12 @@ export class Readings {
 			const reading = await this.#bounded(GIT_MS, read, lost, ctx, leave.stop);
 			said = reading === "gone" ? lost(notKnown("gitSilent")) : reading;
 			if (said === "changed") return;
-			entry.gone = reading === "gone";
+			if (reading === "gone") {
+				this.#isGone(entry);
+				this.#around.told();
+				return;
+			}
+			entry.gone = false;
 			this.#keepGit(entry, said, stops);
 			if (said.kind === "read" && !(await this.#compare(entry, said, leave, ctx))) said = "changed";
 		};
@@ -865,7 +919,7 @@ export const MetroReads = worktreesPlugin.local("metro-reads", {
 		/** `Known` of each. */
 		known: method(obj({ worktrees: arr(WorktreeId) }), unknown()),
 		seen: method(obj({ agents: arr(Seen) })),
-		want: method(obj({ wishes: arr(Wish), mode: Mode })),
+		want: method(obj({ wishes: arr(Wish), gone: arr(WorktreeId), mode: Mode })),
 	},
 });
 
@@ -911,8 +965,8 @@ export function serveMetroReads(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs
 				readings.seen(agents);
 				return null;
 			},
-			want: async ({ wishes, mode }) => {
-				if (live !== undefined) readings.want(wishes, mode, live);
+			want: async ({ wishes, gone, mode }) => {
+				if (live !== undefined) readings.want(wishes, mode, live, gone);
 				return null;
 			},
 		};
