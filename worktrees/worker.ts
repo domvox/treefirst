@@ -103,13 +103,13 @@ export default defineFacet((host, self) => {
 	// The gate and the tools read registries (the session, the open harness): a facet's setup only contributes, so they
 	// come from a host-lifetime object of its own.
 	contribute(host, worktreesPlugin.id("agent"), (own) => {
-		const { session } = own.registry(WorkerRuntime).value;
+		const { session, host } = own.registry(WorkerRuntime).value;
 		const harness = own.registry(SessionHarness);
 		const nearest = own.writable<Nearest | undefined>(undefined);
 		const reviewer = reviewerOf(askHeld(session));
 		// Asked as the session opens, so that its first call waits for nothing; what fails is asked again by that call.
-		own.onLive((ctx) => {
-			void reviewer(withChordHost(own.registry(WorkerRuntime).value.host, ctx)).catch(() => undefined);
+		own.onLive(async (ctx) => {
+			await reviewer(withChordHost(host, ctx)).catch(() => undefined);
 		});
 		const gated: Gated = {
 			session,
