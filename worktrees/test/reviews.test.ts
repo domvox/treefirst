@@ -198,7 +198,7 @@ describe("a review", () => {
 		refused(await r.ask(h, "notyet"), /has no commit yet/);
 		r.workers.set("slow", (at) => (at === 0 ? bash("sleep 3") : "Done."));
 		started(await r.o.start(h, "slow"));
-		refused(await r.ask(h, "slow", 0), /has no commit yet|is at work/);
+		refused(await r.ask(h, "slow", 0), /is at work: read it/);
 		refused(await r.ask(h, "other"), /started no worker for other/);
 		assert.equal((await r.lines(h)).length, 1);
 	});
@@ -376,6 +376,36 @@ describe("the limits", () => {
 		assert.match(lost.kind === "owner" ? lost.why : "", /not offered here any more/);
 		assert.deepEqual([(await r.lines(h)).length, r.trees()], [0, trees]);
 	});
+});
+
+it("what two calls at once must not both do is refused where it is written, whatever locks were held", async () => {
+	const { h } = await r.orchestrator("Transactions");
+	await r.worked(h, "transactions");
+	assert.equal(await kind(r.ask(h, "transactions")), "approved");
+	const [{ line, about, project, machine }] = (await r.rows(h)) as [Awaited<ReturnType<R["rows"]>>[number]];
+	await r.w.t.host.root(async (ctx) => {
+		const store = await ctx.get(ReviewsStore, {});
+		const { review, worker, repository } = line;
+		const report = { summary: "late", unverified: "", checks: [], earlier: [], findings: [] };
+		const verdict = { state: "changes", open: 1, fewer: "no", left: 0, report } as const;
+		assert.equal(await store.judge({ review, ...verdict }, ctx), null, "a verdict stays");
+		assert.equal(await store.end({ review, state: "failed", why: "tooLong", detail: "" }, ctx), null);
+		assert.equal(await store.advance({ review, state: "reviewing" }, ctx), null);
+		assert.deepEqual((await store.one({ review }, ctx))!.line, line);
+		const setting = (await store.setting({ session: h.session }, ctx))!;
+		const run = { setting, worker, about, key: "transactions", round: 1, project, machine, repository, open: 0 };
+		const { commit, tree, base, task, taskWhole, previous, rules } = line;
+		const subject = { commit, tree, base, task, taskWhole, previous, rules };
+		const begin = (over = {}) => store.begin({ ...run, folder: "/nowhere", subject, ...over }, ctx);
+		const both = await Promise.all([begin(), begin()]);
+		assert.deepEqual(both.map((each) => each === null).sort(), [false, true], "one under way at most");
+		const begun = both.find((each) => each !== null)!.line.review;
+		assert.notEqual(await store.judge({ review: begun, ...verdict }, ctx), null);
+		await store.turnOn({ ...setting, runs: 2 }, ctx);
+		assert.equal(await begin(), null, "not past the limit");
+		await store.turnOn({ ...setting, runs: 5, setting: "another" as never }, ctx);
+		assert.equal(await begin(), null, "nor for one that is not on any more");
+	}, context);
 });
 
 describe("turned off", () => {

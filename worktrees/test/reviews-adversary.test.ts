@@ -355,6 +355,7 @@ describe("a person's no in the middle of a start", () => {
 				await r.worked(h, key);
 				const from = r.models.asked.length;
 				await amid(r.w.at.dir, when, command, act, () => r.ask(h, key, 0), past);
+				assert.equal((await r.lines(h))[0]!.session !== "", past !== "", "a session only where it was made before");
 				assert.deepEqual(
 					(await r.lines(h)).map(({ state, why }) => [state, why]),
 					[["failed", "turnedOff"]],
