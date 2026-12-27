@@ -291,12 +291,13 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			self.on(reads.revision, again);
 			// A session given a worktree is a line from then on.
 			self.onLive(async (ctx) => {
-				const stop = jobs.onEnd((key) => {
+				const ends = (key: string) => {
 					const session = key.startsWith("session\n") ? (key.slice("session\n".length) as SessionId) : undefined;
 					if (session === undefined || !agents.has(session)) return;
 					stale.add(session);
 					again();
-				});
+				};
+				const stop = jobs.follow(() => undefined, ends);
 				await untilAborted(ctx).finally(stop);
 			});
 			self.on(wake, async (_call, ctx) => {

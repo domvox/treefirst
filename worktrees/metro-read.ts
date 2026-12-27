@@ -1,20 +1,22 @@
 // What git and the forge say of one worktree, for Metro (`metro-reads.ts` says when). Only reads: nothing is fetched,
 // pushed, written or asked of origin itself, and an opening that is not settled stays so (`pullsNow` could settle it, the
-// Worktree pane does). What needs no file of the worktree runs in the repository's main folder: as long as a program
+// Worktree pane does). A worktree's commit and its files are one look (`lookOf`), and what a forge says is held against
+// the looks before and after it: what does not belong together is said to be so (`bound`). What needs no file of the worktree runs in the repository's main folder: as long as a program
 // stands in a worktree, "Go on later" and "Clean up" hold back. Rejects with `MachineLost`.
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import { type Address, forgeAt, isOpen } from "./forge.ts";
-import { countOf, filesOf } from "./git-state.ts";
-import type { Unknown } from "./lifecycle-contract.ts";
+import { type Ran, succeeded } from "./git-run.ts";
+import { countOf } from "./git-state.ts";
+import type { PullRequest, Unknown } from "./lifecycle-contract.ts";
 import type { NotKnown, Stands } from "./metro-contract.ts";
 import { type Both, type ForgeFacts, type GitFacts, notKnown } from "./metro-lines.ts";
 import { type Opening, placeKey } from "./openings.ts";
 import { between, type Changes, changesOf, originDefault } from "./overlap.ts";
-import { against, commitOf, type Openings, originOf, pullsNow } from "./pull-request.ts";
+import { commitOf, type Openings, originOf, pullsNow } from "./pull-request.ts";
 import { publicOf, type WorktreeRecord } from "./store.ts";
-import { claimOf, recorded, standing } from "./worktree-git.ts";
+import { claimOf, git, recorded, standing } from "./worktree-git.ts";
 
 type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -39,33 +41,55 @@ export async function repositoryOf(env: ExecutionEnv, repository: string, contex
 export const isHeld = (row: WorktreeRecord, claims: ReadonlySet<string>): boolean =>
 	claims.has(`${row.path}\n${claimOf(row.worktree)}`);
 
-/** Where worktree `row` is, and how many commits it has on top of `base`. */
+/** Where a worktree is: its commit, and how many files are not committed, both of one moment. */
+export type Look = { readonly commit: string; readonly uncommitted: number };
+
+const STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--no-renames"];
+/** How often a worktree is looked at that got a commit under the look. */
+const LOOKS = 3;
+
+/**
+ * One look at worktree `row`. git says commit and files in one answer; it reads the one before the other all the same, so
+ * the look counts only when the commit is still that one after it.
+ */
+async function lookOf(env: ExecutionEnv, { path, branch }: WorktreeRecord, context: Context): Promise<Look | NotKnown> {
+	for (let tries = 0; tries < LOOKS; tries++) {
+		const asked = await git(env, path, [...STATUS, "--untracked-files=all", "--ignore-submodules=none"], context);
+		if (!succeeded(asked)) return notKnown("gitSilent");
+		const entries = asked.stdout.split("\0").filter((entry) => entry !== "");
+		const said = (name: string) =>
+			entries.find((entry) => entry.startsWith(`# branch.${name} `))?.slice(`# branch.${name} `.length);
+		const commit = said("oid") ?? "";
+		if (!/^[0-9a-f]{40,64}$/.test(commit)) return notKnown("gitSilent");
+		// Detached is a rebase of it: `standing` says of what.
+		if (![branch, "(detached)"].includes(said("head") ?? "")) return notKnown("moved");
+		if ((await commitOf(env, path, context)) === commit)
+			return { commit, uncommitted: entries.filter((entry) => !entry.startsWith("# ")).length };
+	}
+	return notKnown("moved");
+}
+
+/** Where worktree `row` is, and how many commits it has on top of `base`; `looks` is called right before the look. */
 export async function gitOf(
 	env: ExecutionEnv,
 	row: WorktreeRecord,
 	base: string | undefined,
+	looks: () => void,
 	context: Context,
 ): Promise<Without<GitFacts, "at">> {
-	const { path, repository } = row;
-	const wrong = await standing(env, path, row, context, true);
+	const wrong = await standing(env, row.path, row, context, true);
 	if (wrong !== undefined) return { kind: "broken", detail: wrong };
-	const here = await hereOf(env, path, context);
-	if (here === undefined) return notKnown("gitSilent");
-	if (base === undefined) return { kind: "read", ...here, count: notKnown("noBase") };
-	const count = await countOf(env, repository, ["rev-list", "--count", here.commit, `^${base}`], context);
-	return { kind: "read", ...here, count: count ?? notKnown("gitSilent") };
+	looks();
+	const look = await lookOf(env, row, context);
+	if ("reason" in look) return look;
+	if (base === undefined) return { kind: "read", ...look, count: notKnown("noBase") };
+	const count = await countOf(env, row.repository, ["rev-list", "--count", look.commit, `^${base}`], context);
+	return { kind: "read", ...look, count: count ?? notKnown("gitSilent") };
 }
 
-/** The commit the worktree at `path` is at, and how many files are not committed. */
-async function hereOf(env: ExecutionEnv, path: string, context: Context) {
-	const commit = await commitOf(env, path, context);
-	const files = await filesOf(env, path, context);
-	return commit === "" || files === undefined ? undefined : { commit, uncommitted: files.changed.length };
-}
-
-/** That, while the worktree still stands as it was made. */
-export const stillOf = async (env: ExecutionEnv, row: WorktreeRecord, context: Context) =>
-	(await standing(env, row.path, row, context)) === undefined ? hereOf(env, row.path, context) : undefined;
+/** A look at it, while it still stands as it was made. */
+export const stillOf = async (env: ExecutionEnv, row: WorktreeRecord, context: Context): Promise<Look | NotKnown> =>
+	(await standing(env, row.path, row, context)) === undefined ? lookOf(env, row, context) : notKnown("moved");
 
 /** What the commits of `row` change since `base`. */
 export const changesIn = (
@@ -85,17 +109,17 @@ export const bothOf = (
 ): Promise<Both> => between(env, { ...publicOf({ repository, ...row }), path: repository }, ours, theirs, context);
 
 /** What a look at the forge starts from: where origin is, and how the worktree stood. */
-export type Start = { readonly address: Address; readonly commit: string; readonly uncommitted: number };
+export type Start = Look & { readonly address: Address };
 
-/** `known`: how it stood a moment ago; read anew without. */
+/** `known`: a look of a moment ago; without, it is looked at now. */
 export async function startOf(
 	env: ExecutionEnv,
 	row: WorktreeRecord,
-	known: Pick<Start, "commit" | "uncommitted"> | undefined,
+	known: Look | undefined,
 	context: Context,
 ): Promise<Start | NotKnown> {
 	const here = known ?? (await stillOf(env, row, context));
-	if (here === undefined) return notKnown("moved");
+	if ("reason" in here) return here;
 	const origin = await originOf(env, row.path, context);
 	return "reason" in origin
 		? notKnown("noAddress", origin.detail)
@@ -117,7 +141,27 @@ export const onlyRead = (openings: Pick<Openings, "of">, seen: (row: Opening | n
 /** One asked for since, or whose end became known since, is another. */
 export const stampOf = (row: Opening | null): string => (row === null ? "" : `${row.id} ${row.last} ${row.pending}`);
 
-const STANDS: Readonly<Record<string, Stands>> = { same: "same", behind: "ahead" };
+const isNo = (ran: Ran) => ran.kind === "ran" && ran.exitCode === 1;
+
+/** How commit `commit` stands to `there`; not known only when git can't say. */
+async function standsTo(
+	env: ExecutionEnv,
+	repository: string,
+	commit: string,
+	there: string,
+	context: Context,
+): Promise<Stands | NotKnown> {
+	if (there === commit) return "same";
+	const known = await git(env, repository, ["rev-parse", "--verify", "--quiet", `${there}^{commit}`], context);
+	// One that is not here is someone else's.
+	if (isNo(known)) return "other";
+	if (!succeeded(known)) return notKnown("gitSilent");
+	const asked = await git(env, repository, ["merge-base", "--is-ancestor", there, commit], context);
+	return succeeded(asked) ? "ahead" : isNo(asked) ? "other" : notKnown("gitSilent");
+}
+
+const isSame = (a: PullRequest, b: PullRequest) =>
+	a.number === b.number && a.commit === b.commit && a.state === b.state && a.base === b.base;
 
 /** What the forge has of the branch of `row`. `place` and `opening`: the opening it was held against. */
 export type Said = {
@@ -130,7 +174,7 @@ export type Said = {
 export const saysNothing = (
 	why: NotKnown | Unknown,
 	host = "",
-	{ commit, uncommitted }: Pick<Start, "commit" | "uncommitted"> = { commit: "", uncommitted: 0 },
+	{ commit, uncommitted }: Look = { commit: "", uncommitted: 0 },
 ): Said => ({
 	facts: {
 		kind: "read",
@@ -141,6 +185,7 @@ export const saysNothing = (
 		stands: "other",
 		checks: null,
 		reviews: null,
+		bound: notKnown(why.reason, why.detail),
 	},
 	place: "",
 	opening: "",
@@ -165,22 +210,35 @@ export async function forgeOf(
 	const place = placeKey(forge);
 	if (pulls.kind === "unknown") return { ...saysNothing(pulls, forge.host, start), place, opening };
 	const pull = pulls.kind === "sent" ? pulls : (pulls.value[0] ?? null);
-	const facts = { kind: "read", host: forge.host, about: commit, uncommitted, pull } as const;
+	const facts = { kind: "read", host: forge.host, about: commit, uncommitted, pull, bound: true } as const;
 	if (pull === null || "kind" in pull)
 		return { facts: { ...facts, stands: "other", checks: null, reviews: null }, place, opening };
-	const stands = STANDS[await against(env, repository, commit, pull.commit, context)] ?? "other";
+	const stands = await standsTo(env, repository, commit, pull.commit, context);
 	if (!isOpen(pull)) return { facts: { ...facts, stands, checks: null, reviews: null }, place, opening };
-	// One after the other: a silent forge holds few commands.
+	// One after the other, and no more of a forge that keeps one waiting.
 	const checks = await reached.checks(pull.commit, context);
-	const reviews = await reached.reviews(pull.number, branch, context);
+	const reviews =
+		checks.kind === "unknown" && isSilence(checks) ? checks : await reached.reviews(pull.number, branch, context);
+	const told = { ...facts, checks: checks.kind === "known" ? checks.value : checks };
+	// The pull request comes with its reviews once more: only then is it known to have been one and the same all along.
+	if (reviews.kind === "unknown") {
+		const bound = notKnown(reviews.reason, reviews.detail);
+		return { facts: { ...told, stands, reviews, bound }, place, opening };
+	}
+	const later = reviews.value.pull;
 	return {
 		facts: {
-			...facts,
-			stands,
-			checks: checks.kind === "known" ? checks.value : checks,
-			reviews: reviews.kind === "known" ? reviews.value : reviews,
+			...told,
+			pull: later,
+			stands: later.commit === pull.commit ? stands : notKnown("moved"),
+			reviews: { commit: reviews.value.commit, reviews: reviews.value.reviews },
+			bound: isSame(pull, later) ? true : notKnown("moved"),
 		},
 		place,
 		opening,
 	};
 }
+
+/** Whether a forge said nothing at all, rather than something: the next one would wait as long. */
+export const isSilence = ({ reason, detail }: NotKnown | Unknown): boolean =>
+	reason === "unclear" && detail.endsWith("took too long");

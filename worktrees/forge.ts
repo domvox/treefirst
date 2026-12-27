@@ -85,8 +85,8 @@ const known = <T>(value: T): Asked<T> => ({ kind: "known", value });
 /** What a person wrote of a pull request. */
 export type Words = { readonly title: string; readonly body: string };
 
-/** The commit a pull request is at, and its reviews. */
-export type Reviewed = { readonly commit: string; readonly reviews: Review[] };
+/** A pull request as it is when its reviews are asked for, its commit, and its reviews. */
+export type Reviewed = { readonly pull: PullRequest; readonly commit: string; readonly reviews: Review[] };
 
 /** A forge that can be asked for one repository. */
 export type Reached = {
@@ -453,5 +453,5 @@ function reviewsOf(
 		const stale = forge.kind === "forgejo" ? old !== false : old === true;
 		last.set(key, { by, said, commit: given, whose: whoseOf(by), stale });
 	}
-	return known({ commit: about.value.commit, reviews: [...last.values()] });
+	return known({ pull: about.value, commit: about.value.commit, reviews: [...last.values()] });
 }

@@ -3,9 +3,15 @@
 // a wish (`want`) starts what is due and answers at once, and each reading is told as soon as it is there (`revision`).
 // One under way is joined, never doubled. The times: a reading is as old as its beginning.
 //
+// What is kept of a worktree is of one commit and one base: with another commit, or once origin's default branch is known
+// to be elsewhere, the count of commits, the changed files and what they share go together. What the forge said is bound to
+// the look it began with: once any look at the worktree sees something else, that is over (`#hold`) until the forge is
+// asked again, whatever the worktree looks like by then.
+//
 // It checks no caller, as the stores: `ProjectMetro` asks for the rights before it wishes for a reading and before it
-// tells of one. While Pi makes, moves or removes a worktree nothing is started there, and no lock is taken: "Go on
-// later" would find it held. Once Pi is done there, what that may have changed is looked at (`ToldJobs`).
+// tells of one. While Pi makes, moves or removes a worktree nothing is started there: each command asks first, and one
+// that runs is stopped when Pi begins (`ToldJobs`). No lock is taken: "Go on later" would find it held. Once Pi is done
+// there, what that may have changed is looked at.
 
 import {
 	arr,
@@ -35,6 +41,7 @@ import { isOpen } from "./forge.ts";
 import { firstLine, MachineLost } from "./git-run.ts";
 import { Jobs } from "./jobs.ts";
 import type { NotKnown } from "./metro-contract.ts";
+import { asksForge, Interrupted, onlyReads } from "./metro-env.ts";
 import { type Both, type ForgeFacts, type GitFacts, notKnown, READING } from "./metro-lines.ts";
 import {
 	bothOf,
@@ -42,6 +49,8 @@ import {
 	forgeOf,
 	gitOf,
 	isHeld,
+	isSilence,
+	type Look,
 	type RepositoryNow,
 	repositoryOf,
 	type Said,
@@ -59,7 +68,7 @@ import type { Openings } from "./pull-request.ts";
 import { WorktreeRecord } from "./store.ts";
 
 const [SECOND, MINUTE] = [1000, 60_000];
-/** How many readings of git run at once on a machine, and of a forge from one. */
+/** How many readings of git run at once on a machine, and of a forge from one; and how many of their commands. */
 const GITS = 4;
 const FORGES = 2;
 /** How long one may take, once it is its turn. */
@@ -119,7 +128,12 @@ type Kept<T> = {
 	/** How often the agent had stopped when it began: with another stop since, it says nothing of how it was left. */
 	readonly stops: number;
 };
-type Compared = Changes & { readonly base: string };
+type Base = string | undefined;
+/** What the commits up to `commit` change since `base`, or why that is not known. */
+type Compared = { readonly commit: string; readonly base: string } & ({ readonly paths: Changes["paths"] } | NotKnown);
+/** Two of them, each by its commit and base, and what they share. */
+type Pair = { readonly mine: string; readonly theirs: string; readonly both: Both };
+const keyOf = ({ commit, base }: Pick<Compared, "commit" | "base">) => `${commit} ${base}`;
 type Entry = {
 	row: WorktreeRecord;
 	working: boolean;
@@ -129,52 +143,82 @@ type Entry = {
 	/** Those it was wished for together with. */
 	readonly peers: Set<WorktreeId>;
 	gone: boolean;
-	git?: Kept<GitFacts>;
-	/** When its commit and files were last looked at. */
-	treeAt: number;
+	git?: Kept<GitFacts> & { readonly base: Base };
+	/** Which look its commit and files are from: a later one is never written over. */
+	looked: number;
 	forge?: Kept<ForgeFacts> & Pick<Said, "place" | "opening">;
-	changes?: Compared | NotKnown;
-	readonly pairs: Map<WorktreeId, { readonly mine: string; readonly theirs: string; readonly both: Both }>;
+	changes?: Compared;
+	readonly pairs: Map<WorktreeId, Pair>;
 	/**
 	 * One under way, begun at `from`. `forge`: the forge is to be asked after it whatever it finds; `chained`: it followed a
-	 * look at the forge, which is not asked again for another commit found by it.
+	 * look at the forge, which is not asked again for what it finds.
 	 */
 	gitRun?: { forge: boolean; chained: boolean; from: number };
 	forgeRun?: true;
+	/** Whether the forge was asked once more by itself since anybody looked, or the agent stopped. */
+	repeated: boolean;
+	/** What stops each piece of work there. */
+	readonly under: Set<AbortController>;
 };
+/** What a piece of work in its turn goes by: `ask` rejects once Pi changes something there, and `stop` says so. */
+type Leave = { readonly stop: AbortSignal; ask(): void };
 
-const BUSY = Symbol("busy");
+/** Why the forge's word is not bound to what is here, when that is because something changed. */
+const isMoved = (forge: ForgeFacts | undefined): boolean =>
+	forge?.kind === "read" && forge.bound !== true && forge.bound.reason === "moved";
 
-/** `Jobs` that say when a piece of work has ended: Pi made, moved, sent or removed something under that key. */
+/** `Jobs` that say when a piece of work begins and when it has ended: Pi makes, moves, sends or removes something. */
 export class ToldJobs extends Jobs {
-	readonly #listeners = new Set<(key: string) => void>();
+	readonly #begins = new Set<(key: string) => void>();
+	readonly #ends = new Set<(key: string) => void>();
 
-	/** Tells `listener` the key of each that ends, until the answer is called. */
-	onEnd(listener: (key: string) => void): () => void {
-		this.#listeners.add(listener);
-		return () => this.#listeners.delete(listener);
+	/** Tells `begins` the key of each as it is asked for, and `ends` once it is over, until the answer is called. */
+	follow(begins: (key: string) => void, ends: (key: string) => void): () => void {
+		this.#begins.add(begins);
+		this.#ends.add(ends);
+		return () => {
+			this.#begins.delete(begins);
+			this.#ends.delete(ends);
+		};
 	}
 
 	override lock<T>(key: string, work: () => Promise<T>): Promise<T> {
+		// It is busy from here on, and does nothing before this has returned.
 		const running = super.lock(key, work);
-		const tell = () => {
-			for (const listener of this.#listeners) listener(key);
+		for (const begins of this.#begins) begins(key);
+		const over = () => {
+			for (const ends of this.#ends) ends(key);
 		};
-		running.then(tell, tell);
+		running.then(over, over);
 		return running;
 	}
 }
 
+/** The keys under which Pi changes worktree `row` (`Jobs`). */
+const keysOf = ({ session, repository, path }: WorktreeRecord) => [
+	`session\n${session}`,
+	`repository\n${repository}`,
+	`path\n${path}`,
+];
+const placeOf = ({ machine, repository }: WorktreeRecord) => `${machine}\n${repository}`;
+
 export class Readings {
 	readonly #around: Around;
 	readonly #entries = new Map<WorktreeId, Entry>();
+	/** What git says of each repository, the newest reading, and the base of the newest one that has answered. */
 	readonly #repositories = new Map<string, { readonly at: number; readonly said: Promise<RepositoryNow> }>();
+	readonly #bases = new Map<string, Base>();
 	/** Until when a forge that kept one waiting is not asked, and what is said meanwhile. */
 	readonly #silent = new Map<string, { readonly until: number; readonly why: NotKnown }>();
 	/** What Pi was done with since it was looked at (`ended`). */
 	readonly #changed = new Set<string>();
 	readonly #git = new Turns(GITS);
 	readonly #forge = new Turns(FORGES);
+	/** The commands of these, one by one: a reading may run several at once. */
+	readonly #gitCommands = new Turns(GITS);
+	readonly #forgeCommands = new Turns(FORGES);
+	/** How many looks at a worktree were begun. */
+	#looks = 0;
 	/** All that runs. */
 	readonly #under = new Set<Promise<void>>();
 
@@ -190,24 +234,41 @@ export class Readings {
 		});
 	}
 
+	/** Its git facts, and what its commits change, as far as both are of its commit and of the base there is now. */
+	#currentOf({ row, git, changes }: Entry): { readonly facts: GitFacts; readonly changes: Compared | undefined } {
+		const base = this.#bases.get(placeOf(row));
+		if (git?.facts.kind !== "read") return { facts: git?.facts ?? READING, changes: undefined };
+		if (git.base !== base) return { facts: { ...git.facts, count: READING }, changes: undefined };
+		const isIts = changes?.commit === git.facts.commit && changes.base === base;
+		return { facts: git.facts, changes: isIts ? changes : undefined };
+	}
+
 	#knownOf(worktree: WorktreeId, entry: Entry): Known {
-		const { git, forge, gone, stops, working, changes } = entry;
-		const commit = git?.facts.kind === "read" ? git.facts.commit : undefined;
-		const isRead = changes !== undefined && "paths" in changes && changes.commit === commit;
+		const { row, git, forge, gone, stops, working } = entry;
+		const { facts, changes } = this.#currentOf(entry);
+		const isRead = changes !== undefined && "paths" in changes;
 		const pairs = [...entry.pairs].flatMap(([other, { mine, theirs, both }]) => {
-			const its = this.#entries.get(other)?.git?.facts;
-			const holds = mine === commit && its?.kind === "read" && its.commit === theirs;
+			const its = this.#entries.get(other);
+			const others = its === undefined ? undefined : this.#currentOf(its).changes;
+			const holds = isRead && mine === keyOf(changes) && others !== undefined && theirs === keyOf(others);
 			return holds && both !== undefined ? [{ worktree: other, both }] : [];
 		});
+		const isWithoutBase = facts.kind === "read" && git?.base === undefined && !this.#bases.get(placeOf(row));
 		return {
 			worktree,
 			gone,
-			git: git?.facts ?? READING,
+			git: facts,
 			forge: forge?.facts ?? READING,
 			settled: !working && git?.stops === stops && forge?.stops === stops,
 			busy:
 				(git !== undefined && entry.gitRun !== undefined) || (forge !== undefined && entry.forgeRun !== undefined),
-			changes: isRead ? { kind: "read" } : changes !== undefined && "kind" in changes ? changes : READING,
+			changes: isRead
+				? { kind: "read" }
+				: isWithoutBase
+					? notKnown("noBase")
+					: changes === undefined || "paths" in changes
+						? READING
+						: notKnown(changes.reason, changes.detail),
 			pairs,
 		};
 	}
@@ -218,7 +279,10 @@ export class Readings {
 			const entry = this.#entries.get(worktree);
 			// Another person's list may be behind.
 			if (entry === undefined || touchedAt < entry.touchedAt) continue;
-			if (!working && (entry.working || touchedAt > entry.touchedAt)) entry.stops += 1;
+			if (!working && (entry.working || touchedAt > entry.touchedAt)) {
+				entry.stops += 1;
+				entry.repeated = false;
+			}
 			entry.working = working;
 			entry.touchedAt = touchedAt;
 		}
@@ -227,9 +291,7 @@ export class Readings {
 	/** Starts reading what is due of `wishes`, all of them on one map; `ctx`: what it runs under. */
 	want(wishes: readonly Wish[], mode: Mode, ctx: Context): void {
 		const now = this.#around.now();
-		for (const [worktree, { askedAt, gitRun, forgeRun }] of this.#entries)
-			if (now - askedAt > FORGOTTEN_MS && gitRun === undefined && forgeRun === undefined)
-				this.#entries.delete(worktree);
+		this.#forget(now);
 		this.seen(wishes.map(({ row, ...agents }) => ({ worktree: row.worktree, ...agents })));
 		const all = wishes.map(({ row }) => row.worktree);
 		let started = false;
@@ -244,12 +306,15 @@ export class Readings {
 					askedAt: now,
 					peers: new Set(),
 					gone: false,
-					treeAt: 0,
+					looked: 0,
 					pairs: new Map(),
+					repeated: false,
+					under: new Set(),
 				};
 				this.#entries.set(row.worktree, entry);
 			}
 			entry.askedAt = now;
+			if (mode !== "new") entry.repeated = false;
 			for (const other of all) if (other !== row.worktree) entry.peers.add(other);
 			const forge = this.#isForgeDue(entry, mode, now);
 			if (this.#isGitDue(entry, mode, now)) started = this.#readGit(entry, forge, ctx) || started;
@@ -262,6 +327,51 @@ export class Readings {
 		this.#lookAtChanged(wanted, ctx);
 		// Only then: who is told wishes again.
 		if (started) this.#around.told();
+	}
+
+	/** Lets go of what nobody asked for in a while, and of all that was kept for it alone. */
+	#forget(now: number): void {
+		for (const [host, { until }] of this.#silent) if (now >= until) this.#silent.delete(host);
+		const old = [...this.#entries].filter(
+			([, { askedAt, gitRun, forgeRun }]) =>
+				now - askedAt > FORGOTTEN_MS && gitRun === undefined && forgeRun === undefined,
+		);
+		if (old.length === 0) return;
+		for (const [worktree] of old) this.#entries.delete(worktree);
+		const [keys, places] = [new Set<string>(), new Set<string>()];
+		for (const { row, peers, pairs } of this.#entries.values()) {
+			for (const [worktree] of old) {
+				peers.delete(worktree);
+				pairs.delete(worktree);
+			}
+			for (const key of keysOf(row)) keys.add(key);
+			places.add(placeOf(row));
+		}
+		for (const key of this.#changed) if (!keys.has(key)) this.#changed.delete(key);
+		for (const place of [...this.#repositories.keys(), ...this.#bases.keys()])
+			if (!places.has(place)) {
+				this.#repositories.delete(place);
+				this.#bases.delete(place);
+			}
+	}
+
+	/** How much is kept, by what it is. */
+	get kept(): Readonly<Record<string, number>> {
+		const entries = [...this.#entries.values()];
+		return {
+			worktrees: entries.length,
+			peers: entries.reduce((sum, { peers }) => sum + peers.size, 0),
+			pairs: entries.reduce((sum, { pairs }) => sum + pairs.size, 0),
+			repositories: this.#repositories.size + this.#bases.size,
+			forges: this.#silent.size,
+			changed: this.#changed.size,
+		};
+	}
+
+	/** Pi begins to change something under `key` (`Jobs`): what is being read there stops, and begins again after it. */
+	begun(key: string): void {
+		for (const { row, under } of this.#entries.values())
+			if (keysOf(row).includes(key)) for (const stop of under) stop.abort(new Interrupted());
 	}
 
 	/**
@@ -298,7 +408,7 @@ export class Readings {
 	async #lookAtClaims(entries: readonly Entry[], ctx: Context): Promise<void> {
 		const { row } = entries[0]!;
 		const now = this.#around.now();
-		const read = async (bound: Context) => this.#repositoryNow(row, await this.#reached(row, bound), now, ctx);
+		const read = () => this.#repositoryNow(row, now, ctx);
 		const { claims } = await this.#bounded(GIT_MS, read, () => ({ claims: undefined }), ctx);
 		if (claims === undefined) return;
 		for (const entry of entries) {
@@ -327,22 +437,28 @@ export class Readings {
 		this.#under.add(tracked);
 	}
 
-	#isGitDue({ git, stops, working, gone }: Entry, mode: Mode, now: number): boolean {
+	#isGitDue(entry: Entry, mode: Mode, now: number): boolean {
+		const { git, stops, working, gone } = entry;
 		if (git === undefined || git.stops !== stops) return true;
-		if (mode === "new" || git.facts.kind === "reading") return false;
-		const age = now - git.facts.at;
+		// What is not of its commit and of the base there is now does not wait for a look.
+		const { facts } = this.#currentOf(entry);
+		if (facts.kind === "read" && typeof facts.count !== "number" && facts.count.kind === "reading") return true;
+		if (mode === "new" || facts.kind === "reading" || facts.at === null) return false;
+		const age = now - facts.at;
 		if (mode === "now") return age > FRESH_MS;
-		return age > (!gone && (working || git.facts.kind === "unknown") ? 2 : 10) * MINUTE;
+		return age > (!gone && (working || facts.kind === "unknown") ? 2 : 10) * MINUTE;
 	}
 
-	#isForgeDue({ git, forge, stops }: Entry, mode: Mode, now: number): boolean {
+	#isForgeDue(entry: Entry, mode: Mode, now: number): boolean {
+		const { forge, git, stops } = entry;
 		if (forge === undefined || forge.stops !== stops) return true;
 		const { facts } = forge;
-		// Another commit found is a reason at a look, or right after git was read for its own sake (`#readGit`): asked for at
-		// each word of another reading, an agent that commits all the time would have the forge asked all the time.
+		// That something else is here by now is a reason at a look, or right after git was read for its own sake
+		// (`#readGit`): asked for at each word of another reading, an agent that commits all the time would have the forge
+		// asked all the time.
 		if (mode === "new" || facts.kind === "reading") return false;
+		if (this.#isElsewhere(entry)) return true;
 		const commit = git?.facts.kind === "read" ? git.facts.commit : undefined;
-		if (commit !== undefined && facts.about !== commit) return true;
 		const age = now - facts.at;
 		if (mode === "now") return age > 15 * SECOND;
 		const { pull } = facts;
@@ -350,6 +466,33 @@ export class Readings {
 		if ("kind" in pull || isOpen(pull)) return age > 5 * MINUTE;
 		// Merged at this commit it stays so.
 		return !(pull.state === "merged" && pull.commit === commit) && age > 15 * MINUTE;
+	}
+
+	/** Whether what the forge said is not of what is here, so that it is to be asked again. */
+	#isElsewhere({ git, forge, working }: Entry): boolean {
+		if (git?.facts.kind !== "read" || forge?.facts.kind !== "read") return false;
+		// While its agent works files come and go: that alone is no reason, and nothing is said to be ready then.
+		return forge.facts.about !== git.facts.commit || (!working && isMoved(forge.facts));
+	}
+
+	/** A look, begun as the `looked`th, saw `look` there: what is known of another commit is not of this one. */
+	#sees(entry: Entry, look: Look, looked: number): void {
+		const { git } = entry;
+		if (git?.facts.kind !== "read" || looked < entry.looked) return;
+		entry.looked = looked;
+		const { commit, uncommitted } = look;
+		const count = git.facts.commit === commit ? git.facts.count : READING;
+		entry.git = { ...git, facts: { ...git.facts, commit, uncommitted, count } };
+		this.#hold(entry);
+	}
+
+	/** Holds what the forge said against what is here: once they differ, it is not gone by until it is asked again. */
+	#hold(entry: Entry): void {
+		const { git, forge } = entry;
+		if (git?.facts.kind !== "read" || forge?.facts.kind !== "read" || forge.facts.bound !== true) return;
+		const { about, uncommitted } = forge.facts;
+		if (about === git.facts.commit && uncommitted === git.facts.uncommitted) return;
+		entry.forge = { ...forge, facts: { ...forge.facts, bound: notKnown("moved") } };
 	}
 
 	/** Asks the forge again when an opening was asked for, or its end became known, since it was asked last. */
@@ -372,18 +515,20 @@ export class Readings {
 		const { machine } = entry.row;
 		const reading = async () => {
 			try {
-				while (await this.#inQuiet(entry, this.#git, machine, () => this.#gitTurn(entry, run.from, ctx), ctx)) {
-					if (entry.git?.stops === entry.stops) break;
-					// Its agent stopped while it was read: once more.
+				let isDone = false;
+				const read = async (leave: Leave) => {
+					isDone = await this.#gitTurn(entry, run.from, leave, ctx);
+				};
+				while ((await this.#inQuiet(entry, this.#git, machine, read, ctx)) !== "never") {
+					if (isDone && entry.git?.stops === entry.stops) break;
+					// Its agent stopped, or another commit was made, while it was read: once more.
 					run.from = this.#around.now();
 				}
 			} finally {
 				delete entry.gitRun;
-				const { git, forge: said, stops, gone } = entry;
-				if (git?.facts.kind === "read" && !gone && ctx.abortSignal?.aborted !== true) {
-					const isOther = said?.facts.kind === "read" && said.facts.about !== git.facts.commit;
-					if (run.forge || said?.stops !== stops || (isOther && !run.chained)) this.#readForge(entry, ctx);
-				}
+				if (entry.git?.facts.kind === "read" && !entry.gone && ctx.abortSignal?.aborted !== true)
+					if (run.forge || entry.forge?.stops !== entry.stops || (!run.chained && this.#isElsewhere(entry)))
+						this.#readForge(entry, ctx);
 				this.#around.told();
 			}
 		};
@@ -391,81 +536,90 @@ export class Readings {
 		return true;
 	}
 
-	/** One reading of git, in its turn: the facts are told before the files are compared, which takes longer. */
-	async #gitTurn(entry: Entry, from: number, ctx: Context): Promise<void> {
+	/**
+	 * One reading of git, in its turn: the facts are told before the files are compared, which takes longer. Whether all of
+	 * it is of one commit.
+	 */
+	async #gitTurn(entry: Entry, from: number, leave: Leave, ctx: Context): Promise<boolean> {
 		const { row } = entry;
 		const [at, stops] = [this.#around.now() as EpochMs, entry.stops];
-		let base: string | undefined;
+		let [base, looked]: [Base, number] = [undefined, 0];
+		const looks = () => {
+			this.#looks += 1;
+			looked = this.#looks;
+		};
 		const read = async (bound: Context): Promise<GitFacts | "gone"> => {
-			const env = await this.#reached(row, bound);
-			const repository = await this.#repositoryNow(row, env, from, ctx);
+			const env = await this.#reached(row, bound, leave);
+			const repository = await this.#repositoryNow(row, from, ctx);
 			if (repository.claims === undefined) return { ...notKnown("gitSilent"), at };
 			if (!isHeld(row, repository.claims)) return "gone";
 			base = repository.base;
-			const facts = await gitOf(env, row, base, bound);
+			const facts = await gitOf(env, row, base, looks, bound);
 			if (facts.kind !== "broken") return { ...facts, at } as GitFacts;
 			// Removed since the claims were read, it is none that is broken.
-			const { claims } = await this.#repositoryNow(row, env, this.#around.now(), ctx);
+			const { claims } = await this.#repositoryNow(row, this.#around.now(), ctx);
 			return claims !== undefined && !isHeld(row, claims) ? "gone" : ({ ...facts, at } as GitFacts);
 		};
-		const facts = await this.#bounded(GIT_MS, read, (why) => ({ ...why, at }), ctx);
+		let facts = await this.#bounded(GIT_MS, read, (why) => ({ ...why, at }), ctx, leave.stop);
 		entry.gone = facts === "gone";
-		if (facts === "gone") {
-			entry.git = { facts: { ...notKnown("gitSilent"), at }, stops };
-			return this.#around.told();
-		}
-		entry.git = { facts, stops };
-		entry.treeAt = at;
+		if (facts === "gone") facts = { ...notKnown("gitSilent"), at };
+		const later = entry.git?.facts;
+		if (facts.kind === "read" && later?.kind === "read" && looked < entry.looked) {
+			// A look begun after this one is known already.
+			if (later.commit !== facts.commit) return false;
+			facts = { ...facts, uncommitted: later.uncommitted };
+		} else entry.looked = Math.max(entry.looked, looked);
+		entry.git = { facts, stops, base };
+		this.#hold(entry);
 		this.#around.told();
-		if (facts.kind !== "read") return;
-		await this.#compare(entry, facts.commit, facts.count === 0, base, ctx);
+		return facts.kind !== "read" || this.#compare(entry, facts.commit, facts.count === 0, base, leave, ctx);
 	}
 
-	/** Which files its commits change, and which of them those of its peers do. */
+	/**
+	 * Which files its commits change, and which of them those of its peers do, all since `base`. Whether it is still at
+	 * `commit`.
+	 */
 	async #compare(
 		entry: Entry,
 		commit: string,
 		isNone: boolean,
-		base: string | undefined,
+		base: Base,
+		leave: Leave,
 		ctx: Context,
-	): Promise<void> {
+	): Promise<boolean> {
+		if (base === undefined) return true;
 		const { row } = entry;
-		if (base === undefined) {
-			entry.changes = notKnown("noBase");
-			return;
-		}
-		const work = async (bound: Context) => {
-			const before = entry.changes;
-			const same = before !== undefined && "paths" in before && before.commit === commit && before.base === base;
-			const env = await this.#reached(row, bound);
-			const changes = same
-				? before
-				: isNone
-					? { commit, paths: new Set<string>() }
-					: await changesIn(env, row, base, bound);
-			const mine: Entry["changes"] = changes === undefined ? notKnown("gitSilent") : { ...changes, base };
-			entry.changes = mine;
-			if (!("paths" in mine)) return undefined;
+		const work = async (bound: Context): Promise<boolean> => {
+			const env = await this.#reached(row, bound, leave);
+			let mine = entry.changes;
+			if (mine === undefined || !("paths" in mine) || keyOf(mine) !== keyOf({ commit, base })) {
+				const read = isNone ? { commit, paths: new Set<string>() } : await changesIn(env, row, base, bound);
+				if (read !== undefined && read.commit !== commit) return false;
+				mine = { commit, base, ...(read === undefined ? notKnown("gitSilent") : { paths: read.paths }) };
+				entry.changes = mine;
+			}
+			if (!("paths" in mine)) return true;
 			for (const peer of entry.peers) {
 				const other = this.#entries.get(peer);
-				if (other === undefined || other.row.machine !== row.machine || other.row.repository !== row.repository)
-					continue;
-				const theirs = other.changes;
-				if (theirs === undefined || !("paths" in theirs)) continue;
+				const theirs = other?.changes;
+				if (other === undefined || placeOf(other.row) !== placeOf(row)) continue;
+				// One that is still of another base is compared once it is read anew.
+				if (theirs === undefined || !("paths" in theirs) || theirs.base !== base) continue;
+				const [one, two] = [keyOf(mine), keyOf(theirs)];
 				const known = entry.pairs.get(peer);
-				if (known?.mine === mine.commit && known.theirs === theirs.commit && known.both !== undefined) continue;
+				if (known?.mine === one && known.theirs === two && known.both !== undefined) continue;
 				const both = await bothOf(env, row, mine, theirs, bound);
-				entry.pairs.set(peer, { mine: mine.commit, theirs: theirs.commit, both });
-				other.pairs.set(row.worktree, { mine: theirs.commit, theirs: mine.commit, both });
+				entry.pairs.set(peer, { mine: one, theirs: two, both });
+				other.pairs.set(row.worktree, { mine: two, theirs: one, both });
 			}
-			return undefined;
+			return true;
 		};
-		const why = await this.#bounded(GIT_MS, work, (each) => each, ctx);
-		if (
-			why !== undefined &&
-			!(entry.changes !== undefined && "paths" in entry.changes && entry.changes.commit === commit)
-		)
-			entry.changes = why;
+		const said = await this.#bounded(GIT_MS, work, (why) => why, ctx, leave.stop);
+		if (typeof said === "boolean") return said;
+		const known = entry.changes;
+		if (known === undefined || !("paths" in known) || keyOf(known) !== keyOf({ commit, base }))
+			entry.changes = { commit, base, ...said };
+		return true;
 	}
 
 	/** Starts a look at the forge; whether there was none under way. */
@@ -478,14 +632,20 @@ export class Readings {
 		if (entry.forgeRun !== undefined) return false;
 		entry.forgeRun = true;
 		const reading = async () => {
-			let isElsewhere: boolean | undefined;
+			let isDone = false;
 			try {
-				do isElsewhere = await this.#forgeTurns(entry, ctx);
-				while (isElsewhere !== undefined && entry.forge?.stops !== entry.stops);
+				do isDone = await this.#forgeTurns(entry, ctx);
+				while (isDone && entry.forge?.stops !== entry.stops);
 			} finally {
 				delete entry.forgeRun;
-				// Another commit is there by now: git counts anew.
-				if (isElsewhere === true && ctx.abortSignal?.aborted !== true) this.#readGit(entry, false, ctx, true);
+				if (isDone && ctx.abortSignal?.aborted !== true) {
+					const { working, repeated, forge } = entry;
+					// Something changed while it was asked: once more, and from then on when someone looks.
+					const again = !working && !repeated && isMoved(forge?.facts);
+					if (again) entry.repeated = true;
+					const now = this.#around.now();
+					if (again || this.#isGitDue(entry, "new", now)) this.#readGit(entry, again, ctx, !again);
+				}
 				this.#around.told();
 			}
 		};
@@ -494,126 +654,141 @@ export class Readings {
 	}
 
 	/**
-	 * One look at the forge: how it stands here, the forge, and how it stands here by then, each in its turn. Whether
-	 * another commit is here then; `undefined`: Pi did not get done with the worktree.
+	 * One complete look at the forge: how it stands here, the forge, and how it stands here by then, each in its turn.
+	 * `false`: Pi did not get done with the worktree.
 	 */
-	async #forgeTurns(entry: Entry, ctx: Context): Promise<boolean | undefined> {
+	async #forgeTurns(entry: Entry, ctx: Context): Promise<boolean> {
 		const { row } = entry;
 		const { machine } = row;
 		const [at, stops] = [this.#around.now() as EpochMs, entry.stops];
 		const keep = ({ facts, ...more }: Said) => {
 			entry.forge = { facts: { ...facts, at }, stops, ...more };
+			this.#hold(entry);
 			this.#around.told();
+			return true;
 		};
 		/** All of it is not known, of the commit git has for it: it is asked again when that is old, not at once. */
 		const lost = (why: NotKnown, host?: string) => {
 			const git = entry.git?.facts;
-			if (why.reason === "unreachable") entry.git = { facts: { ...why, at }, stops };
-			keep(saysNothing(why, host, git?.kind === "read" ? git : undefined));
-			return false;
+			if (why.reason === "unreachable") entry.git = { facts: { ...why, at }, stops, base: undefined };
+			return keep(saysNothing(why, host, git?.kind === "read" ? git : undefined));
 		};
+		/** `work` in a turn of git's: what it says, and whether Pi changed something there before it could. */
 		const inGit = async <T>(work: (env: ExecutionEnv, bound: Context) => Promise<T>) => {
 			let said: T | NotKnown | undefined;
-			const turn = async () => {
-				said = await this.#bounded(
-					GIT_MS,
-					async (bound) => work(await this.#reached(row, bound), bound),
-					(why) => why,
-					ctx,
-				);
+			const turn = async (leave: Leave) => {
+				const read = async (bound: Context) => work(await this.#reached(row, bound, leave), bound);
+				said = await this.#bounded(GIT_MS, read, (why) => why, ctx, leave.stop);
 			};
-			return (await this.#inQuiet(entry, this.#git, machine, turn, ctx))
-				? { said: said as T | NotKnown }
-				: undefined;
+			const when = await this.#inQuiet(entry, this.#git, machine, turn, ctx);
+			return when === "never" ? undefined : { said: said as T | NotKnown, isLate: when === "later" };
 		};
+		const looks = () => {
+			this.#looks += 1;
+			return this.#looks;
+		};
+		let looked = entry.looked;
 		const before = await inGit((env, bound) => {
-			const facts = entry.git?.facts;
+			const git = entry.git?.facts;
 			// Mostly git was read right before; how it stands once the forge answered is read in any case.
-			const isFresh = this.#around.now() - entry.treeAt <= FRESH_MS;
-			return startOf(env, row, isFresh && facts?.kind === "read" ? facts : undefined, bound);
+			const isFresh = git?.kind === "read" && this.#around.now() - git.at <= FRESH_MS;
+			looked = isFresh ? entry.looked : looks();
+			return startOf(env, row, isFresh ? git : undefined, bound);
 		});
-		if (before === undefined) return undefined;
+		if (before === undefined) return false;
 		if ("reason" in before.said) return lost(before.said);
 		const start: Start = before.said;
+		this.#sees(entry, start, looked);
 		const host = `${machine}\n${start.address.host}:${start.address.port}`;
 		let said: Said | undefined;
-		const ask = async () => {
+		const ask = async (leave: Leave) => {
 			const silent = this.#silent.get(host);
 			if (silent !== undefined && this.#around.now() < silent.until) {
 				said = saysNothing(silent.why, start.address.host, start);
 				return;
 			}
 			const read = async (bound: Context) =>
-				forgeOf(await this.#reached(row, bound), row, start, this.#around.openings(bound), bound);
-			said = await this.#bounded(
-				FORGE_MS,
-				read,
-				(why) =>
-					saysNothing(why.reason === "gitSilent" ? { ...why, reason: "unclear" } : why, start.address.host, start),
-				ctx,
-			);
+				forgeOf(await this.#reached(row, bound, leave, host), row, start, this.#around.openings(bound), bound);
+			const otherwise = (why: NotKnown) =>
+				saysNothing(why.reason === "gitSilent" ? { ...why, reason: "unclear" } : why, start.address.host, start);
+			said = await this.#bounded(FORGE_MS, read, otherwise, ctx, leave.stop);
 			const { pull, checks, reviews } = said.facts;
 			const why = [pull, checks, reviews].map(unknownIn).find((each) => each !== undefined && isSilence(each));
 			if (why !== undefined) this.#silent.set(host, { until: this.#around.now() + SILENT_MS, why });
 		};
-		if (!(await this.#inQuiet(entry, this.#forge, host, ask, ctx)) || said === undefined) return undefined;
+		if ((await this.#inQuiet(entry, this.#forge, host, ask, ctx)) === "never" || said === undefined) return false;
 		// Nothing was said that could be held against anything.
 		const nothing = unknownIn(said.facts.pull);
 		if (nothing?.reason === "unreachable") return lost(nothing, said.facts.host);
-		if (nothing !== undefined) {
-			keep(said);
-			return false;
-		}
-		const treeAt = this.#around.now();
-		const after = await inGit((env, bound) => stillOf(env, row, bound));
-		if (after === undefined) return undefined;
+		if (nothing !== undefined) return keep(said);
+		const after = await inGit((env, bound) => {
+			looked = looks();
+			return stillOf(env, row, bound);
+		});
+		if (after === undefined) return false;
 		const here = after.said;
-		if (here === undefined || "reason" in here) return lost(here ?? notKnown("moved"), said.facts.host);
-		const git = entry.git;
-		if (git?.facts.kind === "read" && treeAt >= entry.treeAt) {
-			entry.git = { ...git, facts: { ...git.facts, ...here } };
-			entry.treeAt = treeAt;
-		}
-		keep(said);
-		return here.commit !== start.commit;
+		if ("reason" in here) return lost(here, said.facts.host);
+		this.#sees(entry, here, looked);
+		// What Pi did there meanwhile, it may have done to the pull request as well.
+		const isStill = !after.isLate && here.commit === start.commit && here.uncommitted === start.uncommitted;
+		const bound = said.facts.bound === true && !isStill ? notKnown("moved") : said.facts.bound;
+		return keep({ ...said, facts: { ...said.facts, bound } });
 	}
 
-	/** Runs `work` in its turn while Pi changes nothing there; `false`: Pi did not get done with it. */
+	/**
+	 * Runs `work` in its turn while Pi changes nothing there, and from its beginning again once Pi has. `later`: it had to
+	 * wait for Pi; `never`: Pi did not get done with it.
+	 */
 	async #inQuiet(
-		{ row }: Entry,
+		entry: Entry,
 		turns: Turns,
 		key: string,
-		work: () => Promise<void>,
+		work: (leave: Leave) => Promise<void>,
 		ctx: Context,
-	): Promise<boolean> {
-		const keys = [`session\n${row.session}`, `repository\n${row.repository}`, `path\n${row.path}`];
-		const isBusy = () => keys.some((each) => this.#around.busy(each));
+	): Promise<"at once" | "later" | "never"> {
+		const isBusy = () => keysOf(entry.row).some((each) => this.#around.busy(each));
 		for (let waited = 0; waited <= PATIENCE_MS; waited += QUIET_MS) {
-			if (!isBusy()) {
-				const done = await turns.run(key, async () => {
+			const stop = new AbortController();
+			const ask = () => {
+				if (stop.signal.aborted || isBusy()) throw new Interrupted();
+			};
+			entry.under.add(stop);
+			try {
+				ask();
+				await turns.run(key, () => {
 					ctx.abortSignal?.throwIfAborted();
 					// It may have waited long for its turn.
-					return isBusy() ? BUSY : work();
+					ask();
+					return work({ stop: stop.signal, ask });
 				});
-				if (done !== BUSY) return true;
+				return waited === 0 ? "at once" : "later";
+			} catch (error) {
+				if (!(error instanceof Interrupted)) throw error;
+			} finally {
+				entry.under.delete(stop);
 			}
 			await sleep(QUIET_MS, ctx);
 		}
-		return false;
+		return "never";
 	}
 
-	/** What `work` answers within `ms`; else what `otherwise` makes of why it did not. Rejects once `ctx` has ended. */
+	/**
+	 * What `work` answers within `ms`; else what `otherwise` makes of why it did not. Rejects once `ctx` has ended, and with
+	 * `Interrupted` once `stop` says so.
+	 */
 	async #bounded<T, O>(
 		ms: number,
 		work: (bound: Context) => Promise<T>,
 		otherwise: (why: NotKnown) => O,
 		ctx: Context,
+		stop?: AbortSignal,
 	): Promise<T | O> {
 		const limit = AbortSignal.timeout(ms);
 		try {
-			return await work(withAbortSignal(limit, ctx));
+			return await work(withAbortSignal(limit, stop === undefined ? ctx : withAbortSignal(stop, ctx)));
 		} catch (error) {
 			ctx.abortSignal?.throwIfAborted();
+			if (stop?.aborted === true || error instanceof Interrupted) throw new Interrupted();
 			// The repository's own reading, which several wait for, has a limit of its own.
 			if (limit.aborted || (error instanceof Error && error.name === "TimeoutError"))
 				return otherwise(notKnown("gitSilent", TOO_LONG));
@@ -623,7 +798,11 @@ export class Readings {
 		}
 	}
 
-	async #reached(row: WorktreeRecord, ctx: Context): Promise<ExecutionEnv> {
+	/**
+	 * The machine of `row`, for reading alone: each of its commands waits for its turn, those of a forge under `host`, and
+	 * asks `leave` right before it starts.
+	 */
+	async #reached(row: WorktreeRecord, ctx: Context, leave?: Leave, host = ""): Promise<ExecutionEnv> {
 		let env: ExecutionEnv | undefined;
 		try {
 			env = await this.#around.reach(row, ctx);
@@ -632,21 +811,43 @@ export class Readings {
 			throw new MachineLost(error instanceof Error ? error.message : String(error));
 		}
 		if (env === undefined) throw new MachineLost("it is not there");
-		return env;
+		return onlyReads(env, (program, run) => {
+			const [turns, key] = asksForge(program)
+				? ([this.#forgeCommands, host] as const)
+				: ([this.#gitCommands, row.machine] as const);
+			return turns.run(key, async () => {
+				ctx.abortSignal?.throwIfAborted();
+				leave?.ask();
+				return run();
+			});
+		});
 	}
 
-	/** What git says of the repository of `row`, read at `since` or later: once for all that ask at one time. */
-	#repositoryNow(row: WorktreeRecord, env: ExecutionEnv, since: number, ctx: Context): Promise<RepositoryNow> {
-		const key = `${row.machine}\n${row.repository}`;
-		const known = this.#repositories.get(key);
+	/**
+	 * What git says of the repository of `row`, read at `since` or later: once for all that ask at one time, so it is none
+	 * of the one's that asks, and is not stopped for it. It runs in the main folder.
+	 */
+	#repositoryNow(row: WorktreeRecord, since: number, ctx: Context): Promise<RepositoryNow> {
+		const place = placeOf(row);
+		const known = this.#repositories.get(place);
 		if (known !== undefined && known.at >= since) return known.said;
-		const said = repositoryOf(env, row.repository, withAbortSignal(AbortSignal.timeout(GIT_MS), ctx));
+		const bound = withAbortSignal(AbortSignal.timeout(GIT_MS), ctx);
+		const said = this.#reached(row, bound).then((env) => repositoryOf(env, row.repository, bound));
 		const now = { at: this.#around.now(), said };
-		this.#repositories.set(key, now);
-		// One that failed is nobody else's.
-		said.catch(() => {
-			if (this.#repositories.get(key) === now) this.#repositories.delete(key);
-		});
+		this.#repositories.set(place, now);
+		said.then(
+			({ base }) => {
+				if (this.#repositories.get(place) !== now) return;
+				const isOther = this.#bases.has(place) && this.#bases.get(place) !== base;
+				this.#bases.set(place, base);
+				// What was counted from another one is counted anew.
+				if (isOther) this.#around.told();
+			},
+			// One that failed is nobody else's.
+			() => {
+				if (this.#repositories.get(place) === now) this.#repositories.delete(place);
+			},
+		);
 		return said;
 	}
 }
@@ -655,9 +856,6 @@ const TOO_LONG = "it took too long";
 /** Why `fact` is not known; `undefined`: it is. */
 const unknownIn = (fact: object | null): NotKnown | undefined =>
 	fact !== null && "kind" in fact && fact.kind === "unknown" ? (fact as NotKnown) : undefined;
-/** Whether the forge said nothing at all, rather than something: the next one would wait as long. */
-const isSilence = ({ reason, detail }: NotKnown): boolean => reason === "unclear" && detail.endsWith("took too long");
-
 /** The reader as an object of the server's: it lives as long as the server, or until the plugin is loaded again. */
 export const MetroReads = worktreesPlugin.local("metro-reads", {
 	version: 1,
@@ -695,7 +893,10 @@ export function serveMetroReads(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs
 		let live: Ctx<PiRoamPrincipal> | undefined;
 		self.onLive(async (ctx) => {
 			live = ctx;
-			const stop = jobs.onEnd((key) => readings.ended(key));
+			const stop = jobs.follow(
+				(key) => readings.begun(key),
+				(key) => readings.ended(key),
+			);
 			try {
 				await untilAborted(ctx);
 			} finally {

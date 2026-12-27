@@ -167,7 +167,11 @@ describe("on a server", () => {
 		for (const said of metro!.told()) {
 			const map = JSON.parse(said) as MetroRead;
 			const was = map.kind === "read" ? lineOf(map, a) : undefined;
-			assert.ok(was === undefined || (was.stations.review.kind !== "approved" && was.waits.length === 0), said);
+			if (was === undefined) continue;
+			assert.notEqual(was.stations.review.kind, "approved", said);
+			// The later commit is not on the pull request: once all was read of it, that is what waits, and nothing else.
+			const isPush = was.tree.kind === "read" && was.tree.commit === next && was.waits[0]?.kind === "push";
+			assert.equal(was.waits.length, isPush ? 1 : 0, said);
 		}
 	});
 

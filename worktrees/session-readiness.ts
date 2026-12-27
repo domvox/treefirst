@@ -141,7 +141,8 @@ export function serveSessionReadiness(host: FacetHost<PiRoamPrincipal>, jobs: Jo
 						const after = await originOf(env, row.path, ctx);
 						if (now === undefined || "reason" in after || after.address.url !== origin.address.url)
 							return { kind: "none" as const };
-						return { kind: "read" as const, ...read.value, here: now };
+						const { commit, reviews } = read.value;
+						return { kind: "read" as const, commit, reviews, here: now };
 					});
 				},
 				look: async (_args, ctx) => {

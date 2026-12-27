@@ -2,7 +2,9 @@
 // to its stations, marks, waits, sentence and turn (`lineOf`), and to the map of a project (`mapOf`). Pure: nothing is
 // read, asked or timed here, and the page judges nothing. A fact that hangs on something unknown is unknown, with the
 // same reason; it is never "not yet". Nothing waits for a person on the word of something unknown, but for the one thing
-// they have to settle themselves (`look`).
+// they have to settle themselves (`look`). That checks passed, that it is approved and that anything is ready is said of
+// one complete reading alone, whose commit, files, pull request, checks and reviews belong together, and only while what
+// is here is what that reading was of (`bindingOf`).
 
 import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import type { WorktreeId } from "./contract.ts";
@@ -46,22 +48,26 @@ export const notKnown = (reason: NotKnown["reason"], detail = ""): NotKnown => (
 	detail: detail.slice(0, 1000),
 });
 
-/** What git said of a worktree, begun at `at`. `count`: the commits origin's default branch lacks. */
+/**
+ * What git said of a worktree, begun at `at` (`null`: it was not asked). `count`: the commits origin's default branch lacks,
+ * of this very commit.
+ */
 export type GitFacts =
 	| typeof READING
-	| (NotKnown & { readonly at: EpochMs })
+	| (NotKnown & { readonly at: EpochMs | null })
 	| { readonly kind: "broken"; readonly detail: string; readonly at: EpochMs }
 	| {
 			readonly kind: "read";
 			readonly commit: string;
 			readonly uncommitted: number;
-			readonly count: number | NotKnown;
+			readonly count: number | NotKnown | typeof READING;
 			readonly at: EpochMs;
 	  };
 
 /**
  * What the forge said of its branch, begun at `at`, while the worktree was at commit `about` with `uncommitted` files.
- * `pull`: `null`: none. `stands`: how `about` stood to it. `checks` and `reviews`: `null` unless it is open.
+ * `pull`: `null`: none. `stands`: how `about` stood to it. `checks` and `reviews`: `null` unless it is open. `bound`: all of
+ * it belongs together, and what is here is what it was asked about; else why that is not so, until it is asked again.
  */
 export type ForgeFacts =
 	| typeof READING
@@ -72,9 +78,10 @@ export type ForgeFacts =
 			readonly about: string;
 			readonly uncommitted: number;
 			readonly pull: PullRequest | Sent | NotKnown | null;
-			readonly stands: Stands;
+			readonly stands: Stands | NotKnown;
 			readonly checks: Checks | NotKnown | null;
 			readonly reviews: { readonly commit: string; readonly reviews: readonly Review[] } | NotKnown | null;
+			readonly bound: true | NotKnown;
 	  };
 
 /** An open request of the session's agents that the person may answer. */
@@ -156,7 +163,8 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 		return hanging(pull.expected === 0 ? notKnown("openingUnclear") : notKnown("openingUnseen", `#${pull.expected}`));
 	}
 	// Read of another commit than the one here now, how that stands to it is not known.
-	const stands: Stands = pull.commit === tree.commit ? "same" : forge.about === tree.commit ? forge.stands : "other";
+	const said = forge.about === tree.commit ? forge.stands : "other";
+	const stands: Stands = pull.commit === tree.commit ? "same" : typeof said === "string" ? said : "other";
 	const its = {
 		number: pull.number,
 		title: pull.title.slice(0, 500),
@@ -169,7 +177,9 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 	if (pull.state === "merged") {
 		const merged = (): MergedFact => {
 			if (stands === "same" || count === 0) return { kind: "merged", into };
+			if (typeof count !== "number" && count.kind === "reading") return READING;
 			if (stands === "ahead") return { kind: "old", into };
+			if (typeof said !== "string") return said;
 			// Neither: whether what is here went with it can't be told.
 			return forge.about === tree.commit ? notKnown("gitSilent") : notKnown("moved");
 		};
@@ -185,7 +195,7 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 		stations: {
 			...known,
 			pull: { kind: "open", ...its, draft: pull.state === "draft" },
-			checks: checksOf(forge.checks, pull.commit, tree),
+			checks: checksOf(forge, pull.commit, tree),
 			review: reviewOf(forge, pull, tree),
 			merged: NOT_YET,
 		},
@@ -193,8 +203,17 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 	};
 }
 
+type ForgeRead = Extract<ForgeFacts, { readonly kind: "read" }>;
+
+/** Whether what `forge` says holds together and is of what is here; else why it can't be gone by. */
+function bindingOf({ bound, about, uncommitted }: ForgeRead, tree: Tree): true | NotKnown {
+	if (bound !== true) return bound;
+	return about === tree.commit && uncommitted === tree.uncommitted ? true : notKnown("moved");
+}
+
 /** The checks of commit `commit`, the pull request's, for what is here. */
-function checksOf(checks: Checks | NotKnown | null, commit: string, tree: Tree): ChecksFact {
+function checksOf(forge: ForgeRead, commit: string, tree: Tree): ChecksFact {
+	const { checks } = forge;
 	if (checks === null) return notKnown("unclear");
 	if ("kind" in checks) return checks;
 	const { passed, failed, pending } = checks;
@@ -204,19 +223,18 @@ function checksOf(checks: Checks | NotKnown | null, commit: string, tree: Tree):
 	if (pending > 0) return { kind: "running", ...said };
 	if (tree.uncommitted > 0) return { kind: "old", ...said, why: "uncommitted" };
 	if (commit !== tree.commit) return { kind: "old", ...said, why: "commit" };
-	return { kind: "passed", ...said };
+	const bound = bindingOf(forge, tree);
+	return bound === true ? { kind: "passed", ...said } : bound;
 }
 
 /** What the reviews of open pull request `pull` come to for what is here. */
-function reviewOf(
-	{ reviews: asked, about, uncommitted }: Extract<ForgeFacts, { readonly kind: "read" }>,
-	pull: PullRequest,
-	tree: Tree,
-): ReviewFact {
+function reviewOf(forge: ForgeRead, pull: PullRequest, tree: Tree): ReviewFact {
+	const { reviews: asked } = forge;
 	if (asked === null) return notKnown("unclear");
 	if ("kind" in asked) return asked;
 	const reviews = [...asked.reviews];
-	const verdict = verdictOf({ reviews, commit: asked.commit, here: tree }, { pull, commit: about, uncommitted });
+	const { commit: at, uncommitted } = tree;
+	const verdict = verdictOf({ reviews, commit: asked.commit, here: tree }, { pull, commit: at, uncommitted });
 	if (verdict === undefined) return NOT_YET;
 	if (verdict === "changes") {
 		const wanted = reviews.filter(({ said }) => said === "changes");
@@ -225,7 +243,10 @@ function reviewOf(
 	const approvals = reviews.filter(({ said, whose }) => said === "approved" && whose === "other");
 	const here = approvals.filter(({ commit }) => commit === tree.commit);
 	const fresh = here.filter(({ stale }) => !stale);
-	if (verdict === "approved") return { kind: "approved", ...byOf(fresh) };
+	if (verdict === "approved") {
+		const bound = bindingOf(forge, tree);
+		return bound === true ? { kind: "approved", ...byOf(fresh) } : bound;
+	}
 	// Of the one that is nearest to what is here.
 	const why =
 		here.length === 0 ? "commit" : fresh.length === 0 ? "forge" : tree.uncommitted > 0 ? "uncommitted" : "commit";
@@ -249,8 +270,9 @@ function waitsOf(facts: LineFacts, stations: Stations, tree: TreeFact, here: Sta
 		text: text.slice(0, 4000),
 	}));
 	if (!may) return waits;
-	// What was read while the agent worked says nothing of how it left it.
-	const atRest = agent !== "working" && settled;
+	// What was read while the agent worked says nothing of how it left it, nor what does not belong together.
+	const isWhole = tree.kind === "read" && forge.kind === "read" && bindingOf(forge, tree) === true;
+	const atRest = agent !== "working" && settled && isWhole;
 	const clean = tree.kind === "read" && tree.uncommitted === 0;
 	if (atRest && clean && pull.kind === "open" && pull.stands === "same" && !pull.draft && review.kind === "approved") {
 		const its = { at: "merged", number: pull.number, url: pull.url } as const;
@@ -333,14 +355,22 @@ function saysOf(stations: Stations, waits: readonly Wait[], agent: AgentNow): Sa
 	return SAYS.find((each) => holds[each] === true)!;
 }
 
-function turnOf({ copy, commits, pull, checks, review }: Stations, waits: readonly Wait[], agent: AgentNow): Turn {
+function turnOf(facts: LineFacts, stations: Stations, waits: readonly Wait[]): Turn {
+	const { copy, commits, pull, checks, review } = stations;
 	if (waits.length > 0) return "you";
-	if (agent === "working") return "agent";
-	if ([copy, commits, pull].some(isOpenKind)) return "unknown";
+	if (facts.agent === "working") return "agent";
+	if ([copy, commits, pull].some(isOpenKind) || isVague(facts)) return "unknown";
 	if (checks.kind === "running") return "checks";
 	if (pull.kind === "open" && (review.kind === "notYet" || review.kind === "old")) return "reviewer";
 	// Nobody is said only when that is known.
 	return isOpenKind(checks) || isOpenKind(review) ? "unknown" : "nobody";
+}
+
+/** Whether git could not say how what is here stands to the pull request's commit: there may be something to push. */
+function isVague({ may, git, forge }: LineFacts): boolean {
+	if (!may || git.kind !== "read" || forge.kind !== "read") return false;
+	const { pull, stands } = forge;
+	return pull !== null && "number" in pull && pull.commit !== git.commit && typeof stands !== "string";
 }
 
 /** What the facts of one session come to (see the file's head). */
@@ -362,7 +392,7 @@ export function lineOf(facts: LineFacts): Line {
 		here,
 		waits,
 		says: saysOf(stations, waits, agent),
-		turn: turnOf(stations, waits, agent),
+		turn: turnOf(facts, stations, waits),
 		shared: tree.kind === "read" ? facts.shared : tree,
 		host: tree.kind === "read" && forge.kind === "read" ? forge.host.slice(0, 500) : "",
 		gitAt: may && git.kind !== "reading" ? git.at : null,
@@ -372,12 +402,16 @@ export function lineOf(facts: LineFacts): Line {
 }
 
 /** Whether it can't be told if a line waits for the person: it shows no wait, and one could stand on what is not known. */
-function isUnsure({ may, worktree, agent, settled }: LineFacts, { waits, stations }: Line): boolean {
+function isUnsure(facts: LineFacts, { waits, stations, tree }: Line): boolean {
+	const { may, worktree, agent, settled, forge } = facts;
 	if (waits.length > 0) return false;
 	const { copy, commits, pull, checks, review } = stations;
 	if ([copy, commits, pull, checks, review].some(isOpenKind)) return true;
-	// The agent stopped, and what it left is not read yet.
-	return may && worktree !== null && agent !== "working" && !settled;
+	if (!may || worktree === null) return false;
+	if (isVague(facts)) return true;
+	// The agent stopped, and what it left is not read yet; or what was read does not belong together.
+	const isWhole = tree.kind === "read" && forge.kind === "read" && bindingOf(forge, tree) === true;
+	return agent !== "working" && !(settled && isWhole);
 }
 
 /** Where a line stands in the map's order. */

@@ -35,6 +35,7 @@ const forgeOf = (about: string, more: Partial<ForgeRead> = {}): ForgeRead => ({
 	stands: "same",
 	checks: null,
 	reviews: null,
+	bound: true,
 	...more,
 });
 const pullOf = (number: number, title: string, at: string, more: Partial<PullRequest> = {}): PullRequest => ({

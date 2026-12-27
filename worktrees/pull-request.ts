@@ -140,7 +140,7 @@ async function headsOf(
 }
 
 /** How commit `commit` stands to `there`, origin's commit of the same branch. */
-export async function against(
+async function against(
 	env: ExecutionEnv,
 	cwd: string,
 	commit: string,
