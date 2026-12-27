@@ -31,3 +31,13 @@ export async function targets(): Promise<Line[]> {
 		line(8, "Jeden pominięty", "main", { passed: 1, failed: 0, pending: 0, skipped: 1 }),
 	];
 }
+
+/** Three that wait, each into a branch of a very long name, with skipped checks. */
+export async function longTargets(): Promise<Line[]> {
+	const long = `release/${"2026-12-winter-sale-".repeat(10)}hotfixes`;
+	return [
+		line(12345, "Część", long, { passed: 128, failed: 0, pending: 0, skipped: 112 }),
+		line(12346, "Same pominięte", long, { passed: 0, failed: 0, pending: 0, skipped: 112 }),
+		line(12347, "Bez spacji", "x".repeat(300), { passed: 1, failed: 0, pending: 0, skipped: 1 }),
+	];
+}

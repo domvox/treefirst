@@ -95,21 +95,33 @@ function targetOf(line: Line): string {
 	return pull.kind === "open" ? elsewhere(pull.into, line) : "";
 }
 
-/** What `wait` of `line` is about, in one sentence: an agent's question in its own words. */
-export function waitWords(t: T, line: Line, wait: Wait): string {
+/** `name` in no more than `room` signs: what is left out is its middle, as branches begin alike and end in what they are. */
+function shortened(name: string, room: number): string {
+	const signs = [...name];
+	if (signs.length <= room) return name;
+	const end = Math.floor((room - 1) / 2);
+	return `${signs.slice(0, room - 1 - end).join("")}…${signs.slice(-end).join("")}`;
+}
+
+/**
+ * What `wait` of `line` is about, in one sentence: an agent's question in its own words. `room`: the most signs a branch's
+ * name takes of it.
+ */
+export function waitWords(t: T, line: Line, wait: Wait, room = Number.POSITIVE_INFINITY): string {
+	const into = "into" in wait ? shortened(elsewhere(wait.into, line), room) : "";
 	switch (wait.kind) {
 		case "asked":
 			return wait.question ? wait.text : t("metroWaitAsks", wait.text);
 		case "merge": {
-			const [partly, target] = [partlyOf(line), elsewhere(wait.into, line)];
-			if (partly === undefined) return t("metroWaitMerge", wait.number, target);
-			return t("metroWaitPartly", wait.number, target, partly.passed, partly.all, partly.skipped);
+			const partly = partlyOf(line);
+			if (partly === undefined) return t("metroWaitMerge", wait.number, into);
+			return t("metroWaitPartly", wait.number, into, partly.passed, partly.all, partly.skipped);
 		}
 		case "unchecked":
 			return t(
 				line.stations.checks.kind === "skipped" ? "metroWaitSkipped" : "metroWaitUnchecked",
 				wait.number,
-				elsewhere(wait.into, line),
+				into,
 			);
 		case "send":
 			return t("metroWaitSend", wait.title);
@@ -176,14 +188,14 @@ export function captionOf(t: T, line: Line, at: StationName): string {
 
 /**
  * A line's one sentence. The server's word is not the whole of it: with several pull requests the forge did say something,
- * and where one goes elsewhere than into the default branch, that is said with it.
+ * and where one goes elsewhere than into the default branch, that is said with it, in at most `room` signs.
  */
-export function sentenceOf(t: T, line: Line): string {
+export function sentenceOf(t: T, line: Line, room = Number.POSITIVE_INFINITY): string {
 	const { says, stations } = line;
 	const { pull } = stations;
 	if (says === "forgeUnknown" && pull.kind === "unknown" && pull.reason === "severalPulls")
 		return t("metroSaySeveral");
-	const target = targetOf(line);
+	const target = shortened(targetOf(line), room);
 	if (target !== "" && says === "merged") return t("metroSayMergedInto", target);
 	const partly = says === "merge" ? partlyOf(line) : undefined;
 	const said = partly === undefined ? t(SAYS[says]) : t("metroSayPartly", partly.passed, partly.all, partly.skipped);

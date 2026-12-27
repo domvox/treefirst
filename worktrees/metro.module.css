@@ -362,6 +362,11 @@
 	-webkit-line-clamp: 3;
 }
 
+/* The page's own words, and short: how many checks were skipped is never cut off. */
+.ticket:is([data-metro-wait="merge"], [data-metro-wait="unchecked"]) span > span {
+	-webkit-line-clamp: none;
+}
+
 .quiet {
 	--sign: 1.5rem;
 	display: flex;
@@ -626,7 +631,9 @@
 }
 
 .state {
+	min-inline-size: 0;
 	color: var(--muted);
+	overflow-wrap: anywhere;
 	font-size: 0.84375rem;
 	line-height: 1.35;
 }

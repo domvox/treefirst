@@ -64,6 +64,9 @@ export type MetroBoardProps = Omit<MetroMapProps, "project"> & {
 
 const NO_LINES: readonly Line[] = [];
 
+/** The most signs of a branch's name above the map; the details have all of it. */
+const BRANCH_ROOM = 18;
+
 /** The map `map` as it was told (see the file's head). */
 export function MetroBoard({ map, name, here, whole, onRefresh, pending, error }: MetroBoardProps) {
 	const { t, locale } = useMessages(messages);
@@ -251,7 +254,7 @@ function Notice({
 								<b>
 									<bdi>{line.name}</bdi>
 								</b>
-								<span>{waitWords(t, line, wait)}</span>
+								<span>{waitWords(t, line, wait, BRANCH_ROOM)}</span>
 							</span>
 							<Drawing of="arrow" />
 						</button>

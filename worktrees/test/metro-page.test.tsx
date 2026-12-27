@@ -16,7 +16,7 @@ import { besidePolish, metroEn, metroPl } from "../metro-messages.ts";
 import { MetroPaneView } from "../metro-pane.tsx";
 import { as, CASES, LIST, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
 import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
-import { targets } from "./metro-lines.node.ts";
+import { longTargets, targets } from "./metro-lines.node.ts";
 import { clock, hide, metro, NARROW, the, WIDE } from "./metro-stage.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
 import { closeWorld, sessionIn } from "./page-world.tsx";
@@ -588,6 +588,25 @@ describe("Metro only shows", () => {
 });
 
 describe("Metro of the server's own lines", () => {
+	for (const width of [380, 760, 1100, 1280])
+		for (const language of ["pl", "en", "de"])
+			it(`shows above the map all of what waits, however long the branch, at ${width} px in ${language}`, async () => {
+				const { page } = await metro(mapOf(await longTargets()), { viewport: { ...WIDE, width }, language });
+				await drawn(3);
+				const waits = [...document.querySelectorAll<HTMLElement>("[data-metro-wait] span > span")];
+				assert.deepEqual(
+					waits.map((wait) => /(?:release\/2…hotfixes|x{9}…x{8})/.test(wait.textContent!)),
+					[true, true, true],
+				);
+				assert.match(waits[0]!.textContent!, /128 (z|of|von) 240.*112 /);
+				assert.match(waits[2]!.textContent!, /1 (z|of|von) 2.*1 /);
+				for (const wait of waits) assert.ok(wait.scrollHeight <= wait.clientHeight + 1, `cut: ${wait.textContent}`);
+				assert.deepEqual(overflows(), []);
+				// The whole name is in the details.
+				await page.user.click(button("s12345"));
+				await waitFor(() => assert.match(text("[data-metro-details]"), /(sale-2026-12-winter-){9}sale-hotfixes/));
+			});
+
 	for (const width of [380, 660, 730, 760, 860, 900, 1280])
 		it(`keeps the words of two stations apart at ${width} px`, async () => {
 			await metro(mapOf(await targets()), { viewport: { ...WIDE, width }, language: "pl" });
