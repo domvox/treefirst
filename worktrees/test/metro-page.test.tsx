@@ -1,4 +1,4 @@
-// Metro's map in a real browser (`metro-world.tsx`), against a stand-in that says what the server could: what is known,
+// Metro's map in a real browser (`metro-stage.tsx`), against a stand-in that says what the server could: what is known,
 // not yet there, not known and out of date are never one another, "nothing waits" is said only where that is sure, the
 // map only shows, and it asks for a look no more often than it should. Its catalogs too, the Polish one among them.
 
@@ -16,7 +16,7 @@ import { metroEn, metroPl } from "../metro-messages.ts";
 import { MetroPaneView } from "../metro-pane.tsx";
 import { as, CASES, LIST, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
 import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
-import { clock, hide, metro, NARROW, the, WIDE } from "./metro-world.tsx";
+import { clock, hide, metro, NARROW, the, WIDE } from "./metro-stage.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
 import { closeWorld, sessionIn } from "./page-world.tsx";
 
@@ -64,7 +64,13 @@ for (const [width, viewport] of WIDTHS)
 		it("gives each mark a shape and words of its own", async () => {
 			const each = MARKS.map((mark, at): Line => {
 				const line = as(LINES[3]!, at + 1, mark);
-				return { ...line, agent: "idle", marks: { ...line.marks, pull: mark }, waits: [] };
+				return {
+					...line,
+					agent: "idle",
+					marks: { ...line.marks, pull: mark },
+					under: { ...line.under, pull: mark === "you" ? "done" : mark },
+					waits: [],
+				};
 			});
 			await metro(mapOf(each), { viewport });
 			await drawn(MARKS.length);
@@ -96,6 +102,7 @@ for (const [width, viewport] of WIDTHS)
 					merged: { kind: "notYet" },
 				},
 				marks: { ...LIST.marks, pull: "failed", merged: "notYet" },
+				under: { ...LIST.under, pull: "failed", merged: "notYet" },
 				here: "pull",
 				says: "closed",
 			};
@@ -215,7 +222,13 @@ for (const [width, viewport] of WIDTHS)
 			const hebrew = "שלום עולם ".repeat(12);
 			const wait = (text: string) => [{ kind: "asked", at: "commits", request: "r", question: true, text }] as const;
 			const [, themes, cleaning, wiki] = LINES as readonly [Line, Line, Line, Line];
-			const review = { kind: "changes" as const, by: [html, long.slice(500), hebrew], more: 2, commit: "c02d9e1" };
+			const review = {
+				kind: "changes" as const,
+				by: [html, long.slice(500), hebrew],
+				more: 2,
+				commit: "c02d9e1",
+				others: 3,
+			};
 			const { page } = await metro(
 				mapOf([
 					as(themes, 1, html, { waits: [...wait(html)], branch: long }),
@@ -312,27 +325,6 @@ describe("Metro's colours", () => {
 });
 
 describe("Metro's lines that share files", () => {
-	for (const width of [320, 380, 400])
-		it(`keep every sign clear of the words between them, in German too (${width} px)`, async () => {
-			await metro(CASES.waits, { language: "de", viewport: { ...NARROW, width } });
-			await waitFor(() => assert.match(text("[data-metro-shared]"), /gemeinsame Datei/));
-			const signs = [...document.querySelectorAll("[class*=signs] > *")].map((each) => each.getBoundingClientRect());
-			assert.ok(signs.length > 5);
-			for (const label of document.querySelectorAll("[data-metro-shared]")) {
-				const range = document.createRange();
-				range.selectNodeContents(label);
-				const words = range.getBoundingClientRect();
-				const met = signs.filter(
-					(sign) =>
-						sign.left < words.right &&
-						sign.right > words.left &&
-						sign.top < words.bottom &&
-						sign.bottom > words.top,
-				);
-				assert.equal(met.length, 0, label.textContent!);
-			}
-		});
-
 	it("meet three at a time only where each shares with each", async () => {
 		const [a, b, c] = [1, 2, 3].map((n) => as(LINES[3]!, n, `Line ${n}`)) as [Line, Line, Line];
 		const { tell } = await metro(mapOf([sharing(a, [2, 3], "x"), sharing(b, [1, 3], "x"), sharing(c, [1, 2], "x")]));
@@ -354,6 +346,103 @@ describe("Metro's lines that share files", () => {
 			[...document.querySelectorAll<HTMLElement>("[data-metro-meets]")].map((each) => each.dataset.metroMeets),
 			["s3", "s2"],
 		);
+	});
+});
+
+/** A sign as it is seen: what lies between the middles of its round ends, and how far it reaches from there. */
+function round(element: Element) {
+	const { left, right, top, bottom } = element.getBoundingClientRect();
+	const reach = (bottom - top) / 2;
+	return { left: left + reach, right: right - reach, top: top + reach, bottom: top + reach, reach };
+}
+
+/** The box of an element's words, as they are drawn, all that is cut off left out. */
+function words(element: Element) {
+	const range = document.createRange();
+	range.selectNodeContents(element);
+	const [text, box] = [range.getBoundingClientRect(), element.getBoundingClientRect()];
+	const [left, right] = [Math.max(text.left, box.left), Math.min(text.right, box.right)];
+	return { left, right, top: Math.max(text.top, box.top), bottom: Math.min(text.bottom, box.bottom), reach: 0 };
+}
+
+/** How much room there is between two of them. */
+function room(one: ReturnType<typeof round>, other: ReturnType<typeof round>) {
+	const across = Math.max(0, one.left - other.right, other.left - one.right);
+	const down = Math.max(0, one.top - other.bottom, other.top - one.bottom);
+	return Math.hypot(across, down) - one.reach - other.reach;
+}
+
+describe("Metro's signs", () => {
+	for (const [width, language] of [
+		[380, "de"],
+		[380, "pl"],
+		[422, "en"],
+		[760, "de"],
+		[1280, "pl"],
+	] as const)
+		it(`have 8 px of room around them, one at each station that something waits at (${width} px, ${language})`, async () => {
+			const { page, tell } = await metro(CASES.waits, { language, viewport: { ...WIDE, width } });
+			for (const [map, count] of [
+				[CASES.waits, 7],
+				[CASES.sixteen, 8],
+				[CASES.interchanges, 2],
+				[CASES.three, 1],
+			] as const) {
+				tell(map);
+				await drawn(map.lines.length);
+				await page.loaded();
+				const signs = [...document.querySelectorAll("[class*=signs] > *")];
+				assert.equal(signs.length, count);
+				const all = (selector: string) => [...document.querySelectorAll(selector)];
+				const others = [
+					...all("[data-metro-line] [data-sign]").map((each) => [each, round(each)] as const),
+					...signs.map((each) => [each, round(each)] as const),
+					...all(
+						"[class*=title] > *, [data-metro-line] [class*=state], [class*=caption], [data-metro-shared]",
+					).map((each) => [each, words(each)] as const),
+				];
+				for (const sign of signs)
+					for (const [other, place] of others) {
+						if (other === sign) continue;
+						const left = room(round(sign), place);
+						const [line] = [sign, other].map(
+							(each) => each.closest<HTMLElement>("[data-metro-line]")?.dataset.metroLine,
+						);
+						assert.ok(left >= 7.5, `${line}: ${left.toFixed(1)} px to “${other.textContent}” ${other.className}`);
+					}
+			}
+		});
+
+	it("say how many wait there, and those of an interchange's outer lines stand outside it", async () => {
+		await metro(CASES.waits, { viewport: NARROW });
+		await drawn(7);
+		const sign = (session: string) => the("[class*=signs] > *", lineOf(session));
+		assert.equal(sign("s17").textContent, "!2");
+		assert.equal(sign("s10").textContent, "!");
+		for (const [first, last] of [
+			["s17", "s2"],
+			["s8", "s18"],
+		] as const) {
+			const middle = (session: string) => {
+				const { top, bottom } = the("[data-at=pull]", lineOf(session)).getBoundingClientRect();
+				return (top + bottom) / 2;
+			};
+			assert.ok(sign(first).getBoundingClientRect().bottom < middle(first), "the first line's is above its rail");
+			assert.ok(sign(last).getBoundingClientRect().top > middle(last), "the last line's is below its rail");
+		}
+	});
+
+	it("leave the name of a line between two others with its letter", async () => {
+		await metro(CASES.three, { viewport: NARROW });
+		await drawn(4);
+		const lefts = ["s1", "s3", "s4", "s6"].map((session) =>
+			["[class*=badge]", "bdi"].map((part) => Math.round(the(part, lineOf(session)).getBoundingClientRect().left)),
+		);
+		assert.deepEqual(lefts, Array(4).fill(lefts[0]), "each letter and each name begins where the others do");
+		const [letter, name, rail] = ["[class*=badge]", "bdi", "[data-at=copy]"].map((part) =>
+			the(part, lineOf("s3")).getBoundingClientRect(),
+		) as [DOMRect, DOMRect, DOMRect];
+		assert.ok(name.top < letter.bottom && name.bottom > letter.top && letter.bottom < rail.top, "above its own rail");
 	});
 });
 
@@ -412,6 +501,29 @@ describe("Metro only shows", () => {
 		assert.equal(the("code", fact).textContent, "c02d9e1");
 		assert.ok(the("code", fact).hasAttribute("data-struck"), "struck out");
 		assert.doesNotMatch(text("[data-metro]"), /can be merged|2 comments/i);
+	});
+
+	it("names who reviewed beside the commit they reviewed, and others apart from it", async () => {
+		const review = { kind: "changes" as const, by: ["ania", "bartek"], more: 1, commit: "c02d9e1f", others: 1 };
+		const line = LINES[2]!;
+		const of = (more: object) =>
+			mapOf([{ ...line, stations: { ...line.stations, review: { ...review, ...more } }, shared: LIST.shared }]);
+		const { page, tell } = await metro(of({}), { language: "pl" });
+		await drawn(1);
+		await page.user.click(button("s3"));
+		const said = () => text("[data-metro-fact=review] dd");
+		await waitFor(() =>
+			assert.equal(
+				said(),
+				"Do poprawy: ania, bartek i jeszcze 1 kontoi jeszcze 1 konto, dla wcześniejszej wersjic02d9e1",
+			),
+		);
+		tell(of({ more: 0, others: 3 }));
+		await waitFor(() =>
+			assert.equal(said(), "Do poprawy: ania, bartek" + "i jeszcze 3 konta, dla wcześniejszych wersji" + "c02d9e1"),
+		);
+		tell(of({ more: 0, others: 0 }));
+		await waitFor(() => assert.equal(said(), "Do poprawy: ania, bartekc02d9e1"));
 	});
 
 	it("explains a silence once, for every station it is about", async () => {
@@ -530,7 +642,10 @@ function Shown() {
 
 describe("Metro's doors", () => {
 	it("open beside a session for the place it is in, and from there on a project's own page", async () => {
-		const { page } = await metro(BUSY, { builtIns: ["things", "transcript", "preferences", "coding"] });
+		const { page, tell } = await metro(BUSY, {
+			viewport: { ...NARROW, width: 422 },
+			builtIns: ["things", "transcript", "preferences", "coding"],
+		});
 		await drawn(6);
 		const home = await folderAtHome("shop");
 		const by = { kind: "plugin", plugin: "pi.testing" };
@@ -546,6 +661,11 @@ describe("Metro's doors", () => {
 		page.render(<MetroPaneView conversation={ROOT_CONVERSATION} route={NOWHERE} session={session as SessionId} />);
 		await waitFor(() => the("[data-metro-pane] [data-metro-line]"));
 		assert.ok(document.querySelector("[class*=place]") === null, "its tab and the chat say where it is");
+		// The session's own line is marked by its id, at the width beside a chat too.
+		assert.equal(document.querySelectorAll("[class*=here]").length, 0);
+		tell(mapOf([LINES[0]!, { ...LINES[3]!, session: session as SessionId }]));
+		await waitFor(() => assert.match(text(`[data-metro-line="${session}"] [class*=here]`), /You are here/));
+		assert.equal(document.querySelectorAll("[class*=here]").length, 1);
 		const whole = (await waitFor(() => the("[data-metro-whole]"))).getAttribute("href")!;
 		assert.ok(whole.includes(project), `${whole} is the project's`);
 		navigate(whole);

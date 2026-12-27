@@ -155,7 +155,9 @@ export const metroEn = {
 	metroOldCommit: "of an older commit",
 	metroOldUncommitted: "files here are not committed",
 	metroOldForge: "out of date, the forge says",
-	metroByMore: (count: number) => ` and ${count} more`,
+	metroByMore: (count: number) => ` and ${en(count, "more account")}`,
+	metroByOthers: (count: number) =>
+		`and ${en(count, "more account")}, for ${count === 1 ? "an earlier version" : "earlier versions"}`,
 	// Why something is not known.
 	metroWhyNoRight: "You need Configure on the session's agents and Use on its machine.",
 	metroWhyUnreachable: "The machine did not answer.",
@@ -306,7 +308,9 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroOldCommit: "für einen älteren Commit",
 	metroOldUncommitted: "hier sind Dateien nicht committet",
 	metroOldForge: "laut Git-Server veraltet",
-	metroByMore: (count) => ` und ${count} weiteren`,
+	metroByMore: (count) => ` und ${count === 1 ? "einem weiteren Konto" : `${count} weiteren Konten`}`,
+	metroByOthers: (count) =>
+		`und ${de(count, "weiteres Konto", "weitere Konten")}, für ${count === 1 ? "eine frühere Version" : "frühere Versionen"}`,
 	metroWhyNoRight: "Du brauchst Konfigurieren für die Agenten der Sitzung und Benutzen auf ihrer Maschine.",
 	metroWhyUnreachable: "Die Maschine hat nicht geantwortet.",
 	metroWhyGit: "git hat nicht geantwortet.",
@@ -458,7 +462,9 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroOldCommit: "dotyczy starszego commita",
 	metroOldUncommitted: "są tu pliki poza commitem",
 	metroOldForge: "według serwera już nieaktualne",
-	metroByMore: (count) => ` i jeszcze ${count}`,
+	metroByMore: (count) => ` i jeszcze ${pl(count, "konto", "konta", "kont")}`,
+	metroByOthers: (count) =>
+		`i jeszcze ${pl(count, "konto", "konta", "kont")}, dla ${count === 1 ? "wcześniejszej wersji" : "wcześniejszych wersji"}`,
 	metroWhyNoRight: "Potrzebujesz prawa do konfiguracji agentów tej sesji i do używania jej maszyny.",
 	metroWhyUnreachable: "Maszyna nie odpowiedziała.",
 	metroWhyGit: "Git nie odpowiedział.",

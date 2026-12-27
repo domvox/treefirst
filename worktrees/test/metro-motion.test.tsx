@@ -1,4 +1,4 @@
-// What moves on Metro's map, in a real browser (`metro-world.tsx`): one small pulse per working line, and one moment where
+// What moves on Metro's map, in a real browser (`metro-stage.tsx`): one small pulse per working line, and one moment where
 // a mark changed while the reader looked on, played once. Everything else stands still, and all of it for whoever asked
 // for less motion, on a hidden page and out of view. The browser says what runs (`getAnimations`), the stylesheet itself
 // what it may do.
@@ -9,7 +9,7 @@ import { waitFor } from "@testing-library/dom";
 import type { Line, MetroMap, MetroRead } from "../metro-contract.ts";
 import { CASES, LATER, mapOf, unread } from "./metro-cases-fixtures.ts";
 import { BUSY, LINES } from "./metro-fixtures.ts";
-import { hide, metro, NARROW, the, WIDE } from "./metro-world.tsx";
+import { hide, metro, NARROW, the, WIDE } from "./metro-stage.tsx";
 import { closeWorld } from "./page-world.tsx";
 
 afterEach(closeWorld);
@@ -132,7 +132,13 @@ describe("Metro's map plays nothing", () => {
 		const stops = BUSY.lines.map(
 			(line): Line =>
 				line.session === "s4"
-					? { ...line, agent: "idle", says: "idle", marks: { ...line.marks, commits: "done" } }
+					? {
+							...line,
+							agent: "idle",
+							says: "idle",
+							marks: { ...line.marks, commits: "done" },
+							under: { ...line.under, commits: "done" },
+						}
 					: line,
 		);
 		assert.deepEqual(await begins(tell, { ...BUSY, lines: stops }), []);
@@ -157,6 +163,7 @@ describe("Metro's map plays nothing", () => {
 							waits: [],
 							stations: { ...line.stations, checks: none },
 							marks: { ...line.marks, checks: "unknown", merged: "notYet" },
+							under: { ...line.under, checks: "unknown" },
 						}
 					: line,
 		);

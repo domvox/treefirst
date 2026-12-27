@@ -42,7 +42,9 @@ export async function metro(
 ): Promise<MetroWorld> {
 	const { denied, here, look, name, whole, ...rest } = options;
 	const looks: boolean[] = [];
-	let said: Writable<MetroSaid> | undefined;
+	// One for each place that is held.
+	const said = new Set<Writable<MetroSaid>>();
+	let newest = map;
 	let connection: Writable<ConnectionState> | undefined;
 	const page = await pageWith(
 		{
@@ -51,9 +53,10 @@ export async function metro(
 				host.serve(
 					ProjectMetro,
 					(_params, _principal, _admitted, self) => {
-						said = self.writable<MetroSaid>(map);
+						const own = self.writable<MetroSaid>(newest);
+						said.add(own);
 						return {
-							map: self.derive([said], ([now]) => now),
+							map: self.derive([own], ([now]) => now),
 							look: async ({ now }) => {
 								looks.push(now);
 								await look?.();
@@ -85,7 +88,10 @@ export async function metro(
 	return {
 		page,
 		looks,
-		tell: (next) => said?.set(next),
+		tell: (next) => {
+			newest = next;
+			for (const each of said) each.set(next);
+		},
 		connect: (state) => connection?.set(state),
 	};
 }

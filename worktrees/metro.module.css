@@ -232,6 +232,21 @@
 	line-height: 1;
 }
 
+/* More than one: how many, in one sign. */
+.bang[data-many] {
+	grid-auto-flow: column;
+	gap: 0.125rem;
+	inline-size: auto;
+	padding-inline: 0.5rem;
+	border-radius: 2rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.bang b {
+	font-size: 0.9375em;
+	font-weight: 700;
+}
+
 .notice {
 	display: grid;
 	grid-template-columns: minmax(12.5rem, 23%) minmax(0, 1fr);
@@ -615,10 +630,6 @@
 }
 
 .state {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	column-gap: 0.4125rem;
 	color: var(--muted);
 	font-size: 0.84375rem;
 	line-height: 1.35;
@@ -627,11 +638,6 @@
 .state > b {
 	color: var(--ink);
 	font-weight: 600;
-}
-
-.also::before {
-	margin-inline-end: 0.4125rem;
-	content: "·";
 }
 
 .row[data-waits] .state {
@@ -645,8 +651,9 @@
 	inline-size: 0.5rem;
 	block-size: 0.5rem;
 	border-radius: 50%;
-	margin-inline: 0.15rem;
+	margin-inline: 0.15rem 0.5625rem;
 	background: var(--route);
+	vertical-align: 0.06em;
 }
 
 .pulse::before {
@@ -711,6 +718,9 @@
 	font-variant-numeric: tabular-nums;
 	line-height: 1.4;
 	white-space: nowrap;
+	/* The zones' rule stops at a word that is as wide as its station. */
+	padding-inline: 0.125rem;
+	background: linear-gradient(var(--surface) 0 0) center / 100% 1.1em no-repeat;
 }
 
 .stop[data-under="failed"] .caption {
@@ -841,6 +851,11 @@
 
 /* Rails */
 
+/* Two of two pixels with two between them: whole ones, so that both are as bright. */
+.row[data-rails] {
+	--wire: 0.375rem;
+}
+
 .rail {
 	position: absolute;
 	inset-inline-end: 50%;
@@ -878,7 +893,11 @@
 }
 
 .row[data-rails] .stop[data-rail="whole"] .rail::before {
-	background: linear-gradient(var(--route) 0 30%, var(--surface) 30% 70%, var(--route) 70%);
+	background: linear-gradient(
+		var(--route) 0 0.125rem,
+		var(--surface) 0.125rem calc(100% - 0.125rem),
+		var(--route) calc(100% - 0.125rem)
+	);
 }
 
 .turn,
@@ -894,7 +913,7 @@
 .core {
 	display: none;
 	stroke: var(--surface);
-	stroke-width: calc(var(--wire) * 0.4);
+	stroke-width: calc(var(--wire) - 0.25rem);
 }
 
 .row[data-rails] :is(.stop[data-rail="whole"] .turn, .branch) .core {
@@ -952,29 +971,23 @@
 	z-index: 1;
 	inset-block-start: 0;
 	inset-inline-start: 100%;
-	display: flex;
-	translate: -0.875rem -50%;
+	display: grid;
+	place-items: center;
+	translate: -50% -50%;
 }
 
 .branch[data-way="down"] > .signs {
 	inset-block: auto 0;
-	translate: -0.875rem 50%;
+	translate: -50% 50%;
 }
 
 .branch[data-back] > .signs {
 	inset-inline: auto 100%;
-	flex-direction: row-reverse;
-	translate: 0.875rem -50%;
+	translate: 50% -50%;
 }
 
-/* Several on one branch: a coin each, cut out from the one before it. */
-.signs > .bang + .bang {
-	box-shadow: 0 0 0 2px var(--surface);
-	margin-inline-start: -0.5rem;
-}
-
-.branch[data-back] > .signs > .bang + .bang {
-	margin-inline: 0 -0.5rem;
+.branch[data-back][data-way="down"] > .signs {
+	translate: 50% 50%;
 }
 
 /* An interchange: neighbours that change the same files turn towards each other and stop in one hall. Each row draws its
@@ -1066,6 +1079,23 @@
 	font-size: 0.75rem;
 }
 
+/* Where an outer one waits, its sign has the outside, and the words under its other stations the room between. */
+.row[data-join="first"][data-waits] .stop:not([data-met]) .caption {
+	inset-block: 1rem auto;
+}
+
+.row[data-join="last"][data-waits] .stop:not([data-met]) .caption {
+	inset-block: auto 1rem;
+}
+
+.row[data-join="middle"] {
+	min-block-size: calc(var(--lane) + 1rem);
+}
+
+.row[data-join][data-waits] {
+	min-block-size: calc(var(--lane) + 2rem);
+}
+
 .branch[data-far] {
 	block-size: calc(var(--rise) + var(--bend));
 }
@@ -1104,7 +1134,7 @@
 
 /* Clear of the caption of the station beside it. */
 .row[data-join="middle"] .shared {
-	translate: 0 65%;
+	translate: 0 60%;
 }
 
 /* Below the lines */
@@ -1136,10 +1166,17 @@
 	--plate: 0.875rem;
 	--sign: 1.125rem;
 	display: grid;
-	grid-template-columns: 1.125rem auto;
+	grid-template-columns: auto auto;
 	align-items: center;
-	justify-items: center;
 	gap: 0.4375rem;
+}
+
+.sample {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.1875rem;
+	min-inline-size: 1.125rem;
 }
 
 .key .bang {
@@ -1637,21 +1674,10 @@
 	}
 
 	.signs > .bang {
-		inline-size: 1.5rem;
+		min-inline-size: 1.5rem;
+		inline-size: auto;
 		block-size: 1.5rem;
 		font-size: 0.9375rem;
-	}
-
-	.signs {
-		translate: -0.75rem -50%;
-	}
-
-	.branch[data-way="down"] > .signs {
-		translate: -0.75rem 50%;
-	}
-
-	.branch[data-back] > .signs {
-		translate: 0.75rem -50%;
 	}
 
 	.zones {
@@ -1773,6 +1799,8 @@
 		--socket: 1.5rem;
 		--track-size: 3.25rem;
 		--rail-y: 1.4375rem;
+		--rise: 1.125rem;
+		--reach: 52%;
 		--gutter: 1.75rem;
 	}
 
@@ -1831,7 +1859,7 @@
 	}
 
 	.row:has(.branch) {
-		row-gap: 0.4375rem;
+		row-gap: 0.8125rem;
 	}
 
 	.row + .row:not([data-join="middle"], [data-join="last"]) {
@@ -1929,31 +1957,26 @@
 	}
 
 	.signs > .bang {
-		inline-size: 1.375rem;
-		block-size: 1.375rem;
-		font-size: 0.875rem;
+		min-inline-size: 1.25rem;
+		block-size: 1.25rem;
+		font-size: 0.8125rem;
 	}
 
-	.signs {
-		translate: -0.6875rem -50%;
+	.signs > .bang[data-many] {
+		padding-inline: 0.375rem;
 	}
 
-	.branch[data-way="down"] > .signs {
-		translate: -0.6875rem 50%;
-	}
-
-	.branch[data-back] > .signs {
-		translate: 0.6875rem -50%;
-	}
-
-	/* The rails of an interchange stand clear of its middle, and it is measured from them. */
+	/* The rails of an interchange are measured from what stands above and below them: words, a sign with its room, the
+	 * sign of the shared files. */
 	.row[data-join] {
-		--track-size: 3.75rem;
-		--rail-y: 1.875rem;
-		--y: var(--rail-y);
-		--from-start: var(--rail-y);
-		--from-end: calc(var(--track-size) - var(--rail-y));
+		--above: 1.875rem;
+		--below: 1.875rem;
+		--track-size: calc(var(--above) + var(--below));
+		--y: var(--above);
+		--from-start: var(--above);
+		--from-end: var(--below);
 		row-gap: 0.125rem;
+		min-block-size: 0;
 		padding-block: 0;
 	}
 
@@ -1962,8 +1985,23 @@
 		padding-block-start: 0.4375rem;
 	}
 
-	.row[data-join="first"] .caption {
+	.row[data-join="first"] .caption,
+	.row[data-join="last"][data-waits] .stop:not([data-met]) .caption {
 		inset-block: auto 0.8125rem;
+	}
+
+	.row[data-join="first"][data-waits] .stop:not([data-met]) .caption {
+		inset-block: 0.8125rem auto;
+	}
+
+	.row[data-join="first"][data-waits] {
+		--above: 2.25rem;
+		--below: 2.75rem;
+	}
+
+	.row[data-join="last"][data-waits] {
+		--above: 2.75rem;
+		--below: 2.25rem;
 	}
 
 	.row[data-join="last"] {
@@ -1979,37 +2017,72 @@
 		grid-row: 2;
 	}
 
-	/* Between two others a name has the interchange beside its letter. */
+	/* Three or more: each name stands whole above its own rails, so between them the hall is a thin bridge that passes
+	 * behind the names, with a round for each station. */
+	.row[data-long] .socket {
+		inline-size: 0.1875rem;
+		border: 0;
+		border-radius: 0;
+		background: var(--ink);
+	}
+
+	.row[data-long] .stop[data-met] .pin::before {
+		position: absolute;
+		inline-size: var(--socket);
+		block-size: var(--socket);
+		border: 0.14rem solid var(--ink);
+		border-radius: 50%;
+		background: var(--surface);
+		content: "";
+	}
+
+	.row[data-long][data-join="first"] {
+		--below: 2.75rem;
+	}
+
+	.row[data-long][data-join="first"][data-waits] {
+		--below: 3.5rem;
+	}
+
+	.row[data-join="middle"] {
+		--above: 1.4375rem;
+		--below: 3.5rem;
+	}
+
 	.row[data-join="middle"] .identity {
-		padding-block: 0.125rem;
+		padding-block-start: 0.25rem;
 	}
 
-	.row[data-join="middle"] .name {
-		margin-inline-start: calc(25% - 1.0625rem);
+	.row[data-join="middle"][data-waits] {
+		--above: 2.25rem;
 	}
 
-	.row[data-next] {
-		--track-size: 4.5rem;
+	.row[data-join="middle"]:has(+ [data-join="last"]) {
+		--below: 2.75rem;
 	}
 
-	.row[data-next] .shared {
-		translate: 0 0.0625rem;
+	.row[data-join="middle"] :is(.title, .state) {
+		position: relative;
+		z-index: 3;
+		padding-inline-end: 0.25rem;
+		background: var(--surface);
 	}
 
-	/* A branch that leaves downwards has its sign clear of the words under it. */
-	.row[data-join="first"]:has(.branch[data-way="down"]) {
-		--track-size: 4.375rem;
+	.row[data-join="middle"] .title {
+		min-inline-size: 5rem;
 	}
 
-	.row[data-join="first"][data-next]:has(.branch[data-way="down"]) {
-		--track-size: 5.125rem;
+	.row[data-join="middle"] .stop[data-met] .caption {
+		inset-block-start: 0.25rem;
+		inset-inline-start: 0.875rem;
+		background: none;
 	}
 
-	.row[data-join="middle"]:not([data-next]) {
-		--track-size: 4.375rem;
+	.row[data-long] .shared {
+		translate: 0 -0.125rem;
 	}
 
-	.row[data-join="middle"]:not([data-next]) .shared {
+	.row:has(+ [data-join="last"]) .shared {
 		translate: 0 50%;
 	}
 
@@ -2024,15 +2097,6 @@
 		gap: 0.75rem 0.375rem;
 		padding: 0.875rem 0.9375rem;
 		font-size: 0.75rem;
-	}
-
-	.key > li {
-		justify-content: start;
-		justify-items: start;
-	}
-
-	.key > li > :first-child {
-		justify-self: center;
 	}
 
 	.more {

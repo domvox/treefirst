@@ -385,12 +385,9 @@ function Board({ read, numbers, here, open, playing, onOpen, onGo, onClose }: Bo
 								}
 								key={line.session}
 								line={line}
+								long={stretch.length > 2}
 								names={names}
-								next={
-									after === undefined || shared === undefined
-										? undefined
-										: { line: after, shared, between: at + 2 < stretch.length }
-								}
+								next={after === undefined || shared === undefined ? undefined : { line: after, shared }}
 								number={numbers.get(line.session)!}
 								numbers={numbers}
 								onGo={onGo}
@@ -423,12 +420,18 @@ function Key({ lines }: { readonly lines: readonly Line[] }) {
 	return (
 		<ul aria-label={t("metroKey")} className={styles.key}>
 			<li>
-				<Bang />
+				<span className={styles.sample}>
+					<Bang />
+				</span>
 				{t(MARK_WORDS.you)}
 			</li>
 			{signs.map((under) => (
 				<li data-under={under} key={under}>
-					<Sign at="commits" under={under} />
+					{/* A verdict has a tick, and says the same. */}
+					<span className={styles.sample}>
+						<Sign at="commits" under={under} />
+						{under === "done" ? <Sign at="checks" under={under} /> : null}
+					</span>
 					{t(MARK_WORDS[under])}
 				</li>
 			))}

@@ -190,11 +190,11 @@ export function Sign({ under, at }: { readonly under: Drawn; readonly at: Statio
 	);
 }
 
-/** The yellow sign of something that waits. */
-export function Bang({ className = "" }: { readonly className?: string }) {
+/** The yellow sign of what waits: how many, where there are more than one. */
+export function Bang({ count: many = 1 }: { readonly count?: number }) {
 	return (
-		<span aria-hidden="true" className={`${styles.bang} ${className}`}>
-			!
+		<span aria-hidden="true" className={styles.bang} data-many={many > 1 ? "" : undefined}>
+			!{many > 1 ? <b>{many}</b> : null}
 		</span>
 	);
 }
@@ -263,36 +263,24 @@ function Turn({ way }: { readonly way: "in" | "out" }) {
 }
 
 /**
- * The branch of the waits `waits` at station `at`, and a yellow sign for each. It leaves upwards, or away from what an
- * interchange has there.
+ * The branch of the `count` waits at station `at`, and one yellow sign at its end. It leaves upwards, but the last line of
+ * an interchange has its room below: each of the outer two sends its own away from what is between them.
  */
-function Branch({
-	waits,
-	at,
-	join,
-}: {
-	readonly waits: readonly Wait[];
-	readonly at: StationName;
-	readonly join: Join;
-}) {
-	const inner = at === "copy" || at === "commits";
-	const down = join === "first" ? !inner : join === "last" ? inner : false;
+function Branch({ count: many, at, join }: { readonly count: number; readonly at: StationName; readonly join: Join }) {
 	const path = "M0 20H17Q21 20 25 16L37 4Q41 0 46 0H62";
 	return (
 		<span
 			className={styles.branch}
 			data-back={at === "merged" ? "" : undefined}
 			data-far={at === "commits" && (join === "first" || join === "last") ? "" : undefined}
-			data-way={down ? "down" : "up"}
+			data-way={join === "last" ? "down" : "up"}
 		>
 			<svg aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 62 20">
 				<path d={path} vectorEffect="non-scaling-stroke" />
 				<path className={styles.core} d={path} vectorEffect="non-scaling-stroke" />
 			</svg>
 			<span className={styles.signs}>
-				{waits.slice(0, 3).map((wait) => (
-					<Bang key={waitKey(wait)} />
-				))}
+				<Bang count={many} />
 			</span>
 		</span>
 	);
@@ -310,7 +298,13 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 			{/* Said again in the details, it stands still there: one thing moves for each line. */}
 			<span aria-hidden="true" className={styles.pulse} data-metro-pulse={whole ? undefined : ""} />
 			<b>{t("metroWorks")}</b>
-			{more === "" ? null : <span className={whole ? styles.also : `${styles.also} ${styles.aside}`}>{more}</span>}
+			{/* The dot between the two keeps to the first: no line begins with it. */}
+			{more === "" ? null : (
+				<span className={whole ? undefined : styles.aside}>
+					{"\u00a0· "}
+					{more}
+				</span>
+			)}
 		</span>
 	);
 }
@@ -319,8 +313,10 @@ export type LineRowProps = {
 	readonly line: Line;
 	readonly number: number;
 	readonly join: Join;
+	/** Whether three or more meet there: where names stand above their rails, a thin bridge passes behind them. */
+	readonly long: boolean;
 	/** What it shares with the next line of its interchange; `undefined`: it is the last there. */
-	readonly next: { readonly line: Line; readonly shared: Shared; readonly between: boolean } | undefined;
+	readonly next: { readonly line: Line; readonly shared: Shared } | undefined;
 	/** What it shares with lines that are not beside it. */
 	readonly far: readonly Shared[];
 	readonly names: ReadonlyMap<SessionId, string>;
@@ -336,7 +332,7 @@ export type LineRowProps = {
 
 /** The line `line` on the map (see the file's head). All of it is one button; what it shares with others are more. */
 export function LineRow(props: LineRowProps) {
-	const { line, number, join, next, far, names, numbers, playing, here, open, details, onOpen, onGo } = props;
+	const { line, number, join, long, next, far, names, numbers, playing, here, open, details, onOpen, onGo } = props;
 	const { t } = useTexts();
 	const letter = letterOf(number);
 	const from = branches(line);
@@ -351,9 +347,9 @@ export function LineRow(props: LineRowProps) {
 			className={styles.row}
 			data-far={far.length > 0 ? "" : undefined}
 			data-join={join}
+			data-long={long ? "" : undefined}
 			data-live={line.agent === "working" ? "" : undefined}
 			data-metro-line={line.session}
-			data-next={next?.between ? "between" : undefined}
 			data-open={open ? "" : undefined}
 			data-rails={railsOf(number)}
 			data-turn={line.turn}
@@ -438,7 +434,7 @@ export function LineRow(props: LineRowProps) {
 							{index === 0 ? null : (
 								<span className={styles.rail}>{way === undefined ? null : <Turn way={way} />}</span>
 							)}
-							{waits === undefined ? null : <Branch at={at} join={join} waits={waits} />}
+							{waits === undefined ? null : <Branch at={at} count={waits.length} join={join} />}
 							<span className={styles.pin}>
 								<Sign at={at} under={under} />
 								{caption === "" ? null : <span className={styles.caption}>{caption}</span>}
@@ -556,8 +552,11 @@ function saidOf(t: T, line: Line, at: StationName): Said {
 			if (!("by" in review)) break;
 			const by = `${review.by.join(", ")}${review.more === 0 ? "" : t("metroByMore", review.more)}`;
 			if (review.kind === "approved") return { text: t("metroFactApproved", by) };
-			if (review.kind === "changes") return { text: t("metroFactChanges", by), commit: review.commit };
+			// Who said it, how many more did, and the commit are of one another. Others said it of other commits.
+			const more = review.others === 0 ? undefined : t("metroByOthers", review.others);
+			if (review.kind === "changes") return { text: t("metroFactChanges", by), more, commit: review.commit };
 			return {
+				more,
 				text: together(t("metroFactReviewOld", by), t(OLD[review.why])),
 				commit: review.commit,
 				struck: true,

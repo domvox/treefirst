@@ -13,7 +13,7 @@ const commit = (short: string) => short.padEnd(40, "0");
 const url = (number: number) => `https://git.example.test/acme/shop/pulls/${number}`;
 const session = (n: number | string) => `s${n}` as SessionId;
 
-/** `line` as another session's, sharing nothing. */
+/** `line` as another session's, sharing nothing. Where `more` has a wait at a station, it says what is under it. */
 export const as = (line: Line, n: number, name: string, more: Partial<Line> = {}): Line => ({
 	...line,
 	session: session(n),
@@ -21,6 +21,7 @@ export const as = (line: Line, n: number, name: string, more: Partial<Line> = {}
 	branch: `pi/${n}`,
 	name,
 	shared: { kind: "read", with: [], unread: 0 },
+	under: more.marks ?? line.under,
 	...more,
 });
 
@@ -82,6 +83,7 @@ export const SEARCH = as(WORDS, 8, "Wyszukiwarka", {
 		merged: NOT_YET,
 	},
 	marks: { copy: "done", commits: "done", pull: "done", checks: "you", review: "notYet", merged: "notYet" },
+	under: { copy: "done", commits: "done", pull: "done", checks: "failed", review: "notYet", merged: "notYet" },
 	here: "checks",
 	waits: [{ kind: "stopped", at: "checks" }],
 	says: "stopped",
@@ -108,6 +110,7 @@ export const UNCHECKED = as(SHORTCUTS, 10, "Eksport CSV", {
 		review: { kind: "approved", by: ["recenzent", "ania", "bartek"], more: 2 },
 	},
 	marks: { ...SHORTCUTS.marks, checks: "notYet" },
+	under: { ...SHORTCUTS.under, checks: "notYet" },
 	waits: [{ kind: "unchecked", at: "merged", number: 21, url: url(21) }],
 	says: "unchecked",
 });
@@ -118,6 +121,7 @@ export const UNSENT = as(WIKI, 11, "Powiadomienia", {
 	tree: { kind: "read", commit: commit("9be0f11"), uncommitted: 0 },
 	stations: { ...WIKI.stations, commits: { kind: "some", count: 12 } },
 	marks: { ...WIKI.marks, commits: "done", pull: "you" },
+	under: { ...WIKI.under, commits: "done" },
 	waits: [{ kind: "send", at: "pull", title: "Powiadomienia o końcu pracy" }],
 	says: "send",
 	turn: "you",
@@ -132,6 +136,7 @@ export const UNPUSHED = as(WORDS, 12, "Skala pisma", {
 		review: NOT_YET,
 	},
 	marks: { ...WORDS.marks, pull: "you", checks: "old", review: "notYet" },
+	under: { ...WORDS.under, pull: "old", checks: "old", review: "notYet" },
 	here: "checks",
 	waits: [{ kind: "push", at: "pull", number: 14, url: url(14) }],
 	says: "push",
@@ -142,6 +147,7 @@ const LOST = { kind: "unknown", reason: "openingUnclear", detail: "" } as const;
 export const UNCLEAR = as(INSTALLER, 13, "Kopia zapasowa", {
 	stations: { ...INSTALLER.stations, pull: LOST, checks: LOST, review: LOST, merged: LOST },
 	marks: { ...INSTALLER.marks, pull: "you" },
+	under: INSTALLER.under,
 	waits: [{ kind: "look", at: "pull", expected: 0 }],
 	says: "look",
 	turn: "you",
@@ -158,6 +164,7 @@ export const DAMAGED = as(INSTALLER, 14, "Stare API", {
 		merged: NOT_YET,
 	},
 	marks: { copy: "you", commits: "unknown", pull: "notYet", checks: "notYet", review: "notYet", merged: "notYet" },
+	under: { copy: "failed", commits: "unknown", pull: "notYet", checks: "notYet", review: "notYet", merged: "notYet" },
 	here: "copy",
 	waits: [{ kind: "broken", at: "copy" }],
 	says: "broken",
@@ -181,6 +188,7 @@ export const unread = (line: Line): Line => {
 		tree: { kind: "reading" },
 		stations: each({ kind: "reading" } as const) as Stations,
 		marks: { ...each("reading" as const), ...(waits.length > 0 ? { copy: "you" as const } : {}) } as Marks,
+		under: each("reading" as const),
 		here: "copy",
 		waits,
 		says: waits.length > 0 ? "asked" : "reading",
@@ -201,6 +209,7 @@ export const lost = (line: Line): Line => {
 		tree: none,
 		stations: each(none),
 		marks: each("unknown" as const),
+		under: each("unknown" as const),
 		waits: [],
 		says: "unreachable",
 		turn: "unknown",
@@ -225,12 +234,14 @@ const ASKED: Wait = {
 /** Two things wait where one line stands, and one waits at its very end. */
 export const BOTH = as(UNSENT, 17, "Kolejka zadań", {
 	marks: { ...UNSENT.marks, commits: "you" },
+	under: UNSENT.under,
 	waits: [ASKED, ...UNSENT.waits],
 	says: "asked",
 });
 export const DONE_AND_STOPPED = as(LIST, 18, "Archiwum", {
 	agent: "failed",
 	marks: { ...LIST.marks, merged: "you" },
+	under: LIST.under,
 	waits: [{ kind: "stopped", at: "merged" }],
 	says: "stopped",
 	turn: "you",
@@ -324,6 +335,7 @@ export const LATER: MetroRead = {
 						checks: { ...line.stations.checks, kind: "passed", passed: 3, pending: 0 },
 					},
 					marks: { ...line.marks, checks: "done" },
+					under: { ...line.under, checks: "done" },
 					turn: "reviewer",
 					forgeAt: (AT + 60_000) as EpochMs,
 				}

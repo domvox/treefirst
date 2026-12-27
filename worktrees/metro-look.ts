@@ -63,50 +63,20 @@ export function elsewhere(line: Line, stretch: readonly Line[], shown: Numbers):
 }
 
 /**
- * How a station is drawn: its mark, and under a wait (`you`), which has a branch and a sign of its own, what is known of
- * the station itself, by the same rules as every mark (`metro-contract.ts`).
+ * How a station is drawn and named: as the server marks it under all that waits, which has a branch and a sign of its own;
+ * but `notRead` where the pull request is merged or closed. Checks and reviews are read of an open one only, so of another
+ * "not yet" would say more than is known.
  */
-export type Under = Exclude<Mark, "you">;
-export function underOf(line: Line, at: StationName): Under {
-	const mark = line.marks[at];
-	if (mark !== "you") return mark;
-	const fact = line.stations[at];
-	switch (fact.kind) {
-		case "notYet":
-		case "none":
-			return "notYet";
-		case "reading":
-		case "unknown":
-		case "old":
-		case "failed":
-			return fact.kind;
-		case "broken":
-		case "changes":
-		case "closed":
-			return "failed";
-		case "running":
-			return "going";
-		case "open":
-		case "merged":
-			if ("stands" in fact && fact.stands !== "same") return "old";
-	}
-	return line.here === at && line.agent === "working" ? "working" : "done";
-}
-
-/** Whether something is there at `at`, so a branch can leave from it. */
-const reached = (line: Line, at: StationName) => !["notYet", "reading", "unknown"].includes(line.stations[at].kind);
-
-/**
- * How a station is drawn and named in the end: as `underOf` has it, but `notRead` where the pull request is merged or
- * closed. Checks and reviews are read of an open one only, so of another "not yet" would say more than is known.
- */
-export type Drawn = Under | "notRead";
+export type Drawn = Mark | "notRead";
 export function drawnOf(line: Line, at: StationName): Drawn {
 	const { kind } = line.stations.pull;
 	const over = kind === "merged" || kind === "closed";
 	const read = at !== "checks" && at !== "review";
-	return over && !read && line.stations[at].kind === "notYet" ? "notRead" : underOf(line, at);
+	return over && !read && line.stations[at].kind === "notYet" ? "notRead" : line.under[at];
 }
+
+/** Whether something is there at `at`, so a branch can leave from it. */
+const reached = (line: Line, at: StationName) => !["notYet", "reading", "unknown"].includes(line.stations[at].kind);
 
 /** The last station before `at`, or `at`, that `line` has reached: where the branch of a wait at `at` leaves it. */
 export function leavesAt(line: Line, at: StationName): StationName {
