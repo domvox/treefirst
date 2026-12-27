@@ -12,7 +12,8 @@ import type { WorktreeId } from "../contract.ts";
 import type { BranchNow, PullRequest } from "../lifecycle-contract.ts";
 import { type ResumeRecord, type Review, type ReviewsLook, SessionReadiness } from "../readiness-contract.ts";
 import { ResumePart } from "../resume-part.tsx";
-import { ReviewsRow, verdictOf } from "../reviews-row.tsx";
+import { ReviewsRow } from "../reviews-row.tsx";
+import { verdictOf } from "../verdict.ts";
 import { closeWorld, pageWith } from "./page-world.tsx";
 
 let page: ComponentPage;
