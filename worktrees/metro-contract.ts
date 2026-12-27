@@ -94,20 +94,32 @@ export type CommitsFact = Static<typeof CommitsFact>;
 export const Stands = oneOf("same", "ahead", "other");
 export type Stands = Static<typeof Stands>;
 
-const PULL = { number: int({ min: 1 }), title: Name, url: str({ max: 2000 }), commit: Commit, stands: Stands };
+const PULL = {
+	number: int({ min: 1 }),
+	title: Name,
+	url: str({ max: 2000 }),
+	commit: Commit,
+	stands: Stands,
+	into: Name,
+};
 
-/** The branch's pull request. `url`: `""` unless it is on the forge's own address. `closed`: without a merge. */
+/**
+ * The branch's pull request. `url`: `""` unless it is on the forge's own address. `into`: the branch it goes into, or went,
+ * `""` where the forge does not say; it may be another one than origin's default branch (`defaultBranch` of the line).
+ * `closed`: without a merge.
+ */
 export const PullFact = union([
 	NotYet,
 	Reading,
 	NotKnown,
 	obj({ kind: lit("open"), ...PULL, draft: bool() }),
-	obj({ kind: lit("merged"), ...PULL, into: Name }),
+	obj({ kind: lit("merged"), ...PULL }),
 	obj({ kind: lit("closed"), ...PULL }),
 ]);
 export type PullFact = Static<typeof PullFact>;
 
-const CHECKS = { commit: Commit, passed: Count, failed: Count, pending: Count };
+/** `skipped`: did not run, or ended without a verdict; none of `passed`. */
+const CHECKS = { commit: Commit, passed: Count, skipped: Count, failed: Count, pending: Count };
 
 /**
  * Why something said earlier no longer counts: it is of another commit than the one here, older or newer, which is not
@@ -117,14 +129,16 @@ export const OldWhy = oneOf("commit", "uncommitted", "forge");
 export type OldWhy = Static<typeof OldWhy>;
 
 /**
- * The forge's checks of the open pull request's commit. `none`: the forge has none of it, which is not passed. `passed`:
- * every one, of the very last commit here with nothing uncommitted. `old`: they passed, but not for what is here now.
+ * The forge's checks of the open pull request's commit. `none`: the forge has none of it, which is not passed.
+ * `skipped`: every one of them was, so nothing was tested, which is not passed either. `passed`: at least one, and none
+ * failed or still runs, of the very last commit here with nothing uncommitted. `old`: that, but not for what is here now.
  */
 export const ChecksFact = union([
 	NotYet,
 	Reading,
 	NotKnown,
 	obj({ kind: lit("none"), commit: Commit }),
+	obj({ kind: lit("skipped"), commit: Commit, skipped: int({ min: 1 }) }),
 	obj({ kind: lit("running"), ...CHECKS }),
 	obj({ kind: lit("passed"), ...CHECKS }),
 	obj({ kind: lit("failed"), ...CHECKS }),
@@ -151,7 +165,10 @@ export const ReviewFact = union([
 ]);
 export type ReviewFact = Static<typeof ReviewFact>;
 
-/** Whether the branch is merged: this very commit, with nothing uncommitted. `old`: it was, and more is here than that. */
+/**
+ * Whether the branch is merged: this very commit, with nothing uncommitted. `old`: it was, and more is here than that.
+ * `into`: where it went, which may be another branch than origin's default one; `""` where the forge does not say.
+ */
 export const MergedFact = union([
 	NotYet,
 	Reading,
@@ -215,15 +232,16 @@ const NUMBERED = { ...AT, number: int({ min: 1 }), url: str({ max: 2000 }) };
 /**
  * One thing that waits for this person, at station `at`. `asked`: an open request of the session's agents that this very
  * person may answer, in its own words (`question`: Pi's question; otherwise it asks for a right, say). `merge`: approved,
- * its checks passed, not merged, all of the last commit here; `unchecked`: the same, but the forge has no checks of it.
+ * its checks passed, not merged, all of the last commit here; `unchecked`: the same, but the forge has no checks of it, or
+ * all were skipped (the station says which). `into`: the branch that would go into, as the pull request says it.
  * `send`: a draft of a pull request is written, and only a person sends it. `push`: the open pull request lacks commits
  * that are here. `look`: whether a pull request was opened is not known, a person has to look. `stopped`: the agent
  * stopped with an error. `broken`: agents can't work in the worktree.
  */
 export const Wait = union([
 	obj({ kind: lit("asked"), ...AT, request: str({ max: 200 }), question: bool(), text: str({ max: 4000 }) }),
-	obj({ kind: lit("merge"), ...NUMBERED }),
-	obj({ kind: lit("unchecked"), ...NUMBERED }),
+	obj({ kind: lit("merge"), ...NUMBERED, into: Name }),
+	obj({ kind: lit("unchecked"), ...NUMBERED, into: Name }),
 	obj({ kind: lit("send"), ...AT, title: Name }),
 	obj({ kind: lit("push"), ...NUMBERED }),
 	obj({ kind: lit("look"), ...AT, expected: Count }),
@@ -232,11 +250,15 @@ export const Wait = union([
 ]);
 export type Wait = Static<typeof Wait>;
 
-/** The one short sentence of a line, for the page to word (`metro-messages.ts`). */
+/**
+ * The one short sentence of a line, for the page to word (`metro-messages.ts`). `skipped`: what waits is `unchecked`, as all
+ * checks were skipped. `approvedDraft`: the pull request is approved, and still a draft.
+ */
 export const SAYS = [
 	"asked",
 	"merge",
 	"unchecked",
+	"skipped",
 	"send",
 	"push",
 	"look",
@@ -253,6 +275,7 @@ export const SAYS = [
 	"checksOld",
 	"checksRunning",
 	"inReview",
+	"approvedDraft",
 	"merged",
 	"closed",
 	"working",
@@ -269,7 +292,8 @@ export type Turn = Static<typeof Turn>;
  * One session. `name`, `agent` and `waits` of kind `asked` are Pi's, live. All else is as it was read: git at `gitAt`, the
  * forge at `forgeAt` (`null`: not so far). `busy`: it is being read again; what is shown is the reading before. `here`: the
  * last station it has reached. `under`: the marks as they would be if nothing waited for this person, so never `you`.
- * `worker`: an orchestrator started it. `host`: the forge's, `""` while not known.
+ * `worker`: an orchestrator started it. `defaultBranch`: origin's default branch by name, as it is known here, `host`: the
+ * forge's; both `""` while not known.
  */
 export const Line = obj({
 	session: SessionId,
@@ -287,6 +311,7 @@ export const Line = obj({
 	says: Says,
 	turn: Turn,
 	shared: SharedFact,
+	defaultBranch: Name,
 	host: Name,
 	gitAt: union([EpochMs, nul()]),
 	forgeAt: union([EpochMs, nul()]),

@@ -48,6 +48,7 @@ const line = (n: number, name: string, stations: Partial<Stations>, more: Partia
 	says: "idle",
 	turn: "nobody",
 	shared: { kind: "read", with: [], unread: 0 },
+	defaultBranch: "main",
 	host: "git.example.test",
 	gitAt: AT,
 	forgeAt: AT,
@@ -57,7 +58,7 @@ const line = (n: number, name: string, stations: Partial<Stations>, more: Partia
 
 /** Its open pull request `number`, at the last commit here. */
 const open = (number: number, title: string, at: string) =>
-	({ kind: "open", number, title, url: url(number), commit: at, stands: "same", draft: false }) as const;
+	({ kind: "open", number, title, url: url(number), commit: at, stands: "same", into: "main", draft: false }) as const;
 
 const [KEYS, CLEAN, WORDS] = [commit("8f31c0a"), commit("c02d9e1"), commit("51be7f4")];
 
@@ -68,7 +69,7 @@ export const LINES: readonly Line[] = [
 		{
 			commits: { kind: "some", count: 4 },
 			pull: open(18, "Skróty klawiszowe", KEYS),
-			checks: { kind: "passed", commit: KEYS, passed: 3, failed: 0, pending: 0 },
+			checks: { kind: "passed", commit: KEYS, passed: 3, skipped: 0, failed: 0, pending: 0 },
 			review: { kind: "approved", by: ["recenzent"], more: 0 },
 		},
 		{
@@ -76,7 +77,7 @@ export const LINES: readonly Line[] = [
 			marks: { copy: "done", commits: "done", pull: "done", checks: "done", review: "done", merged: "you" },
 			under: { copy: "done", commits: "done", pull: "done", checks: "done", review: "done", merged: "notYet" },
 			here: "review",
-			waits: [{ kind: "merge", at: "merged", number: 18, url: url(18) }],
+			waits: [{ kind: "merge", at: "merged", number: 18, url: url(18), into: "main" }],
 			says: "merge",
 			turn: "you",
 		},
@@ -111,7 +112,7 @@ export const LINES: readonly Line[] = [
 		{
 			commits: { kind: "some", count: 6 },
 			pull: open(17, "Sprzątanie worktree", CLEAN),
-			checks: { kind: "old", commit: CLEAN, passed: 3, failed: 0, pending: 0, why: "uncommitted" },
+			checks: { kind: "old", commit: CLEAN, passed: 3, skipped: 0, failed: 0, pending: 0, why: "uncommitted" },
 			review: { kind: "changes", by: ["recenzent"], more: 0, commit: CLEAN, others: 0 },
 		},
 		{
@@ -151,7 +152,7 @@ export const LINES: readonly Line[] = [
 		{
 			commits: { kind: "some", count: 5 },
 			pull: open(16, "Tłumaczenia", WORDS),
-			checks: { kind: "running", commit: WORDS, passed: 1, failed: 0, pending: 2 },
+			checks: { kind: "running", commit: WORDS, passed: 1, skipped: 0, failed: 0, pending: 2 },
 			review: { kind: "old", by: ["recenzent"], more: 0, commit: commit("a90c2d3"), others: 0, why: "commit" },
 		},
 		{
@@ -225,6 +226,7 @@ export const NO_RIGHTS: MetroRead = {
 			says: "noRight",
 			turn: agent === "working" ? "agent" : "unknown",
 			shared: none,
+			defaultBranch: "",
 			host: "",
 			gitAt: null,
 			forgeAt: null,
