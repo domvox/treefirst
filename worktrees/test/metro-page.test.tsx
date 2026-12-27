@@ -561,6 +561,21 @@ describe("Metro only shows", () => {
 		);
 	});
 
+	it("says that a branch has several pull requests, of which nothing more is known", async () => {
+		const line = LINES[5]!;
+		const none = { kind: "unknown", reason: "severalPulls", detail: "" } as const;
+		const several = mapOf([
+			{ ...line, stations: { ...line.stations, pull: none, checks: none, review: none, merged: none } },
+		]);
+		const { page } = await metro(several, { language: "pl" });
+		await waitFor(() => assert.equal(text("[data-metro-line=s6] [class*=state]"), "Kilka PR-ów tej gałęzi"));
+		await page.user.click(button("s6"));
+		const said = (at: string) => text(`[data-metro-fact=${at}] dd`);
+		await waitFor(() => assert.equal(said("pull"), "Nie wiadomo. Kilka PR-ów tej gałęzi, sprawdź w serwisie."));
+		assert.equal(said("merged"), "Nie wiadomo.");
+		assert.ok(document.querySelector("[data-metro-pull]") === null, "none of them is the one to open");
+	});
+
 	it("says that an approval is there, where the pull request is still a draft", async () => {
 		const [line] = LINES as readonly [Line];
 		const pull = line.stations.pull as Extract<Line["stations"]["pull"], { kind: "open" }>;

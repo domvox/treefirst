@@ -88,7 +88,7 @@ const WHY = {
 	noAddress: "metroWhyNoAddress",
 	forgeRefused: "metroWhyRefused",
 	unclear: "metroWhySilent",
-} as const satisfies Record<NotKnown["reason"] | "severalPulls", string>;
+} as const satisfies Record<NotKnown["reason"], string>;
 
 /** A time of day, with its day where that is another one. */
 export function timeOf(at: number, locale: string | undefined): string {
@@ -287,8 +287,12 @@ function Branch({ count: many, at, join }: { readonly count: number; readonly at
 	);
 }
 
-/** The key of a line's one sentence. An open pull request that waits for a review may have its approval already. */
+/**
+ * The key of a line's one sentence. The server's word is not the whole of it: an open pull request that waits for a review
+ * may have its approval already, and with several of them the forge did say something.
+ */
 function wordOf({ says, stations: { pull, review } }: Line) {
+	if (says === "forgeUnknown" && pull.kind === "unknown" && pull.reason === "severalPulls") return "metroSaySeveral";
 	if (says !== "inReview" || review.kind !== "approved") return SAYS[says];
 	return pull.kind === "open" && pull.draft ? "metroSayApprovedDraft" : "metroSayApproved";
 }

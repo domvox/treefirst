@@ -4,14 +4,12 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
-import type { WorktreeId } from "../contract.ts";
-import { addressOf } from "../forge.ts";
+import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { PullRequest } from "../lifecycle-contract.ts";
 import { type Line, STATIONS } from "../metro-contract.ts";
-import { type GitRead, type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
+import { type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
 import { momentOf, type Seen, seenOf } from "../metro-look.ts";
-import type { Review } from "../readiness-contract.ts";
+import { factsOf, forgeOf, gitOf, pullOf, reviewOf } from "./metro-facts.ts";
 import { AT } from "./metro-fixtures.ts";
 
 const [HERE, OTHER] = ["a".repeat(40), "b".repeat(40)];
@@ -31,72 +29,26 @@ type Agent = Pick<LineFacts, "agent" | "settled"> &
 		readonly read?: readonly [git: number, forge: number];
 	};
 
-/** The facts of `each`, whatever its agent does. */
-function factsOf(
-	{ count, uncommitted, pull, stands, checks, review }: Case,
-	{ read = [0, 0], ...agent }: Agent,
-): LineFacts {
+/** The line of `each`, whatever its agent does; the helper's own words but for when all was read. */
+function lineFor({ count, uncommitted, pull, stands, checks, review }: Case, { read = [0, 0], ...agent }: Agent): Line {
 	const [gitAt, forgeAt] = read.map((each) => (AT + each) as EpochMs) as [EpochMs, EpochMs];
 	const at = stands === "same" ? HERE : OTHER;
 	const silent = notKnown("unclear");
-	const said: Review[] =
-		review === "none"
-			? []
-			: [
-					{
-						by: "ania",
-						whose: "other",
-						said: review === "changes" ? "changes" : "approved",
-						commit: review === "other" ? OTHER : at,
-						stale: false,
-					} as Review,
-				];
-	const request: PullRequest | null =
+	const [passed, failed, pending] = checks === "unread" ? [0, 0, 0] : checks;
+	const said = review === "changes" ? "changes" : "approved";
+	const reviews = review === "none" ? [] : [reviewOf(review === "other" ? OTHER : at, { said })];
+	const about =
 		pull === "none"
-			? null
-			: { number: 7, title: "Seven", state: pull, url: "https://git.example.test/7", commit: at, base: "main" };
-	const git: GitRead = {
-		kind: "read",
-		at: gitAt,
-		commit: HERE,
-		uncommitted,
-		base: "c".repeat(40),
-		count,
-		origin: addressOf("https://git.example.test/acme/shop.git")!,
-	};
-	return {
-		session: "s1" as SessionId,
-		name: "One",
-		worktree: "w1" as WorktreeId,
-		branch: "pi/1",
-		worker: true,
-		createdAt: 1,
-		may: true,
-		git,
-		forge: {
-			kind: "read",
-			at: forgeAt,
-			of: git,
-			host: "git.example.test",
-			pulls: request === null ? [] : [request],
-			stands: request === null ? [] : [{ of: at, said: stands }],
-			checks:
-				request === null
-					? null
-					: {
-							of: at,
-							said: checks === "unread" ? silent : { passed: checks[0], failed: checks[1], pending: checks[2] },
-						},
-			reviews: request === null ? null : { of: at, said: checks === "unread" ? silent : said },
-			whole: true,
-		},
-		parted: false,
-		draft: "A draft",
-		asks: [],
-		shared: { kind: "read", with: [], unread: 0 },
-		busy: false,
-		...agent,
-	};
+			? {}
+			: {
+					pull: pullOf(7, "Seven", at, { state: pull }),
+					stands,
+					checks: checks === "unread" ? silent : { passed, failed, pending },
+					reviews: checks === "unread" ? silent : { commit: at, reviews },
+				};
+	const git = gitOf(HERE, { count, uncommitted, at: gitAt });
+	const forge = forgeOf(HERE, { uncommitted, at: forgeAt, ...about });
+	return lineOf(factsOf(1, git, forge, { draft: "A draft", ...agent }));
 }
 
 /** Every case there is of these. */
@@ -166,7 +118,7 @@ describe("A change of what an agent does", () => {
 		const waits = new Set<string>();
 		for (const each of CASES)
 			for (const walk of WALKS) {
-				const lines = walk.map((agent) => lineOf(factsOf(each, agent)));
+				const lines = walk.map((agent) => lineFor(each, agent));
 				played(lines).forEach((moment, step) => {
 					const [before, now] = [lines[step - 1], lines[step]!];
 					if (before === undefined) return;
@@ -202,16 +154,16 @@ describe("A wait over the same facts", () => {
 	const without = (agent: Agent) => ({ ...agent, draft: "" });
 	/** The cases where a draft waits for a person to send it. */
 	const free = CASES.filter((each) => {
-		const kinds = (agent: Agent) => lineOf(factsOf(each, agent)).waits.map(({ kind }) => kind);
+		const kinds = (agent: Agent) => lineFor(each, agent).waits.map(({ kind }) => kind);
 		return kinds(RESTS!).includes("send") && !kinds(without(RESTS!)).includes("send");
 	});
 
 	it("is new where the agent rested before and after, and all of the line was read: a person wrote a draft", () => {
 		assert.ok(free.length > 50, `${free.length} cases`);
 		for (const each of free) {
-			const known = STATIONS.every((at) => lineOf(factsOf(each, RESTS!)).stations[at].kind !== "unknown");
+			const known = STATIONS.every((at) => lineFor(each, RESTS!).stations[at].kind !== "unknown");
 			for (const walk of [[RESTS!], [WORKS!, STOPS!, HALF!, RESTS!], [WORKS!, RESTS!], [STOPS!, RESTS!]]) {
-				const lines = [...walk.map(without), RESTS!, RESTS!].map((agent) => lineOf(factsOf(each, agent)));
+				const lines = [...walk.map(without), RESTS!, RESTS!].map((agent) => lineFor(each, agent));
 				const [shows, stays] = played(lines).slice(-2);
 				assert.equal(shows?.kind, known ? "wait" : undefined, JSON.stringify({ ...each, steps: walk.length }));
 				assert.equal(stays, undefined, "once");
@@ -226,7 +178,7 @@ describe("A wait over the same facts", () => {
 				[without(WORKS!), without(STOPS!), RESTS!],
 				[without(WORKS!), without(HALF!), RESTS!],
 			]) {
-				const lines = walk.map((agent) => lineOf(factsOf(each, agent)));
+				const lines = walk.map((agent) => lineFor(each, agent));
 				assert.deepEqual(
 					played(lines).filter((moment) => moment !== undefined),
 					[],
@@ -255,9 +207,10 @@ describe("A change of what is known", () => {
 	for (const agent of ["working", "idle"] as const)
 		it(`plays at its own station while the agent is ${agent}, wherever the line stands by then`, () => {
 			for (const [name, from, to, played] of steps) {
-				const [before, now] = [from, to].map((each) =>
-					lineOf(factsOf(each, { agent, settled: true, draft: "" })),
-				) as [Line, Line];
+				const [before, now] = [from, to].map((each) => lineFor(each, { agent, settled: true, draft: "" })) as [
+					Line,
+					Line,
+				];
 				const moment = between(before, now);
 				assert.equal(`${moment?.at} ${moment?.kind}`, played, name);
 			}
@@ -267,7 +220,7 @@ describe("A change of what is known", () => {
 		const idle: Agent = { agent: "idle", settled: true };
 		const checked: Case = { ...open, checks: [3, 0, 0] };
 		const [before, now] = [checked, { ...checked, review: "approved" as const }].map((each) =>
-			lineOf(factsOf(each, idle)),
+			lineFor(each, idle),
 		) as [Line, Line];
 		assert.deepEqual(
 			now.waits.map(({ kind }) => kind),
