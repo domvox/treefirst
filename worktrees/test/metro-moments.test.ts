@@ -484,7 +484,7 @@ describe("a reading of the forge", () => {
 		assert.deepEqual([stations.commits, defaultBranch], [{ kind: "some", count: 1 }, "main"]);
 	});
 
-	it("27: keeps a pull request it was told of, whatever lists lack it, until it is asked for and is not there", async () => {
+	it("27: keeps a pull request it was told of, whatever lists lack it, also when it is not there by its number", async () => {
 		for (const [more, kind] of [
 			[{}, "open"],
 			[{ state: "closed", merged_at: "2026-12-27T10:00:00Z" }, "merged"],
@@ -519,7 +519,107 @@ describe("a reading of the forge", () => {
 		await d.read();
 		d.forge.pulls = [];
 		await d.read("now", 20_000);
-		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["notYet", ["send"], 0]);
+		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["unknown", [], 1]);
+	});
+
+	it("27: believes no list that has one closed which was open or merged, and offers to send once it is closed", async () => {
+		const over = { state: "closed", merged_at: "2026-12-27T10:00:00Z" };
+		for (const [more, kind] of [
+			[{}, "open"],
+			[over, "merged"],
+		] as const) {
+			d = await desk();
+			d.drafts[0] = "Ready to send";
+			const [first] = d.forge.pulls;
+			d.before = ({ args }) => {
+				if (!args.includes("/check-runs") || d.forge.listed !== undefined) return;
+				d.forge.pulls = [{ ...first!, ...more }] as unknown as typeof d.forge.pulls;
+				d.forge.listed = [{ ...first!, state: "closed" }];
+			};
+			const said = new Set<string>();
+			d.told = () => {
+				for (const each of d.waits()) said.add(each);
+			};
+			await d.read();
+			for (let i = 0; i < 2; i++) await d.read("now", 20_000);
+			assert.deepEqual([d.line().stations.pull.kind, said.has("send")], [kind, false]);
+			// What was merged is never closed without: that is no answer.
+			d.forge.pulls = [{ ...first!, state: "closed" }];
+			await d.read("now", 20_000);
+			const { waits } = d.line();
+			assert.deepEqual([waits.map((each) => each.kind), d.map().unsure], kind === "open" ? [["send"], 0] : [[], 1]);
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("27: a list that is not as the forge says of one alone may lack others: nothing is ready then", async () => {
+		// Never named before, and closed only on the list.
+		d = await desk();
+		d.drafts[0] = "Ready to send";
+		const [first] = d.forge.pulls;
+		d.forge.listed = [{ ...first!, state: "closed" }];
+		await d.read();
+		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["open", [], 1]);
+		d.forge.listed = undefined;
+		await d.read("now", 20_000);
+		assert.deepEqual([d.waits(), d.map().unsure], [["merge"], 0], "as soon as it is right");
+		// Two are open, and the list has one of them closed.
+		const second = { ...first!, number: 2, head: { ...first!.head, sha: "0".repeat(40) } };
+		d.forge.pulls = [first!, second];
+		await d.read("now", 20_000);
+		d.forge.listed = [first!, { ...second, state: "closed" }];
+		await d.read("now", 20_000);
+		const { pull } = d.line().stations;
+		assert.ok(pull.kind === "unknown" && pull.reason === "severalPulls", JSON.stringify(pull));
+		assert.deepEqual([d.waits(), d.map().unsure], [[], 1]);
+	});
+
+	it("29: one never named before, without its repository, is not known either", async () => {
+		d = await desk();
+		d.drafts[0] = "Ready to send";
+		const [first] = d.forge.pulls;
+		const head = { ...first!.head, repo: { full_name: null } };
+		d.forge.pulls = [{ ...first!, head }] as unknown as typeof d.forge.pulls;
+		await d.read();
+		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["unknown", [], 1]);
+	});
+
+	it("29: takes a pull request without its repository, branch or commit for not known, not for none", async () => {
+		const [REPO, REF, SHA] = [{ repo: { full_name: null } }, { ref: null }, { sha: null }];
+		for (const lacks of [REPO, REF, SHA])
+			for (const isListed of [true, false]) {
+				d = await desk();
+				d.drafts[0] = "Ready to send";
+				await d.read();
+				const [first] = d.forge.pulls;
+				// The list lacks the same, or lacks it whole.
+				d.forge.pulls = [{ ...first!, head: { ...first!.head, ...lacks } }] as unknown as typeof d.forge.pulls;
+				d.forge.listed = isListed
+					? d.forge.pulls.map((each) => ({ ...each, head: { ...each.head, ref: first!.head.ref } }))
+					: [];
+				await d.read("now", 20_000);
+				await d.read("now", 20_000);
+				assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["unknown", [], 1]);
+				await d.close();
+			}
+		d = await desk();
+	});
+
+	it("is made again soon while something waits to be pushed: that it was nothing here says", async () => {
+		d = await desk();
+		await commit(d.rows[0]!.path, "later");
+		await d.read();
+		assert.deepEqual(d.waits(), ["push"]);
+		const { sha } = d.forge.pulls[0]!.head;
+		const head = { ...d.forge.pulls[0]!.head, sha: git(d.rows[0]!.path, "rev-parse", "HEAD") };
+		d.forge.pulls[0] = { ...d.forge.pulls[0]!, head };
+		assert.notEqual(sha, head.sha);
+		await d.read("tick", MIN);
+		assert.deepEqual([d.waits(), d.line().stations.pull.kind], [["merge"], "open"]);
+		const from = d.ran.length;
+		await d.read("tick", MIN);
+		assert.equal(d.since(from, "gh").length, 0, "and then as seldom as ever");
 	});
 
 	it("is of no list one of which can't be read: that may be another one that is open", async () => {

@@ -210,6 +210,8 @@ async function standsTo(
 
 const isSame = (a: PullRequest, b: PullRequest) =>
 	a.number === b.number && a.commit === b.commit && a.state === b.state && a.base === b.base;
+/** Both open, both merged, or both closed without. */
+const isAlike = (a: PullRequest, b: PullRequest) => a.state === b.state || (isOpen(a) && isOpen(b));
 const areSame = (a: readonly PullRequest[], b: readonly PullRequest[]) =>
 	a.length === b.length && a.every((each, i) => isSame(each, b[i]!));
 
@@ -227,10 +229,10 @@ export const saysNothing = (why: NotKnown | Unknown, of: GitRead, at: EpochMs, h
 	};
 };
 
-/** The pull requests each forge had of a branch, by number: that a list lacks one does not undo it. */
-export type Had = Map<string, Set<number>>;
+/** The pull requests each forge named of a branch, by number, each as it was confirmed last. None is ever forgotten. */
+export type Had = Map<string, Map<number, PullRequest>>;
 /** The most of them that are asked for one by one. */
-const LACKING = 5;
+const ASKED = 5;
 
 /** The most merged pull requests of one branch that are held against what is here. */
 const MERGED = 4;
@@ -255,29 +257,63 @@ export async function forgeOf(
 	const looking = onlyRead(openings, (row) => {
 		opening = stampOf(row);
 	});
-	const numbers = had.get(place) ?? new Set();
-	had.set(place, numbers);
+	const known = had.get(place) ?? new Map<number, PullRequest>();
+	had.set(place, known);
 	// One of a list that can't be read may be another one that is open.
-	const strict: Reached = { ...reached, pulls: (of, ctx, words) => reached.pulls(of, ctx, words, true) };
-	/** Every pull request of the branch now. One the forge had before, and a list lacks, is asked for by its number. */
+	const strict: Reached = {
+		...reached,
+		pulls: (of, ctx, words) => reached.pulls(of, ctx, words, true),
+		pull: (number, of, ctx) => reached.pull(number, of, ctx, true),
+	};
+	/** Pull request `number`, which the forge named before, as it says of it alone. That it has none is no answer. */
+	const askedFor = async (number: number): Promise<PullRequest | NotKnown> => {
+		const one = plain(await strict.pull(number, branch, context));
+		if (one !== null && !isKnown(one)) return one;
+		const isUnmerged = known.get(number)?.state === "merged" && one?.state !== "merged";
+		if (one?.number !== number || isUnmerged) return notKnown("unclear", `#${number} is not what it was`);
+		known.set(number, one);
+		return one;
+	};
+	let isBehind = false;
+	/**
+	 * Every pull request of the branch now. A list may be behind: one it lacks, or has otherwise than it was confirmed, is
+	 * asked for by its number, and with none open each that is closed as well, as another one may then be sent. One that
+	 * is not as the list has it says that the list may lack others, too: nothing is whole then.
+	 */
 	const listed = async (): Promise<readonly PullRequest[] | Sent | NotKnown> => {
 		const said = await pullsNow(strict, branch, looking, context);
 		if (said.kind !== "known") return said.kind === "sent" ? said : notKnown(said.reason, said.detail);
-		const all = [...said.value];
-		const lacking = [...numbers].filter((number) => !all.some((each) => each.number === number));
-		if (lacking.length > LACKING) return notKnown("unclear", "the list lacks many pull requests");
-		for (const number of lacking) {
-			const one = plain(await reached.pull(number, branch, context));
-			if (one === null) numbers.delete(number);
-			else if (isKnown(one)) all.push(one);
-			else return one;
+		const all = new Map(said.value.map((each) => [each.number, each]));
+		const confirmed = new Set<number>();
+		const confirm = async (numbers: readonly number[]): Promise<NotKnown | undefined> => {
+			if (numbers.length > ASKED) return notKnown("unclear", "too many pull requests to ask for each");
+			for (const number of numbers) {
+				const one = await askedFor(number);
+				if (!isKnown(one)) return one;
+				const shown = all.get(number);
+				isBehind ||= shown === undefined || !isAlike(shown, one);
+				all.set(number, one);
+				confirmed.add(number);
+			}
+			return undefined;
+		};
+		const isOther = (was: PullRequest) => {
+			const now = all.get(was.number);
+			return now === undefined || !isAlike(now, was);
+		};
+		const others = await confirm([...known.values()].filter(isOther).map(({ number }) => number));
+		if (others !== undefined) return others;
+		if (![...all.values()].some(isOpen)) {
+			const closed = [...all.values()].filter(({ number, state }) => state === "closed" && !confirmed.has(number));
+			const why = await confirm(closed.map(({ number }) => number));
+			if (why !== undefined) return why;
 		}
-		for (const { number } of all) numbers.add(number);
-		return openFirst(all);
+		for (const each of all.values()) known.set(each.number, each);
+		return openFirst([...all.values()]);
 	};
 	const begun = { kind: "read", at, of, host: forge.host } as const;
 	const told = (reading: Omit<ForgeRead, keyof typeof begun>): Said => ({
-		reading: { ...begun, ...reading },
+		reading: { ...begun, ...reading, whole: reading.whole === true && isBehind ? MOVED : reading.whole },
 		place,
 		opening,
 	});
@@ -305,15 +341,15 @@ export async function forgeOf(
 		const why = notKnown(asked.reason, asked.detail);
 		if (isSilence(why)) return unknown(why);
 		// It may be that it is not open any more: the forge is asked for that very one, as a list may be behind.
-		const now = plain(await reached.pull(number, branch, context));
+		const now = await askedFor(number);
 		if (!isKnown(now)) return unknown(now);
-		if (now === null) return unknown(why);
 		const reviews = { of: commit, number, said: why };
 		return told({ pulls: withNow(now), stands, checks: once, reviews, whole: isSame(open, now) ? why : MOVED });
 	}
 	// It comes with its reviews once more: only then is it known to have been one and the same since.
 	const { pull: later, commit: reviewed, reviews: given } = asked.value;
 	const reviews = { of: reviewed, number, said: given };
+	known.set(number, later);
 	if (!isSame(open, later)) return told({ pulls: withNow(later), stands, checks: once, reviews, whole: MOVED });
 	// That all passed, or that there are none, is said of two looks alone that say the same.
 	const isAsked = isKnown(said) && said.failed + said.pending === 0;

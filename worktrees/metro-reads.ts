@@ -40,7 +40,7 @@ import { WorktreeId } from "./contract.ts";
 import { forgeAt, isOpen } from "./forge.ts";
 import { firstLine, MachineLost } from "./git-run.ts";
 import { Jobs } from "./jobs.ts";
-import type { Forge } from "./lifecycle-contract.ts";
+import type { Forge, PullRequest } from "./lifecycle-contract.ts";
 import type { NotKnown } from "./metro-contract.ts";
 import { asksForge, Interrupted, onlyReads } from "./metro-env.ts";
 import {
@@ -155,7 +155,7 @@ type Entry = {
 	goneAt: number;
 	git?: Kept<GitReading>;
 	forge?: Said & { readonly stops: number };
-	/** What pull requests it had, whatever became of a reading. */
+	/** What pull requests the forge named, whatever became of a reading. */
 	readonly had: Had;
 	parted: boolean;
 	/** An opening is there, or an end of one, that the forge's reading does not know of. */
@@ -521,7 +521,11 @@ export class Readings {
 		if (mode === "now") return age > 15 * SECOND;
 		const { pulls } = forge.reading;
 		if ("kind" in pulls) return age > 5 * MINUTE;
-		if (pulls.some(isOpen)) return age > 5 * MINUTE;
+		// What waits to be pushed may be there by now, which nothing here says.
+		const isBefore = ({ commit }: PullRequest) =>
+			forge.reading.stands.some(({ of, said }) => of === commit && said === "ahead");
+		if (pulls.some(isOpen))
+			return age > (pulls.some((each) => isOpen(each) && isBefore(each)) ? 45 * SECOND : 5 * MINUTE);
 		// Merged at this commit it stays so.
 		return (
 			!pulls.some((pull) => pull.state === "merged" && pull.commit === forge.reading.of.commit) && age > 15 * MINUTE

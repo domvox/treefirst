@@ -57,7 +57,7 @@ export class Oracle {
 		return [
 			...moments,
 			// It is all one knows of them from then on.
-			...behind.flatMap(({ at, place, pulls, lacks }) =>
+			...behind.flatMap(({ at, place, pulls, lacks, doubts }) =>
 				this.#between(at, until).map((moment) => {
 					// One it lacks nobody can miss who was not told of it otherwise; else it is as it is.
 					const isTold = (number: number) =>
@@ -65,8 +65,9 @@ export class Oracle {
 							(each) =>
 								each.row === i && each.place === place && each.pull.number === number && each.at <= until,
 						);
-					const missed = lacks.filter(isTold);
-					const shown = [...pulls, ...moment.pulls[place].filter(({ number }) => missed.includes(number))];
+					const missed = [...lacks, ...doubts].filter(isTold);
+					const left = pulls.filter(({ number }) => !missed.includes(number));
+					const shown = [...left, ...moment.pulls[place].filter(({ number }) => missed.includes(number))];
 					const all = moment.pulls.map((each, j) => (j === place ? shown : each)) as unknown as Moment["pulls"];
 					return { ...moment, pulls: all };
 				}),
@@ -188,7 +189,9 @@ export class Oracle {
 		const forgeEnd = forgeAt === null ? now.at : first("forge", forgeAt);
 		if (tree.kind === "read") {
 			this.tally.facts += 4;
-			if (line.defaultBranch !== "main") return `default branch: ${line.defaultBranch}`;
+			// Its name is not known when git could not say it, and then nothing is counted from it, either.
+			const isNamed = line.defaultBranch !== "" || stations.commits.kind !== "unknown";
+			if (isNamed && line.defaultBranch !== "main") return `default branch: ${line.defaultBranch}`;
 			for (const wait of waits)
 				if ("into" in wait && !(stations.pull.kind === "open" && stations.pull.into === wait.into))
 					return `waits: into ${wait.into}, unlike the pull request`;

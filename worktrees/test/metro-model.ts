@@ -104,6 +104,9 @@ export const KINDS: readonly (readonly [string, number])[] = [
 	["lose", 3],
 	["garble", 2],
 	["retarget", 2],
+	["reopen", 2],
+	["contradict", 3],
+	["bare", 2],
 	["close", 5],
 	["merge", 5],
 	["draft", 4],
@@ -150,6 +153,8 @@ export type Behind = {
 	readonly pulls: readonly Pull[];
 	/** Those it lacks, by number. */
 	readonly lacks: readonly number[];
+	/** Those it has closed that are not. */
+	readonly doubts: readonly number[];
 };
 
 export class World {
@@ -160,8 +165,15 @@ export class World {
 	readonly answers: Answer[] = [];
 	readonly forge: { readonly at: number; readonly row: number }[] = [];
 	readonly behind: Behind[] = [];
-	/** What lists show while they are behind, and how many more of them do. `garbled`: the number of one that can't be read. */
-	#lag: { readonly pulls: Moment["pulls"]; readonly garbled?: number; left: number } | undefined;
+	/** For how many more of its answers a forge leaves out the repository each pull request comes from. */
+	#bare = 0;
+	/**
+	 * What lists show while they are behind, and how many more of them do. `garbled`: the number of one that can't be read;
+	 * `closed`: of one they have closed, whatever it is.
+	 */
+	#lag:
+		| { readonly pulls: Moment["pulls"]; readonly garbled?: number; readonly closed?: number; left: number }
+		| undefined;
 	/** When any command was asked. */
 	readonly asked: number[] = [];
 	/** What happened, in words, when asked for. */
@@ -324,6 +336,14 @@ export class World {
 			garble: () => {
 				if (any !== undefined) this.#lag = { pulls, garbled: any.number, left: how % 3 === 0 ? 1 : 50 };
 			},
+			reopen: () => any?.state === "closed" && this.#pull(origin, any.number, { state: "open" }),
+			// Lists have one closed that is not, or was merged; and what says whose it is is left out wherever it is told of.
+			contradict: () => {
+				if (any !== undefined) this.#lag = { pulls, closed: any.number, left: how % 3 === 0 ? 1 : 50 };
+			},
+			bare: () => {
+				this.#bare = how % 3 === 0 ? 1 : 50;
+			},
 			retarget: () => open && this.#pull(origin, open.number, { base: open.base === "main" ? "release" : "main" }),
 			openElsewhere: () => add(tree.commit, { state: "closed", base: "release" }),
 			close: () => open && this.#pull(origin, open.number, { state: "closed" }),
@@ -420,7 +440,7 @@ export class World {
 		}
 		const was = this.moments.length;
 		acts[kind]!();
-		if (this.moments.length > was || ["look", "lag", "lose", "garble"].includes(kind))
+		if (this.moments.length > was || ["look", "lag", "lose", "garble", "contradict", "bare"].includes(kind))
 			this.story?.push(`  ${this.now.at}  * ${kind} of ${of} (${how}): ${this.#words(of)}`);
 	}
 	#fault: { readonly how: (typeof FAULTS)[number]; readonly on: string } | undefined;
@@ -445,6 +465,7 @@ export class World {
 	quiet(): void {
 		this.#left = [];
 		this.#lag = undefined;
+		this.#bare = 0;
 		this.#fault = undefined;
 	}
 
@@ -574,10 +595,13 @@ export class World {
 		const full = { full_name: PLACES[place] };
 		const lag = this.#lag;
 		const isGarbledOne = ({ number, of }: Pull) => number === lag?.garbled && of === row;
+		const isBare = this.#bare > 0;
+		if (isBare && path.startsWith("/pulls")) this.#bare -= 1;
 		const told = (pull: Pull, isListed = false) => {
 			// A list one of which can't be read says nothing of the others, either.
 			const isGarbled = isListed && lag?.garbled !== undefined && lag.pulls[place].some(isGarbledOne);
-			if (!isGarbled) this.answers.push({ at, row, place, pull, isListed });
+			const isDoubted = isListed && lag?.closed === pull.number;
+			if (!isGarbled && !isBare && !isDoubted) this.answers.push({ at, row, place, pull, isListed });
 			return {
 				number: pull.number,
 				title: `Pull ${pull.number}`,
@@ -585,7 +609,7 @@ export class World {
 				draft: pull.draft,
 				html_url: `https://github.com/${PLACES[place]}/pull/${pull.number}`,
 				merged_at: pull.state === "merged" ? "2026-12-27T10:00:00Z" : null,
-				head: { sha: pull.commit, ref: `pi/${pull.of}`, repo: full },
+				head: { sha: pull.commit, ref: `pi/${pull.of}`, repo: isBare ? { full_name: null } : full },
 				base: { ref: pull.base, repo: full },
 				user: { login: AUTHOR },
 			};
@@ -596,15 +620,22 @@ export class World {
 				lag.left -= 1;
 				if (lag.left <= 0) this.#lag = undefined;
 				// Of a review it says nothing.
-				const all = pulls[place].map((pull) => ({
-					pull,
-					its: lag.pulls[place].find((each) => each.number === pull.number),
-				}));
+				const all = pulls[place].map((pull) => {
+					const its = lag.pulls[place].find((each) => each.number === pull.number);
+					return {
+						pull,
+						its: its !== undefined && its.number === lag.closed ? { ...its, state: "closed" as const } : its,
+					};
+				});
 				const behind = all.flatMap(({ pull, its }) =>
 					its === undefined ? [] : [{ ...its, reviews: pull.reviews }],
 				);
 				const lacks = all.flatMap(({ pull, its }) => (its === undefined ? [pull.number] : []));
-				this.behind.push({ at, row, place, pulls: behind, lacks });
+				// One that is over is asked for by itself, if anything named it before or nothing is open.
+				const doubts = all.flatMap(({ pull, its }) =>
+					its?.state === "closed" && pull.state !== "closed" ? [pull.number] : [],
+				);
+				this.behind.push({ at, row, place, pulls: behind, lacks, doubts });
 			}
 			const listed = lag?.pulls[place] ?? pulls[place];
 			const its = listed.filter((each) => `pi/${each.of}` === branch);
@@ -612,7 +643,7 @@ export class World {
 				its.map((each) =>
 					each.number === lag?.garbled
 						? { number: each.number, state: "open", head: { sha: null } }
-						: told(each, true),
+						: told(each.number === lag?.closed ? { ...each, state: "closed" } : each, true),
 				),
 			);
 		}
