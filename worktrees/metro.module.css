@@ -2053,6 +2053,10 @@
 		padding-block-start: 0.25rem;
 	}
 
+	.row[data-join="middle"] .chevron {
+		margin-block-start: 0.25rem;
+	}
+
 	.row[data-join="middle"][data-waits] {
 		--above: 2.25rem;
 	}
