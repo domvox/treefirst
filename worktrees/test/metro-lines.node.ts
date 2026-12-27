@@ -28,5 +28,16 @@ export async function targets(): Promise<Line[]> {
 		at(5, "Scalone z long", { pull: pullOf(5, "Scalone", HERE, { base: long, state: "merged" }) }),
 		at(6, "Scalone z main", { pull: pullOf(6, "Scalone", HERE, { state: "merged" }) }),
 		at(7, "Szkic", { pull: pullOf(7, "Szkic", HERE, { state: "draft" }), checks: PASSED, reviews: APPROVED }),
+		line(8, "Jeden pominięty", "main", { passed: 1, failed: 0, pending: 0, skipped: 1 }),
+	];
+}
+
+/** Three that wait, each into a branch of a very long name, with skipped checks. */
+export async function longTargets(): Promise<Line[]> {
+	const long = `release/${"2026-12-winter-sale-".repeat(10)}hotfixes`;
+	return [
+		line(12345, "Część", long, { passed: 128, failed: 0, pending: 0, skipped: 112 }),
+		line(12346, "Same pominięte", long, { passed: 0, failed: 0, pending: 0, skipped: 112 }),
+		line(12347, "Bez spacji", "x".repeat(300), { passed: 1, failed: 0, pending: 0, skipped: 1 }),
 	];
 }

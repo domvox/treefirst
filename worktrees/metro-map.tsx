@@ -64,6 +64,9 @@ export type MetroBoardProps = Omit<MetroMapProps, "project"> & {
 
 const NO_LINES: readonly Line[] = [];
 
+/** The most signs of a branch's name above the map; the details have all of it. */
+const BRANCH_ROOM = 18;
+
 /** The map `map` as it was told (see the file's head). */
 export function MetroBoard({ map, name, here, whole, onRefresh, pending, error }: MetroBoardProps) {
 	const { t, locale } = useMessages(messages);
@@ -251,7 +254,7 @@ function Notice({
 								<b>
 									<bdi>{line.name}</bdi>
 								</b>
-								<span>{waitWords(t, line, wait)}</span>
+								<span>{waitWords(t, line, wait, BRANCH_ROOM)}</span>
 							</span>
 							<Drawing of="arrow" />
 						</button>
@@ -399,11 +402,11 @@ function Board({ read, numbers, here, open, playing, onOpen, onGo, onClose }: Bo
 
 const SIGNS = ["done", "working", "going", "notYet", "failed", "old", "unknown"] as const;
 
-/** What each sign means; the rare one of checks that are not read only where a line has it. */
+/** What each sign means; the rare ones of checks that are not read, or not all of a verdict, only where a line has them. */
 function Key({ lines }: { readonly lines: readonly Line[] }) {
 	const { t } = useMessages(messages);
-	const some = lines.some((line) => drawnOf(line, "checks") === "notRead" || drawnOf(line, "review") === "notRead");
-	const signs = some ? ([...SIGNS, "notRead"] as const) : SIGNS;
+	const drawn = new Set(lines.flatMap((line) => [drawnOf(line, "checks"), drawnOf(line, "review")]));
+	const signs = [...SIGNS, ...(["partly", "notRead"] as const).filter((each) => drawn.has(each))];
 	return (
 		<ul aria-label={t("metroKey")} className={styles.key}>
 			<li>

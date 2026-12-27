@@ -15,6 +15,8 @@ const pl = (count: number, one: string, few: string, many: string) => {
 	const [tens, last] = [count % 100, count % 10];
 	return `${count} ${count === 1 ? one : last >= 2 && last <= 4 && (tens < 12 || tens > 14) ? few : many}`;
 };
+/** Checks that were skipped or ended without a verdict: the forge's "neutral" is counted with them. */
+const skippedPl = (count: number) => `${pl(count, "pominięty", "pominięte", "pominiętych")} lub bez wyniku`;
 
 export const metroEn = {
 	metroTitle: "Metro",
@@ -36,10 +38,12 @@ export const metroEn = {
 	metroWaitAsks: (text: string) => `Asks for your consent: ${text}`,
 	metroWaitMerge: (number: number, into: string) =>
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved and its checks passed. The next step is yours.`,
+	metroWaitPartly: (number: number, into: string, passed: number, all: number, skipped: number) =>
+		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved, ${passed} of ${all} checks passed, ${skipped} skipped or without a result. The next step is yours.`,
 	metroWaitUnchecked: (number: number, into: string) =>
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved. The forge has no checks of it.`,
 	metroWaitSkipped: (number: number, into: string) =>
-		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved. All of its checks were skipped.`,
+		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved, but all of its checks were skipped or have no result.`,
 	metroWaitSend: (title: string) => `The draft “${title}” waits for you to send it.`,
 	metroWaitPush: (number: number) => `PR #${number} lacks the new commits. Only you can send them.`,
 	metroWaitLook: "It is not known whether the PR was opened. Look on the forge.",
@@ -69,8 +73,10 @@ export const metroEn = {
 	metroOut: (count: number) => `${en(count, "file")} not committed`,
 	metroSayAsked: "Waits for an answer",
 	metroSayMerge: "Approved, tests passed",
+	metroSayPartly: (passed: number, all: number, skipped: number) =>
+		`Approved, tests ${passed} of ${all}, ${skipped} without a result`,
 	metroSayUnchecked: "Approved, no tests",
-	metroSaySkipped: "Approved, tests skipped",
+	metroSaySkipped: "Approved, tests without a result",
 	metroSayInto: (said: string, into: string) => `${said} (into ${into})`,
 	metroSaySend: "PR draft waits to be sent",
 	metroSayPush: "New commits wait to be sent",
@@ -100,7 +106,8 @@ export const metroEn = {
 	metroCapFailed: (count: number) => `${count} failed`,
 	metroCapRunning: "running",
 	metroCapNone: "none",
-	metroCapSkipped: "skipped",
+	metroCapSkipped: "no result",
+	metroCapBeside: (count: number) => `${count} without a result`,
 	metroCapOld: "outdated",
 	metroCapOldReview: "outdated",
 	metroCapApproved: "approved",
@@ -111,6 +118,7 @@ export const metroEn = {
 	// Each mark's words: in the key under the map, and for whoever hears the map.
 	metroMarkYou: "Waits for you",
 	metroMarkDone: "Confirmed",
+	metroMarkPartly: "Some without a result",
 	metroMarkWorking: "At work here",
 	metroMarkGoing: "Running",
 	metroMarkNotYet: "Not yet",
@@ -157,11 +165,11 @@ export const metroEn = {
 	metroFactAhead: "lacks the new commits from here",
 	metroFactOther: "is at another commit than this copy",
 	metroFactNoChecks: "The git server has none of this commit",
-	metroFactAllSkipped: (count: number) => `Nothing was tested: ${count} skipped`,
+	metroFactAllSkipped: (count: number) => `Nothing was tested: ${count} skipped or without a result`,
 	metroFactChecks: (passed: number, all: number) => `${passed} of ${all} passed`,
 	metroFactFailed: (count: number) => `${count} failed`,
 	metroFactPending: (count: number) => `${count} running`,
-	metroFactSkipped: (count: number) => `${count} skipped`,
+	metroFactSkipped: (count: number) => `${count} skipped or without a result`,
 	metroFactNoReview: "No decision yet",
 	metroFactApproved: (by: string) => `Approved by ${by}`,
 	metroFactChanges: (by: string) => `Changes asked for by ${by}`,
@@ -211,10 +219,12 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroWaitAsks: (text) => `Bittet um deine Zustimmung: ${text}`,
 	metroWaitMerge: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung und Tests sind da. Der nächste Schritt liegt bei dir.`,
+	metroWaitPartly: (number, into, passed, all, skipped) =>
+		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da, Tests ${passed} von ${all}, ${skipped} übersprungen oder ohne Ergebnis. Der nächste Schritt liegt bei dir.`,
 	metroWaitUnchecked: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da. Tests hat der Git-Server keine.`,
 	metroWaitSkipped: (number, into) =>
-		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da. Alle Tests wurden übersprungen.`,
+		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da, aber alle Tests sind übersprungen oder ohne Ergebnis.`,
 	metroWaitSend: (title) => `Der Entwurf „${title}“ wartet darauf, dass du ihn sendest.`,
 	metroWaitPush: (number) => `In PR #${number} fehlen die neuen Commits. Nur du kannst sie senden.`,
 	metroWaitLook: "Unklar, ob der PR geöffnet wurde. Sieh auf dem Git-Server nach.",
@@ -242,8 +252,9 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroOut: (count) => `${de(count, "Datei", "Dateien")} nicht committet`,
 	metroSayAsked: "Wartet auf Antwort",
 	metroSayMerge: "Zustimmung und Tests sind da",
+	metroSayPartly: (passed, all, skipped) => `Zustimmung da, Tests ${passed} von ${all}, ${skipped} ohne Ergebnis`,
 	metroSayUnchecked: "Zustimmung da, keine Tests",
-	metroSaySkipped: "Zustimmung da, Tests übersprungen",
+	metroSaySkipped: "Zustimmung da, Tests ohne Ergebnis",
 	metroSayInto: (said, into) => `${said} (in ${into})`,
 	metroSaySend: "PR-Entwurf wartet aufs Senden",
 	metroSayPush: "Neue Commits warten aufs Senden",
@@ -272,7 +283,8 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroCapFailed: (count) => `${count} Fehler`,
 	metroCapRunning: "laufen",
 	metroCapNone: "keine",
-	metroCapSkipped: "überspr.",
+	metroCapSkipped: "ungetestet",
+	metroCapBeside: (count) => `${count} ohne Ergebnis`,
 	metroCapOld: "veraltet",
 	metroCapOldReview: "veraltet",
 	metroCapApproved: "ja",
@@ -282,6 +294,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroCapInto: (into) => `in ${into}`,
 	metroMarkYou: "Wartet auf dich",
 	metroMarkDone: "Bestätigt",
+	metroMarkPartly: "Teils ohne Ergebnis",
 	metroMarkWorking: "Arbeitet hier",
 	metroMarkGoing: "Läuft",
 	metroMarkNotYet: "Noch nicht",
@@ -326,11 +339,11 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroFactAhead: "die neuen Commits von hier fehlen darin",
 	metroFactOther: "steht bei einem anderen Commit als diese Kopie",
 	metroFactNoChecks: "Der Git-Server hat keine für diesen Commit",
-	metroFactAllSkipped: (count) => `Nichts wurde getestet: ${count} übersprungen`,
+	metroFactAllSkipped: (count) => `Nichts wurde getestet: ${count} übersprungen oder ohne Ergebnis`,
 	metroFactChecks: (passed, all) => `${passed} von ${all} bestanden`,
 	metroFactFailed: (count) => `${count} fehlgeschlagen`,
 	metroFactPending: (count) => `${count} ${count === 1 ? "läuft" : "laufen"}`,
-	metroFactSkipped: (count) => `${count} übersprungen`,
+	metroFactSkipped: (count) => `${count} übersprungen oder ohne Ergebnis`,
 	metroFactNoReview: "Noch keine Entscheidung",
 	metroFactApproved: (by) => `Zustimmung von ${by}`,
 	metroFactChanges: (by) => `Änderungen verlangt von ${by}`,
@@ -381,10 +394,12 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroWaitAsks: (text) => `Prosi o Twoją zgodę: ${text}`,
 	metroWaitMerge: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda i testy są. Teraz Twoja decyzja.`,
+	metroWaitPartly: (number, into, passed, all, skipped) =>
+		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, testy ${passed} z ${all}, ${skippedPl(skipped)}. Teraz Twoja decyzja.`,
 	metroWaitUnchecked: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, testów nie ma. Teraz Twoja decyzja.`,
 	metroWaitSkipped: (number, into) =>
-		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, wszystkie testy pominięto. Teraz Twoja decyzja.`,
+		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, ale wszystkie testy są pominięte lub bez wyniku. Teraz Twoja decyzja.`,
 	metroWaitSend: (title) => `Szkic „${title}” czeka, aż go wyślesz.`,
 	metroWaitPush: (number) => `W PR #${number} brakuje nowych commitów. Tylko Ty możesz je wysłać.`,
 	metroWaitLook: "Nie wiadomo, czy PR powstał. Sprawdź na serwerze.",
@@ -412,8 +427,9 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroOut: (count) => `${pl(count, "plik", "pliki", "plików")} poza commitem`,
 	metroSayAsked: "Czeka na odpowiedź",
 	metroSayMerge: "Zgoda i testy są",
+	metroSayPartly: (passed, all, skipped) => `Zgoda jest, testy ${passed} z ${all}, ${skipped} bez wyniku`,
 	metroSayUnchecked: "Zgoda jest, testów nie ma",
-	metroSaySkipped: "Zgoda jest, testy pominięto",
+	metroSaySkipped: "Zgoda jest, testy bez wyniku",
 	metroSayInto: (said, into) => `${said} (do ${into})`,
 	metroSaySend: "Szkic PR czeka na wysłanie",
 	metroSayPush: "Nowe commity czekają na wysłanie",
@@ -442,7 +458,8 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroCapFailed: (count) => pl(count, "błąd", "błędy", "błędów"),
 	metroCapRunning: "trwają",
 	metroCapNone: "brak",
-	metroCapSkipped: "pominięte",
+	metroCapSkipped: "bez wyniku",
+	metroCapBeside: (count) => `${count} bez wyniku`,
 	metroCapOld: "nieaktualne",
 	metroCapOldReview: "nieaktualna",
 	metroCapApproved: "zgoda",
@@ -452,6 +469,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroCapInto: (into) => `z ${into}`,
 	metroMarkYou: "Czeka na Ciebie",
 	metroMarkDone: "Potwierdzone",
+	metroMarkPartly: "Część bez wyniku",
 	metroMarkWorking: "Tu pracuje",
 	metroMarkGoing: "Trwa",
 	metroMarkNotYet: "Jeszcze nie",
@@ -496,11 +514,11 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroFactAhead: "brakuje w nim nowych commitów stąd",
 	metroFactOther: "dotyczy innego commita niż ta kopia",
 	metroFactNoChecks: "Serwer nie ma testów tego commita",
-	metroFactAllSkipped: (count) => `Nic nie sprawdzono: ${pl(count, "pominięty", "pominięte", "pominiętych")}`,
+	metroFactAllSkipped: (count) => `Nic nie sprawdzono: ${skippedPl(count)}`,
 	metroFactChecks: (passed, all) => `Przeszło ${passed} z ${all}`,
 	metroFactFailed: (count) => (count === 1 ? "1 nie przeszedł" : `${count} nie przeszło`),
 	metroFactPending: (count) => pl(count, "trwa", "trwają", "trwa"),
-	metroFactSkipped: (count) => pl(count, "pominięty", "pominięte", "pominiętych"),
+	metroFactSkipped: (count) => skippedPl(count),
 	metroFactNoReview: "Jeszcze bez decyzji",
 	metroFactApproved: (by) => `Zgoda: ${by}`,
 	metroFactChanges: (by) => `Do poprawy: ${by}`,

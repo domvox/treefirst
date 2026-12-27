@@ -161,10 +161,13 @@ function Branch({ count: many, at, join }: { readonly count: number; readonly at
 	);
 }
 
+/** The most signs of a branch's name beside a line's own; the details have all of it. */
+const BRANCH_ROOM = 40;
+
 /** What a line's agents do now, and beside it what else is worth a word. */
 export function State({ line, whole = false }: { readonly line: Line; readonly whole?: boolean }) {
 	const { t } = useTexts();
-	const says = sentenceOf(t, line);
+	const says = sentenceOf(t, line, whole ? undefined : BRANCH_ROOM);
 	const out = line.tree.kind === "read" && line.tree.uncommitted > 0 ? t("metroOut", line.tree.uncommitted) : "";
 	if (line.agent !== "working") return <span className={styles.state}>{says}</span>;
 	const more = whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
@@ -214,7 +217,7 @@ export function LineRow(props: LineRowProps) {
 	const spoken = STATIONS.map((at) => {
 		const caption = `${captionOf(t, line, at)}${besideOf(t, line, at)}`;
 		const drawn = drawnOf(line, at);
-		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[drawn === "notRead" ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
+		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[line.marks[at] === line.under[at] ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
 	});
 	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : sentenceOf(t, line)];
 	return (

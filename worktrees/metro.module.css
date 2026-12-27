@@ -362,6 +362,11 @@
 	-webkit-line-clamp: 3;
 }
 
+/* The page's own words, and short: how many checks were skipped is never cut off. */
+.ticket:is([data-metro-wait="merge"], [data-metro-wait="unchecked"]) span > span {
+	-webkit-line-clamp: none;
+}
+
 .quiet {
 	--sign: 1.5rem;
 	display: flex;
@@ -626,7 +631,9 @@
 }
 
 .state {
+	min-inline-size: 0;
 	color: var(--muted);
+	overflow-wrap: anywhere;
 	font-size: 0.84375rem;
 	line-height: 1.35;
 }
@@ -783,6 +790,14 @@
 	border: 0;
 	background: var(--route);
 	color: light-dark(white, var(--night));
+}
+
+/* Half of it: what passed is there, and some of it has no verdict. */
+.node[data-sign="partly"] {
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border-width: 0.1875rem;
+	background: linear-gradient(90deg, var(--route) 50%, var(--surface) 50%);
 }
 
 .node:is([data-sign="failed"], [data-sign="going"], [data-sign="unknown"], [data-sign="old"]) {
@@ -1193,7 +1208,14 @@
 	font-size: 0.6875rem;
 }
 
-.key .node:is([data-sign="working"], [data-sign="failed"], [data-sign="going"], [data-sign="unknown"]) {
+.key
+	.node:is(
+		[data-sign="partly"],
+		[data-sign="working"],
+		[data-sign="failed"],
+		[data-sign="going"],
+		[data-sign="unknown"]
+	) {
 	border-width: 2px;
 }
 
@@ -1433,7 +1455,14 @@
 	font-size: 0.75rem;
 }
 
-.fact .node:is([data-sign="working"], [data-sign="failed"], [data-sign="going"], [data-sign="unknown"]) {
+.fact
+	.node:is(
+		[data-sign="partly"],
+		[data-sign="working"],
+		[data-sign="failed"],
+		[data-sign="going"],
+		[data-sign="unknown"]
+	) {
 	border-width: 2px;
 }
 
@@ -1696,6 +1725,15 @@
 		font-size: 0.78125rem;
 	}
 
+	/* Clear of the words of the stations beside it. */
+	.beside {
+		display: none;
+	}
+
+	.stop[data-at="merged"] .caption {
+		max-inline-size: 5.5rem;
+	}
+
 	.identity {
 		gap: 0.625rem;
 	}
@@ -1713,8 +1751,7 @@
 
 /* A word that is wider than its station: there the sign says it, which the key names. */
 @container metro (inline-size < 45rem) {
-	.caption[data-long],
-	.beside {
+	.caption[data-long] {
 		display: none;
 	}
 

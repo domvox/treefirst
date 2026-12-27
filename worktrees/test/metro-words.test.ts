@@ -4,8 +4,10 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { messages } from "../messages.ts";
 import { type Line, STATIONS, type Wait } from "../metro-contract.ts";
 import { type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
+import { drawnOf } from "../metro-look.ts";
 import { metroEn, metroPl } from "../metro-messages.ts";
 import { besideOf, captionOf, MARK_WORDS, saidOf, sentenceOf, type T, WHY, waitWords } from "../metro-words.ts";
 import { factsOf, forgeOf, gitOf, pullOf, type Reads, reviewOf, type Says } from "./metro-facts.ts";
@@ -179,16 +181,64 @@ describe("Metro's words of a line", () => {
 			besideOf(pl, each, "checks"),
 			saidOf(pl, each, "checks").text,
 		];
-		assert.deepEqual(about(of(PARTLY)), ["done", "3/3", ", 1 pominięty", "Przeszło 3 z 3 · 1 pominięty"]);
+		assert.deepEqual(about(of(PARTLY)), [
+			"done",
+			"3/4",
+			", 1 bez wyniku",
+			"Przeszło 3 z 4 · 1 pominięty lub bez wyniku",
+		]);
 		assert.deepEqual(about(of(PASSED)), ["done", "3/3", "", "Przeszło 3 z 3"]);
 		const none = of(SKIPPED);
-		assert.deepEqual(about(none), ["notYet", "pominięte", "", "Nic nie sprawdzono: 2 pominięte"]);
-		assert.equal(sentenceOf(pl, none), "Zgoda jest, testy pominięto");
+		assert.deepEqual(about(none), ["notYet", "bez wyniku", "", "Nic nie sprawdzono: 2 pominięte lub bez wyniku"]);
+		assert.equal(sentenceOf(pl, none), "Zgoda jest, testy bez wyniku");
 		assert.deepEqual(
 			none.waits.map((wait) => waitWords(pl, none, wait)),
-			["PR #18: zgoda jest, wszystkie testy pominięto. Teraz Twoja decyzja."],
+			["PR #18: zgoda jest, ale wszystkie testy są pominięte lub bez wyniku. Teraz Twoja decyzja."],
 		);
 		assert.equal(sentenceOf(pl, of(NONE)), "Zgoda jest, testów nie ma");
+	});
+
+	it("say it in every language wherever a check was skipped, and never that all passed", () => {
+		const de = messages.translations.find(({ locale }) => locale === "de")!.messages;
+		const one = { passed: 1, failed: 0, pending: 0, skipped: 1 };
+		const of = (into: string) => line({ pull: pull(into), checks: one, reviews: approved });
+		const about = (words: object, each: Line) => {
+			const t = speak(words as Words);
+			return [sentenceOf(t, each), waitWords(t, each, each.waits[0]!), captionOf(t, each, "checks")];
+		};
+		assert.deepEqual(about(metroPl.messages, of("main")), [
+			"Zgoda jest, testy 1 z 2, 1 bez wyniku",
+			"PR #18: zgoda jest, testy 1 z 2, 1 pominięty lub bez wyniku. Teraz Twoja decyzja.",
+			"1/2",
+		]);
+		assert.deepEqual(about(metroPl.messages, of("release")).slice(0, 2), [
+			"Zgoda jest, testy 1 z 2, 1 bez wyniku (do release)",
+			"PR #18 do release: zgoda jest, testy 1 z 2, 1 pominięty lub bez wyniku. Teraz Twoja decyzja.",
+		]);
+		assert.deepEqual(about(metroEn, of("main")), [
+			"Approved, tests 1 of 2, 1 without a result",
+			"PR #18 is approved, 1 of 2 checks passed, 1 skipped or without a result. The next step is yours.",
+			"1/2",
+		]);
+		assert.deepEqual(about(de, of("main")), [
+			"Zustimmung da, Tests 1 von 2, 1 ohne Ergebnis",
+			"PR #18: Zustimmung ist da, Tests 1 von 2, 1 übersprungen oder ohne Ergebnis. Der nächste Schritt liegt bei dir.",
+			"1/2",
+		]);
+		// Of every line there is: with a check skipped, no word is one of those for all that passed, nor is its sign.
+		let some = 0;
+		for (const each of lines()) {
+			const { checks } = each.stations;
+			if (!("skipped" in checks) || checks.skipped === 0) continue;
+			some += 1;
+			const said = new Set<string>();
+			const { captions } = allOf(speak(metroEn as Words, said), each);
+			assert.ok(!said.has("metroSayMerge") && !said.has("metroWaitMerge"), JSON.stringify(checks));
+			const [, passed, all] = /^(\d+)\/(\d+)/.exec(captions[STATIONS.indexOf("checks")]!) ?? [];
+			assert.ok(passed === undefined || passed !== all, captions.join());
+			assert.notEqual(drawnOf(each, "checks"), "done");
+		}
+		assert.ok(some > 1000, `${some} lines`);
 	});
 
 	it("say of an approved draft that it is both", () => {

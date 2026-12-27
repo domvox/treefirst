@@ -62,17 +62,26 @@ export function elsewhere(line: Line, stretch: readonly Line[], shown: Numbers):
 	);
 }
 
+/** How many of `line`'s checks passed, of how many, where none failed but `skipped` of them have no verdict. */
+export function partlyOf({ stations: { checks } }: Line) {
+	if (checks.kind !== "passed" || checks.skipped === 0) return undefined;
+	const { passed, skipped } = checks;
+	return { passed, skipped, all: passed + skipped };
+}
+
 /**
  * How a station is drawn and named: as the server marks it under all that waits, which has a branch and a sign of its own;
  * but `notRead` where the pull request is merged or closed. Checks and reviews are read of an open one only, so of another
- * "not yet" would say more than is known.
+ * "not yet" would say more than is known. And `partly` where checks passed but not all of them ran to a verdict: that is no
+ * plain tick.
  */
-export type Drawn = Mark | "notRead";
+export type Drawn = Mark | "notRead" | "partly";
 export function drawnOf(line: Line, at: StationName): Drawn {
 	const { kind } = line.stations.pull;
 	const over = kind === "merged" || kind === "closed";
 	const read = at !== "checks" && at !== "review";
-	return over && !read && line.stations[at].kind === "notYet" ? "notRead" : line.under[at];
+	if (over && !read && line.stations[at].kind === "notYet") return "notRead";
+	return at === "checks" && line.under[at] === "done" && partlyOf(line) !== undefined ? "partly" : line.under[at];
 }
 
 /** Whether something is there at `at`, so a branch can leave from it. */
