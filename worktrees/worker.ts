@@ -18,7 +18,17 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { PlaceKind, TOOL_SWITCHES, WorktreesToolsKind } from "./contract.ts";
 import { draftTool } from "./draft-tool.ts";
-import { type Gated, gate, heldNow, type Nearest, nearestOf, neededBy, reviewerOf, reviewingNow } from "./gate.ts";
+import {
+	askHeld,
+	type Gated,
+	gate,
+	heldNow,
+	type Nearest,
+	nearestOf,
+	neededBy,
+	reviewerOf,
+	reviewingNow,
+} from "./gate.ts";
 import { DRAFT_SWITCHES, DraftToolsKind } from "./lifecycle-contract.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { REVIEWS_DESCRIPTION, REVIEWS_INSTRUCTIONS, reviewTools } from "./review-tools.ts";
@@ -96,11 +106,16 @@ export default defineFacet((host, self) => {
 		const { session } = own.registry(WorkerRuntime).value;
 		const harness = own.registry(SessionHarness);
 		const nearest = own.writable<Nearest | undefined>(undefined);
+		const reviewer = reviewerOf(askHeld(session));
+		// Asked as the session opens, so that its first call waits for nothing; what fails is asked again by that call.
+		own.onLive((ctx) => {
+			void reviewer(withChordHost(own.registry(WorkerRuntime).value.host, ctx)).catch(() => undefined);
+		});
 		const gated: Gated = {
 			session,
 			harness: () => harness.value,
 			needed: neededBy(nearest),
-			reviewer: reviewerOf(session),
+			reviewer,
 		};
 		installed = gated;
 		const hooks = [gate(gated)];

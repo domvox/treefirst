@@ -15,7 +15,14 @@
 // Whatever goes wrong here blocks (Durable blocks a call whose hook throws, too). It is no sandbox: a command that
 // passed may still name any path (`README.md`, "What this does not protect from").
 
-import { type Context, type JsonValue, type SessionId, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	awaitWithContext,
+	type Context,
+	type JsonValue,
+	type SessionId,
+	until,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import {
 	type ConversationKey,
 	conversationId,
@@ -80,17 +87,29 @@ export type Gated = {
 /** What the session's reviewer role is: `null`, it has none. `anew`: asked of the server now, whatever was known. */
 export type Reviewer = (context: Context, anew?: boolean) => Promise<Held | null>;
 
+/** How long a call waits to hear whether its session is a reviewer (a cold server, a reload) before it is blocked. */
+const REVIEWER_MS = 15_000;
+
+/** What the server says now of session `session` as a reviewer. */
+export const askHeld =
+	(session: SessionId) =>
+	(context: Context): Promise<Held | null> =>
+		chord(async (ctx) => (await ctx.get(SessionReviews, { session })).held({}, ctx), context);
+
 /**
- * Asks the server whether session `session` is a reviewer. That it is none is kept, so any other session asks once: a
- * reviewer is told nothing before the server had its gate ask anew (`reviewingNow`). That it is one is asked each time,
- * as its review ends. The store keeps which sessions were ever made as reviewers, so one whose orchestrator was removed
- * is one still, and over; should it be known no more, it is so here all the same.
+ * Whether a session is a reviewer, asked with `ask`, `waitMs` at most: rejects when that isn't known by then, and asks anew
+ * the next time. That it is none is kept, so any other session waits for it once, and not at all where it was asked as the
+ * session opened (`worker.ts`): a reviewer is told nothing before the server had its gate ask anew (`reviewingNow`). That
+ * it is one is asked each time, as its review ends. The store keeps which sessions were ever made as reviewers, so one whose
+ * orchestrator was removed is one still, and over; should it be known no more, it is so here all the same.
  */
-export function reviewerOf(session: SessionId): Reviewer {
+export function reviewerOf(ask: (context: Context) => Promise<Held | null>, waitMs = REVIEWER_MS): Reviewer {
 	let known: Held | null | undefined;
 	return async (context, anew = false) => {
 		if (known === null && !anew) return null;
-		const held = await chord(async (ctx) => (await ctx.get(SessionReviews, { session })).held({}, ctx), context);
+		const bound = withAbortSignal(AbortSignal.timeout(waitMs), context);
+		// Bound here, too: whoever is asked may not heed it.
+		const held = await awaitWithContext(ask(bound), bound);
 		known = held ?? (known ? { ...known, over: true } : null);
 		return known;
 	};
@@ -103,7 +122,17 @@ type Arguments = { readonly [name: string]: JsonValue };
 export function gate(gated: Gated): HookRegistration {
 	return hook(ToolTask, {
 		beforeTool: async (call, api, context) => {
-			const held = await gated.reviewer(context);
+			let held: Held | null;
+			try {
+				held = await gated.reviewer(context);
+			} catch {
+				context.abortSignal?.throwIfAborted();
+				return {
+					block:
+						"worktrees: nothing was run: whether this session is a reviewer, which only reads, can't be told now. " +
+						"Try it again in a moment.",
+				};
+			}
 			if (held !== null) return reviewing(gated, held, call.name, call.arguments as Arguments, api, context);
 			if (FREE.has(call.name)) return undefined;
 			const needed = await gated.needed(context);
