@@ -8,3 +8,6 @@ const worktreesWeb = plugin("domko.worktrees");
 
 /** The Worktree pane, a side entry of `SessionParts`: the session's worktree, and making or attaching one. */
 export const WorktreePane = worktreesWeb.sidePart<undefined>("worktree");
+
+/** Metro, a side entry of `SessionParts`: every line of the place the session is in, on one map. */
+export const MetroPane = worktreesWeb.sidePart<undefined>("metro");
