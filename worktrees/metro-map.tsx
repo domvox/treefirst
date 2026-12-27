@@ -10,9 +10,9 @@ import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useMemo, us
 import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
 import { type Line, type MetroRead, type MetroMap as MetroSaid, STATIONS } from "./metro-contract.ts";
-import { Badge, Bang, Drawing, LineDetails, LineRow, Sign, timeOf } from "./metro-line.tsx";
+import { Badge, Bang, Drawing, LineDetails, LineRow, Sign, timeOf, WaitText } from "./metro-line.tsx";
 import { drawnOf, elsewhere, type Numbers, numbered, sharedWith, stretches, waitKey } from "./metro-look.ts";
-import { MARK_WORDS, STATION_NAMES, waitWords } from "./metro-words.ts";
+import { MARK_WORDS, type Rooms, STATION_NAMES } from "./metro-words.ts";
 import { useMetro, useMoments, useStill } from "./use-metro.ts";
 
 /** How many waits the band names before it is opened: it must not push the map away. */
@@ -64,8 +64,8 @@ export type MetroBoardProps = Omit<MetroMapProps, "project"> & {
 
 const NO_LINES: readonly Line[] = [];
 
-/** The most signs of a branch's name above the map; the details have all of it. */
-const BRANCH_ROOM = 18;
+/** The most signs of a branch's name above the map, and of what an agent wrote; the details have all of it. */
+const ROOMS: Rooms = { branch: 18, quote: 90 };
 
 /** The map `map` as it was told (see the file's head). */
 export function MetroBoard({ map, name, here, whole, onRefresh, pending, error }: MetroBoardProps) {
@@ -254,7 +254,7 @@ function Notice({
 								<b>
 									<bdi>{line.name}</bdi>
 								</b>
-								<span>{waitWords(t, line, wait, BRANCH_ROOM)}</span>
+								<WaitText line={line} rooms={ROOMS} wait={wait} />
 							</span>
 							<Drawing of="arrow" />
 						</button>

@@ -284,6 +284,8 @@ export async function forgeOf(
 		const said = await pullsNow(strict, branch, looking, context);
 		if (said.kind !== "known") return said.kind === "sent" ? said : notKnown(said.reason, said.detail);
 		const all = new Map(said.value.map((each) => [each.number, each]));
+		// Named is named, whatever becomes of asking for the others; what was confirmed before stays.
+		for (const each of said.value) if (!known.has(each.number)) known.set(each.number, each);
 		const confirmed = new Set<number>();
 		const confirm = async (numbers: readonly number[]): Promise<NotKnown | undefined> => {
 			if (numbers.length > ASKED) return notKnown("unclear", "too many pull requests to ask for each");

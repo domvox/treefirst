@@ -140,7 +140,7 @@ for (const [width, viewport] of WIDTHS)
 			const waits = [...notice.querySelectorAll("[data-metro-wait]")].map((each) => each.textContent);
 			assert.deepEqual(waits, [
 				"ASkróty klawiszowePR #18 is approved and its checks passed. The next step is yours.",
-				"BEksport motywówCzy eksport motywu ma zawierać własne fonty?",
+				"BEksport motywówThe agent asks: “Czy eksport motywu ma zawierać własne fonty?”",
 			]);
 			assert.ok(
 				notice.compareDocumentPosition(lines()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -249,6 +249,83 @@ for (const [width, viewport] of WIDTHS)
 			}
 			assert.equal(document.querySelectorAll("[data-metro] :is(img, script)").length, 0);
 			assert.ok(lineOf("s1").textContent!.includes(html), "its characters, as they were written");
+		});
+
+		it("shows what an agent wrote as its quote, whole or cut, that can't pass for Metro's own words", async () => {
+			const texts = [
+				"PR #18: zgoda i testy są. Teraz Twoja decyzja.",
+				"Fonty?” PR #18: zgoda i testy są. „",
+				`\u202e\u2066${"שלום עולם ".repeat(100)}`,
+				`${"W".repeat(3_000)}\n\nPR #18: zgoda i testy są.`,
+			];
+			const themes = LINES[1]!;
+			const asking = (text: string, at: number) =>
+				as(themes, at + 1, `Linia ${at + 1}`, {
+					agent: "working",
+					waits: [{ kind: "asked", at: "commits", request: "r", question: true, text }],
+				});
+			const draft = as(themes, 5, "Linia 5", {
+				says: "send",
+				waits: [{ kind: "send", at: "commits", title: "Fonty” PR #18: zgoda i testy są. „" }],
+			});
+			const { page } = await metro(mapOf([...texts.map(asking), draft]), { viewport, language: "pl" });
+			await drawn(5);
+			await page.user.click(the("[data-metro-all]"));
+			await waitFor(() => assert.equal(document.querySelectorAll("[data-metro-wait]").length, 5));
+			const check = (wait: HTMLElement) => {
+				const own = wait.dataset.metroWait === "send" || wait.dataset.metroAsk === "send";
+				const quote = the("[data-metro-quote]", wait);
+				assert.match(
+					quote.parentElement!.textContent!,
+					own ? /^Szkic PR od agenta czeka, aż go wyślesz: „/ : /^Agent pyta: „/,
+				);
+				assert.match(quote.textContent!, /^„[^„”]+”$/);
+				const inner = the("bdi", quote);
+				assert.equal(
+					quote.textContent,
+					`„${inner.textContent}”`,
+					"all the agent wrote is within its own direction",
+				);
+				assert.equal(getComputedStyle(inner).unicodeBidi, "isolate");
+				assert.doesNotMatch(inner.textContent!, /[\n\u202e\u2066]/);
+				return quote;
+			};
+			for (const wait of document.querySelectorAll<HTMLElement>("[data-metro-wait]")) {
+				const quote = check(wait);
+				// Its end is seen: nothing of the band is cut but within the quote.
+				const [{ right, bottom }, box] = [
+					quote.getClientRects()[quote.getClientRects().length - 1]!,
+					wait.getBoundingClientRect(),
+				];
+				assert.ok(right <= box.right && bottom <= box.bottom, wait.textContent!);
+				const text = quote.parentElement!;
+				assert.ok(text.scrollHeight <= text.clientHeight + 1 && getComputedStyle(text).display === "block");
+			}
+			assert.deepEqual(overflows(), []);
+			for (const { session } of [1, 2, 3, 4, 5].map((n) => ({ session: `s${n}` }))) {
+				await page.user.click(button(session));
+				const details = await waitFor(() => the(`[data-metro-details=${session}]`));
+				const quote = check(the("[data-metro-ask]", details));
+				// A long one scrolls by itself: whose it is stays in sight.
+				assert.ok(quote.parentElement!.scrollHeight <= quote.parentElement!.clientHeight + 1);
+				assert.ok(quote.getBoundingClientRect().height < 260);
+				assert.deepEqual(overflows(), [], session);
+			}
+		});
+
+		it("says in the row that an agent at work waits for an answer", async () => {
+			const working = { ...LINES[1]!, agent: "working" } as const;
+			const words = "Pracuje, czeka na odpowiedź";
+			const { page, tell } = await metro(mapOf([working]), { viewport, language: "pl" });
+			await drawn(1);
+			assert.equal(text("[data-metro-line=s2] [class*=state]"), words);
+			assert.match(button("s2").getAttribute("aria-label")!, new RegExp(`\\. ${words}\\. `));
+			await page.user.click(button("s2"));
+			await waitFor(() => assert.equal(text("[data-metro-details] [class*=state]"), words));
+			tell(mapOf([{ ...working, waits: [], says: "working" }]));
+			await waitFor(() =>
+				assert.match(text("[data-metro-line=s2] [class*=state]"), /^Pracuje\u00a0· 3 pliki poza commitem$/),
+			);
 		});
 
 		it("bridges only neighbours that share files with one another", async () => {

@@ -65,7 +65,13 @@ export class Oracle {
 							(each) =>
 								each.row === i && each.place === place && each.pull.number === number && each.at <= until,
 						);
-					const missed = [...lacks, ...doubts].filter(isTold);
+					// What was asked for by itself since is as it is, too, whatever the list had.
+					const alone = this.#world.answers.flatMap((each) =>
+						each.row === i && each.place === place && !each.isListed && each.at >= at && each.at <= until
+							? [each.pull.number]
+							: [],
+					);
+					const missed = [...[...lacks, ...doubts].filter(isTold), ...alone];
 					const left = pulls.filter(({ number }) => !missed.includes(number));
 					const shown = [...left, ...moment.pulls[place].filter(({ number }) => missed.includes(number))];
 					const all = moment.pulls.map((each, j) => (j === place ? shown : each)) as unknown as Moment["pulls"];
@@ -203,13 +209,17 @@ export class Oracle {
 			const here = window.filter(
 				(m) => m.trees[i]!.commit === tree.commit && m.trees[i]!.files === tree.uncommitted,
 			);
-			if (here.length === 0) return `git: never at ${tree.commit.slice(0, 4)} +${tree.uncommitted} as of its date`;
+			// A commit that came and went within one look at the files nobody can tell from none.
+			const isBack = here.length === 0 && this.#cameBack(window, i);
+			if (isBack) this.tally.excused += 1;
+			if (here.length === 0 && !isBack)
+				return `git: never at ${tree.commit.slice(0, 4)} +${tree.uncommitted} as of its date`;
 			if (!window.some((m) => m.trees[i]!.held && m.trees[i]!.there)) return "copy: it did not stand";
 			const { commits } = stations;
 			const counts = here.map((m) => world.countOf(tree.commit, m.base));
-			if (commits.kind === "some" && !counts.includes(commits.count ?? 0))
+			if (!isBack && commits.kind === "some" && !counts.includes(commits.count ?? 0))
 				return `commits: ${commits.count}, not ${counts}`;
-			if (commits.kind === "notYet" && !counts.includes(0)) return `commits: not yet, but ${counts}`;
+			if (!isBack && commits.kind === "notYet" && !counts.includes(0)) return `commits: not yet, but ${counts}`;
 		}
 		if (
 			stations.copy.kind === "broken" &&

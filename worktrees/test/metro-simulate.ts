@@ -48,6 +48,7 @@ const NEAR = [
 	"contradict",
 	"reopen",
 	"bare",
+	"lapse",
 ];
 const LATER = [0, 4_000, 7_000, 20_000, 61_000, 180_000, 360_000, 700_000, 1_000_000];
 

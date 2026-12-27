@@ -8,12 +8,14 @@ import { useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
-import { type Line, type Shared, STATIONS, type StationName } from "./metro-contract.ts";
+import { type Line, type Shared, STATIONS, type StationName, type Wait } from "./metro-contract.ts";
 import { branches, COLORS, type Drawn, drawnOf, filesOf, letterOf, type Numbers, waitKey } from "./metro-look.ts";
+import { plain } from "./metro-quote.ts";
 import {
 	besideOf,
 	captionOf,
 	MARK_WORDS,
+	type Rooms,
 	STATION_NAMES,
 	saidOf,
 	sentenceOf,
@@ -170,12 +172,13 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 	const says = sentenceOf(t, line, whole ? undefined : BRANCH_ROOM);
 	const out = line.tree.kind === "read" && line.tree.uncommitted > 0 ? t("metroOut", line.tree.uncommitted) : "";
 	if (line.agent !== "working") return <span className={styles.state}>{says}</span>;
-	const more = whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
+	const asked = line.says === "asked";
+	const more = asked ? "" : whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
 	return (
 		<span className={styles.state}>
 			{/* Said again in the details, it stands still there: one thing moves for each line. */}
 			<span aria-hidden="true" className={styles.pulse} data-metro-pulse={whole ? undefined : ""} />
-			<b>{t("metroWorks")}</b>
+			<b>{t(asked ? "metroWorksAsked" : "metroWorks")}</b>
 			{/* The dot between the two keeps to the first: no line begins with it. */}
 			{more === "" ? null : (
 				<span className={whole ? undefined : styles.aside}>
@@ -183,6 +186,23 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 					{more}
 				</span>
 			)}
+		</span>
+	);
+}
+
+/** What `wait` is about, a text of an agent's as a quote of its own direction, which ends where the page says. */
+export function WaitText({ line, wait, rooms }: { readonly line: Line; readonly wait: Wait; readonly rooms?: Rooms }) {
+	const { t } = useTexts();
+	const { words, quote } = waitWords(t, line, wait, rooms);
+	if (quote === undefined) return <span>{words}</span>;
+	return (
+		<span>
+			{words}{" "}
+			<q className={styles.quote} data-metro-quote="">
+				{t("metroQuoteOpens")}
+				<bdi>{quote}</bdi>
+				{t("metroQuoteEnds")}
+			</q>
 		</span>
 	);
 }
@@ -219,7 +239,12 @@ export function LineRow(props: LineRowProps) {
 		const drawn = drawnOf(line, at);
 		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[line.marks[at] === line.under[at] ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
 	});
-	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : sentenceOf(t, line)];
+	const said =
+		line.agent !== "working"
+			? [sentenceOf(t, line)]
+			: line.says === "asked"
+				? [t("metroWorksAsked")]
+				: [t("metroWorks"), line.says === "working" ? "" : sentenceOf(t, line)];
 	return (
 		<li
 			className={styles.row}
@@ -238,7 +263,7 @@ export function LineRow(props: LineRowProps) {
 				aria-controls={open ? details : undefined}
 				aria-expanded={open}
 				aria-label={[
-					t("metroLine", letter, line.name),
+					t("metroLine", letter, plain(line.name)),
 					...(here ? [t("metroHere")] : []),
 					...said.filter((each) => each !== ""),
 					...spoken,
@@ -269,7 +294,7 @@ export function LineRow(props: LineRowProps) {
 									"metroSharedGo",
 									filesOf(shared),
 									letterOf(other),
-									names.get(shared.session) ?? "",
+									plain(names.get(shared.session) ?? ""),
 								);
 								return (
 									<button
@@ -338,7 +363,7 @@ export function LineRow(props: LineRowProps) {
 							"metroSharedGo",
 							filesOf(next.shared),
 							letterOf(numbers.get(next.line.session)!),
-							next.line.name,
+							plain(next.line.name),
 						)}
 						className={styles.shared}
 						data-metro-shared={next.line.session}
@@ -396,7 +421,7 @@ export function LineDetails(props: LineDetailsProps) {
 	];
 	return (
 		<li className={styles.details} data-metro-details={line.session} id={id} style={colorOf(number)}>
-			<section aria-label={t("metroDetails", line.name)} className={styles.sheet} onKeyDown={onKeyDown}>
+			<section aria-label={t("metroDetails", plain(line.name))} className={styles.sheet} onKeyDown={onKeyDown}>
 				<div className={styles.about}>
 					<div className={styles.aboutHead}>
 						<Badge number={number} />
@@ -440,9 +465,9 @@ export function LineDetails(props: LineDetailsProps) {
 				</div>
 				<div className={styles.facts}>
 					{line.waits.map((wait) => (
-						<p className={styles.ask} key={waitKey(wait)}>
+						<p className={styles.ask} data-metro-ask={wait.kind} key={waitKey(wait)}>
 							<Bang />
-							<span>{waitWords(t, line, wait)}</span>
+							<WaitText line={line} wait={wait} />
 						</p>
 					))}
 					{shared.map((each) => {
@@ -451,7 +476,7 @@ export function LineDetails(props: LineDetailsProps) {
 							<div className={styles.both} key={each.session}>
 								<p>
 									<b>{t("metroShared", filesOf(each))}.</b>{" "}
-									{t("metroSharedWith", letterOf(other), names.get(each.session) ?? "")}
+									{t("metroSharedWith", letterOf(other), plain(names.get(each.session) ?? ""))}
 								</p>
 								<p className={styles.files}>
 									{each.files.map((file) => (

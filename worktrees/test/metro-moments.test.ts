@@ -576,18 +576,45 @@ describe("a reading of the forge", () => {
 	});
 
 	it("29: one never named before, without its repository, is not known either", async () => {
+		for (const none of [null, ""]) {
+			d = await desk();
+			d.drafts[0] = "Ready to send";
+			const [first] = d.forge.pulls;
+			const head = { ...first!.head, repo: { full_name: none } };
+			d.forge.pulls = [{ ...first!, head }] as unknown as typeof d.forge.pulls;
+			await d.read();
+			assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["unknown", [], 1]);
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("30: keeps one a list newly named when another one could not be confirmed, though later lists lack it", async () => {
 		d = await desk();
 		d.drafts[0] = "Ready to send";
-		const [first] = d.forge.pulls;
-		const head = { ...first!.head, repo: { full_name: null } };
-		d.forge.pulls = [{ ...first!, head }] as unknown as typeof d.forge.pulls;
 		await d.read();
-		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["unknown", [], 1]);
+		const [first] = d.forge.pulls;
+		const sha = await commit(d.rows[0]!.path, "later");
+		const closed = { ...first!, state: "closed" };
+		d.forge.pulls = [closed, { ...first!, number: 2, head: { ...first!.head, sha } }];
+		let failed = 0;
+		d.before = ({ args }) => {
+			if (failed > 0 || !args.endsWith("/pulls/1")) return undefined;
+			failed += 1;
+			return { exitCode: 1, stdout: "{}", stderr: "gh: Server Error (HTTP 500)" };
+		};
+		await d.read("now", 20_000);
+		assert.deepEqual([failed, d.line().stations.pull.kind, d.map().unsure], [1, "unknown", 1]);
+		d.forge.listed = [closed];
+		await d.read("now", 20_000);
+		const { pull } = d.line().stations;
+		assert.ok(pull.kind === "open" && pull.number === 2, JSON.stringify(pull));
+		assert.deepEqual([d.waits(), d.map().unsure], [[], 1]);
 	});
 
 	it("29: takes a pull request without its repository, branch or commit for not known, not for none", async () => {
-		const [REPO, REF, SHA] = [{ repo: { full_name: null } }, { ref: null }, { sha: null }];
-		for (const lacks of [REPO, REF, SHA])
+		const missing = [null, ""].flatMap((none) => [{ repo: { full_name: none } }, { ref: none }, { sha: none }]);
+		for (const lacks of missing)
 			for (const isListed of [true, false]) {
 				d = await desk();
 				d.drafts[0] = "Ready to send";
