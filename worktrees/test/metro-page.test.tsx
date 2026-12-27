@@ -1,0 +1,468 @@
+// Metro's map in a real browser (`metro-world.tsx`), against a stand-in that says what the server could: what is known,
+// not yet there, not known and out of date are never one another, "nothing waits" is said only where that is sure, the
+// map only shows, and it asks for a look no more often than it should. Its catalogs too, the Polish one among them.
+
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
+import { navigate, PageView, usePageView, type ViewRoute } from "@earendil-works/pi-roam/v1/web";
+import { waitFor } from "@testing-library/dom";
+import { messages } from "../messages.ts";
+import { type Line, MARKS, type MetroMap, type MetroRead, STATIONS } from "../metro-contract.ts";
+import { metroEn, metroPl } from "../metro-messages.ts";
+import { MetroPaneView } from "../metro-pane.tsx";
+import { as, CASES, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
+import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
+import { clock, hide, metro, NARROW, the, WIDE } from "./metro-world.tsx";
+import { folderAtHome } from "./page-folders.node.ts";
+import { closeWorld } from "./page-world.tsx";
+
+afterEach(closeWorld);
+
+const WIDTHS = [
+	["380 px", NARROW],
+	["1280 px", WIDE],
+] as const;
+/** The side entry's piece of the address: it has none of its own. */
+const NOWHERE = { value: undefined, inner: [], go: () => {}, replace: () => {} } as unknown as ViewRoute<undefined>;
+const text = (selector: string) => document.querySelector(selector)?.textContent ?? "";
+const lines = () => [...document.querySelectorAll<HTMLElement>("[data-metro-line]")];
+const lineOf = (session: string) => the(`[data-metro-line="${session}"]`);
+const button = (session: string) => the("[data-metro-open]", lineOf(session));
+const drawn = (count: number) => waitFor(() => assert.equal(lines().length, count));
+
+/** What of an element is seen, between the edges of all that cuts it off. */
+function seen(element: Element): readonly [number, number] {
+	let { left, right } = element.getBoundingClientRect();
+	for (let above = element.parentElement; above !== null; above = above.parentElement) {
+		if (getComputedStyle(above).overflowX === "visible") continue;
+		const edges = above.getBoundingClientRect();
+		[left, right] = [Math.max(left, edges.left), Math.min(right, edges.right)];
+	}
+	return [left, right];
+}
+
+/** What reaches past the page's edges, or makes it wider. */
+function overflows(): string[] {
+	const { clientWidth, scrollWidth } = document.documentElement;
+	return [
+		...(scrollWidth > clientWidth ? [`the page is ${scrollWidth} wide`] : []),
+		...[...document.querySelectorAll("[data-metro] *")]
+			.filter((element) => {
+				const [left, right] = seen(element);
+				return right > left && (left < -1 || right > clientWidth + 1);
+			})
+			.map((element) => `${element.tagName} ${element.getAttribute("class")} ${seen(element)}`),
+	];
+}
+
+for (const [width, viewport] of WIDTHS)
+	describe(`Metro at ${width}`, () => {
+		it("gives each mark a shape and words of its own", async () => {
+			const each = MARKS.map((mark, at): Line => {
+				const line = as(LINES[3]!, at + 1, mark);
+				return { ...line, agent: "idle", marks: { ...line.marks, pull: mark }, waits: [] };
+			});
+			await metro(mapOf(each), { viewport });
+			await drawn(MARKS.length);
+			const named = MARKS.map((_, at) => {
+				const label = button(`s${at + 1}`).getAttribute("aria-label")!;
+				return /PR: ([^.]*)/.exec(label)![1]!;
+			});
+			assert.equal(new Set(named).size, MARKS.length, named.join(", "));
+			// What is seen without colour: how large the sign is, its edge, and what is in it.
+			const shapes = MARKS.filter((mark) => mark !== "you").map((mark) => {
+				const sign = the("[data-at=pull] [data-sign]", lineOf(`s${MARKS.indexOf(mark) + 1}`));
+				const style = getComputedStyle(sign);
+				const inner = getComputedStyle(sign, "::after").inlineSize;
+				return [style.inlineSize, style.borderStyle, style.borderWidth, inner, sign.innerHTML].join(" ");
+			});
+			assert.equal(new Set(shapes).size, MARKS.length - 1, shapes.join("\n"));
+		});
+
+		it("names both waits above the map, with their lines, and of how many it is not known", async () => {
+			await metro(BUSY, { viewport });
+			await drawn(6);
+			const notice = the("[data-metro-notice=waits]");
+			assert.match(notice.textContent!, /2 for you/);
+			assert.match(text("[data-metro-unsure]"), /1 more line: not known/);
+			const waits = [...notice.querySelectorAll("[data-metro-wait]")].map((each) => each.textContent);
+			assert.deepEqual(waits, [
+				"ASkróty klawiszowePR #18 is approved and its checks passed. The next step is yours.",
+				"BEksport motywówCzy eksport motywu ma zawierać własne fonty?",
+			]);
+			assert.ok(
+				notice.compareDocumentPosition(lines()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+				"the waits come before the lines",
+			);
+			// A wait has a branch of its own, and the station still says what is known of it.
+			assert.equal(document.querySelectorAll("[class*=branch]").length, 2);
+			assert.equal(the("[data-at=merged]", lineOf("s1")).dataset.under, "notYet");
+			assert.equal(the("[data-at=commits]", lineOf("s2")).dataset.under, "done");
+			assert.deepEqual(overflows(), []);
+		});
+
+		it("says that nobody works here, and of a first reading neither that nor that nothing waits", async () => {
+			const { page, tell } = await metro(EMPTY, { viewport });
+			await waitFor(() => assert.match(text("[data-metro-empty]"), /No lines yet/));
+			assert.ok(document.querySelector("[data-metro-notice]") === null, "no word on waits");
+			tell({ kind: "reading" });
+			await waitFor(() => assert.match(text("[data-metro-first]"), /Reading the lines/));
+			await page.loaded();
+			assert.doesNotMatch(text("[data-metro]"), /No lines yet|Nothing waits|for you/);
+			assert.deepEqual(overflows(), []);
+		});
+
+		it("says that nothing waits only where that is sure", async () => {
+			const quiet = CASES.calm;
+			const { tell } = await metro(quiet, { viewport });
+			await waitFor(() => assert.equal(text("[data-metro-notice=none]"), "Nothing waits for you"));
+			const unsure: readonly (readonly [Partial<MetroRead>, RegExp])[] = [
+				[{ unsure: 1 }, /^\?Not known whether 1 line waits for you$/],
+				[{ unsure: 3 }, /^\?Not known whether 3 lines wait for you$/],
+				[{ asks: "unknown" }, /^\?Not known whether an agent asks you something$/],
+				[{ asks: "unknown", unsure: 2 }, /^\?Not known whether an agent asks you something$/],
+			];
+			for (const [more, words] of unsure) {
+				tell({ ...quiet, ...more });
+				await waitFor(() => assert.match(text("[data-metro-notice=unsure]"), words));
+				assert.doesNotMatch(text("[data-metro]"), /Nothing waits/);
+			}
+		});
+
+		it("shows names and states without the rights, and no number and no commit", async () => {
+			const { page } = await metro(NO_RIGHTS, { viewport });
+			await drawn(6);
+			for (const { session, name } of LINES) assert.ok(lineOf(session).textContent!.includes(name), name);
+			assert.match(lineOf("s4").textContent!, /At work/);
+			assert.match(text("[data-metro-notice=unsure]"), /6 lines/);
+			assert.equal(document.querySelectorAll("[class*=caption]").length, 0);
+			assert.deepEqual(
+				[
+					...new Set(
+						[...document.querySelectorAll<HTMLElement>("[data-under][data-at]")].map((at) => at.dataset.under),
+					),
+				],
+				["unknown"],
+			);
+			await page.user.click(button("s1"));
+			const details = await waitFor(() => the("[data-metro-details=s1]"));
+			assert.match(details.textContent!, /You need Configure on the session's agents and Use on its machine/);
+			assert.doesNotMatch(details.textContent!, /8f31c0a|#18|\b4 commits\b/);
+		});
+
+		it("keeps foreign text text, and within its bounds", async () => {
+			const long = "x".repeat(1_000);
+			const html = "<img src=x onerror=alert(1)><b>bold</b>";
+			const hebrew = "שלום עולם ".repeat(12);
+			const wait = (text: string) => [{ kind: "asked", at: "commits", request: "r", question: true, text }] as const;
+			const [, themes, cleaning, wiki] = LINES as readonly [Line, Line, Line, Line];
+			const review = { kind: "changes" as const, by: [html, long.slice(500), hebrew], more: 2, commit: "c02d9e1" };
+			const { page } = await metro(
+				mapOf([
+					as(themes, 1, html, { waits: [...wait(html)], branch: long }),
+					as(themes, 2, long, { waits: [...wait(long)] }),
+					as(themes, 5, hebrew, { waits: [...wait(hebrew)] }),
+					sharing(as(cleaning, 3, long, { stations: { ...cleaning.stations, review } }), [4], html, long),
+					sharing(as(wiki, 4, hebrew), [3], html, long),
+				]),
+				{ viewport, name: long, here: "s2" as SessionId },
+			);
+			await drawn(5);
+			assert.deepEqual(overflows(), []);
+			for (const session of ["s1", "s2", "s3"]) {
+				await page.user.click(button(session));
+				await waitFor(() => the(`[data-metro-details="${session}"]`));
+				assert.deepEqual(overflows(), [], session);
+			}
+			assert.equal(document.querySelectorAll("[data-metro] :is(img, script)").length, 0);
+			assert.ok(lineOf("s1").textContent!.includes(html), "its characters, as they were written");
+		});
+
+		it("bridges only neighbours that share files with one another", async () => {
+			const { page } = await metro(CASES.interchanges, { viewport });
+			await drawn(7);
+			const joins = () => lines().map((line) => line.dataset.join ?? "-");
+			assert.deepEqual(joins(), ["-", "first", "last", "-", "first", "last", "-"]);
+			assert.deepEqual(
+				[...document.querySelectorAll<HTMLElement>("[data-metro-meets]")].map((each) => [
+					each.closest<HTMLElement>("[data-metro-line]")!.dataset.metroLine,
+					each.dataset.metroMeets,
+				]),
+				[
+					["s1", "s6"],
+					["s6", "s1"],
+				],
+			);
+			// It leads there.
+			await page.user.click(the("[data-metro-meets=s6]"));
+			await waitFor(() => assert.ok(document.activeElement === button("s6"), "the focus is on the other line"));
+			assert.match(text("[data-metro-details=s6]"), /1 shared file\. Line A, Skróty klawiszowe, changes them too\./);
+			assert.deepEqual(overflows(), []);
+		});
+	});
+
+describe("Metro's lines that share files", () => {
+	it("meet three at a time only where each shares with each", async () => {
+		const [a, b, c] = [1, 2, 3].map((n) => as(LINES[3]!, n, `Line ${n}`)) as [Line, Line, Line];
+		const { tell } = await metro(mapOf([sharing(a, [2, 3], "x"), sharing(b, [1, 3], "x"), sharing(c, [1, 2], "x")]));
+		await waitFor(() =>
+			assert.deepEqual(
+				lines().map((line) => line.dataset.join),
+				["first", "middle", "last"],
+			),
+		);
+		// A chain: the outer two have nothing to do with one another.
+		tell(mapOf([sharing(a, [2], "x"), sharing(b, [1, 3], "x"), sharing(c, [2], "x")]));
+		await waitFor(() =>
+			assert.deepEqual(
+				lines().map((line) => line.dataset.join),
+				["first", "last", undefined],
+			),
+		);
+		assert.deepEqual(
+			[...document.querySelectorAll<HTMLElement>("[data-metro-meets]")].map((each) => each.dataset.metroMeets),
+			["s3", "s2"],
+		);
+	});
+});
+
+describe("Metro only shows", () => {
+	it("gives no link where there is no address, and no button that sends, merges or pushes", async () => {
+		const [shortcuts] = LINES as readonly [Line];
+		const pull = shortcuts.stations.pull as Extract<Line["stations"]["pull"], { kind: "open" }>;
+		const bare: Line = {
+			...shortcuts,
+			stations: { ...shortcuts.stations, pull: { ...pull, url: "" } },
+			waits: [{ kind: "merge", at: "merged", number: 18, url: "" }],
+		};
+		const { page, tell, looks } = await metro(mapOf([bare, SEARCH, UNCLEAR]));
+		await drawn(3);
+		await page.user.click(button("s1"));
+		await waitFor(() => the("[data-metro-details=s1]"));
+		assert.ok(document.querySelector("[data-metro-pull]") === null, "nowhere to go");
+		assert.match(the("[data-metro-session]").getAttribute("href")!, /\/at\/w\/s1/);
+		tell(mapOf([shortcuts, SEARCH, UNCLEAR]));
+		const link = await waitFor(() => the("[data-metro-pull]"));
+		assert.equal(link.getAttribute("href"), "https://git.example.test/acme/shop/pulls/18");
+		assert.equal(link.getAttribute("target"), "_blank");
+		assert.match(link.getAttribute("rel")!, /noopener/);
+		// Every press there is: none of them asks for more than another look.
+		looks.length = 0;
+		const [sent] = [page.calls.log.length];
+		for (const each of document.querySelectorAll<HTMLElement>("[data-metro] button")) {
+			assert.doesNotMatch(`${each.getAttribute("aria-label") ?? ""} ${each.textContent}`, /^(merge|send|push)\b/i);
+			if (!each.hasAttribute("data-metro-refresh")) each.click();
+		}
+		await page.loaded();
+		assert.deepEqual(looks, []);
+		assert.equal(page.calls.log.length, sent);
+	});
+
+	it("leads from the session it stands beside to all others, and marks its own", async () => {
+		const { page } = await metro(BUSY, { here: "s4" as SessionId, whole: "/at/w/x?view=metro" });
+		await drawn(6);
+		assert.match(lineOf("s4").textContent!, /You are here/);
+		assert.equal(document.querySelectorAll("[class*=here]").length, 1);
+		assert.equal(the("[data-metro-whole]").getAttribute("href"), "/at/w/x?view=metro");
+		await page.user.click(button("s4"));
+		await waitFor(() => the("[data-metro-details=s4]"));
+		assert.ok(document.querySelector("[data-metro-session]") === null, "the chat is beside it");
+	});
+
+	it("says what is out of date, and of which commit, without a tick", async () => {
+		const { page } = await metro(BUSY);
+		await drawn(6);
+		const checks = the("[data-at=checks]", lineOf("s3"));
+		assert.equal(checks.dataset.under, "old");
+		assert.ok(checks.querySelector("[data-sign=ticked]") === null, "no tick");
+		await page.user.click(button("s3"));
+		const fact = await waitFor(() => the("[data-metro-fact=checks]"));
+		assert.match(fact.textContent!, /3 of 3 passed · files here are not committed/);
+		assert.equal(the("code", fact).textContent, "c02d9e1");
+		assert.ok(the("code", fact).hasAttribute("data-struck"), "struck out");
+		assert.doesNotMatch(text("[data-metro]"), /can be merged|2 comments/i);
+	});
+
+	it("explains a silence once, for every station it is about", async () => {
+		const { page } = await metro(BUSY);
+		await drawn(6);
+		await page.user.click(button("s6"));
+		const said = await waitFor(() => STATIONS.slice(2).map((at) => the(`[data-metro-fact=${at}] dd`).textContent!));
+		assert.match(said[0]!, /^Not known\. The forge did not answer.*tea took too long$/);
+		assert.deepEqual(said.slice(1), ["Not known.", "Not known.", "Not known."]);
+	});
+});
+
+describe("Metro asks for a look", () => {
+	it("each minute while it shows, never while hidden, and once as it shows again", async () => {
+		const time = clock();
+		const { page, looks } = await metro(CASES.calm);
+		await drawn(2);
+		await waitFor(() => assert.deepEqual(looks, [false]));
+		const rounds = async (count: number) => {
+			await page.loaded();
+			assert.equal(looks.length, count);
+		};
+		time.pass(60_000);
+		await waitFor(() => assert.equal(looks.length, 2));
+		hide(true);
+		time.pass(600_000);
+		await rounds(2);
+		assert.equal(time.timers.size, 0, "a hidden page keeps no timer");
+		hide(false);
+		window.dispatchEvent(new Event("focus"));
+		await waitFor(() => assert.equal(looks.length, 3));
+		await rounds(3);
+		time.pass(60_000);
+		await waitFor(() => assert.equal(looks.length, 4));
+		page.render(null);
+		await waitFor(() => assert.equal(time.timers.size, 0, "nor does one that left"));
+		time.pass(600_000);
+		window.dispatchEvent(new Event("focus"));
+		await rounds(4);
+		assert.ok(
+			looks.every((now) => !now),
+			"a tick never asks for all of it",
+		);
+	});
+
+	it("for all of it at each press of Refresh, one while another is out", async () => {
+		const out = Promise.withResolvers<void>();
+		const { page, looks } = await metro(CASES.calm, {
+			look: () => (looks.length > 1 ? out.promise : Promise.resolve()),
+		});
+		await drawn(2);
+		await waitFor(() => assert.deepEqual(looks, [false]));
+		const refresh = the("[data-metro-refresh]");
+		await page.user.click(refresh);
+		await waitFor(() => assert.equal(refresh.getAttribute("aria-busy"), "true"));
+		await page.user.click(refresh);
+		await waitFor(() => assert.deepEqual(looks, [false, true, true]));
+		out.resolve();
+		await waitFor(() => assert.equal(refresh.getAttribute("aria-busy"), "false"));
+		assert.ok(document.querySelector("[data-error-line]") === null, "no refusal");
+	});
+
+	it("and says so where the person may not hold it", async () => {
+		const { looks } = await metro(BUSY, { denied: true });
+		await waitFor(() => assert.match(document.body.textContent!, /Not available/));
+		assert.deepEqual(looks, []);
+	});
+});
+
+describe("Metro by the keyboard", () => {
+	it("opens and closes a line with Enter, Space and Escape, and goes from line to line", async () => {
+		const { page } = await metro(BUSY);
+		await drawn(6);
+		button("s1").focus();
+		await page.user.keyboard("{Enter}");
+		await waitFor(() => assert.equal(button("s1").getAttribute("aria-expanded"), "true"));
+		assert.equal(document.getElementById(button("s1").getAttribute("aria-controls")!), the("[data-metro-details]"));
+		await page.user.keyboard("{Escape}");
+		await waitFor(() => assert.equal(button("s1").getAttribute("aria-expanded"), "false"));
+		assert.ok(document.activeElement === button("s1"), "the focus stays at the line");
+		await page.user.keyboard("{ArrowDown}");
+		assert.ok(document.activeElement === button("s2"), "the next line");
+		await page.user.keyboard(" ");
+		await waitFor(() => the("[data-metro-details=s2]"));
+		await page.user.keyboard("{End}");
+		assert.ok(document.activeElement === button("s6"), "the last line");
+	});
+
+	it("keeps the focus, the letter and the colour of a line whose facts and place change", async () => {
+		const { page, tell } = await metro(BUSY);
+		await drawn(6);
+		button("s4").focus();
+		await page.user.keyboard("{Enter}");
+		await waitFor(() => the("[data-metro-details=s4]"));
+		const badge = () => lineOf("s4").querySelector("[class*=badge]")!.textContent;
+		const colour = () => getComputedStyle(lineOf("s4")).getPropertyValue("--route");
+		const before = [badge(), colour()];
+		const [first, ...rest] = BUSY.lines;
+		// Line A is gone, and D shares no files any more: it leaves its interchange.
+		tell({
+			...BUSY,
+			lines: rest.map((line) => ({ ...line, shared: { kind: "read", with: [], unread: 0 }, busy: true })),
+		});
+		await waitFor(() => assert.equal(lineOf("s4").dataset.join, undefined));
+		assert.equal(first!.session, "s1");
+		assert.ok(document.activeElement === button("s4"), "the focus is where it was");
+		assert.ok(document.querySelector("[data-metro-details=s4]") !== null, "still open");
+		assert.deepEqual([badge(), colour()], before);
+	});
+});
+
+/** What the address names, drawn as the page's frame draws it. */
+function Shown() {
+	return <PageView current page={usePageView()} />;
+}
+
+describe("Metro's doors", () => {
+	it("open beside a session for the place it is in, and from there on a project's own page", async () => {
+		const { page } = await metro(BUSY, { builtIns: ["things", "transcript", "preferences", "coding"] });
+		await drawn(6);
+		const home = await folderAtHome("shop");
+		const by = { kind: "plugin", plugin: "pi.testing" };
+		const make = (kind: string, workspace: string, name: string, input: object) =>
+			page.things.makeWorkspace({ kind, workspace, name, input, by } as never) as Promise<string>;
+		const project = await make(Project.name, page.team, "Shop", { folder: `${home}/shop` });
+		const session = await make(SessionWorkspace.name, project, "Fix login", { model: null, location: null });
+		page.render(<MetroPaneView conversation={ROOT_CONVERSATION} route={NOWHERE} session={session as SessionId} />);
+		await waitFor(() => the("[data-metro-pane] [data-metro-line]"));
+		assert.ok(document.querySelector("[class*=place]") === null, "its tab and the chat say where it is");
+		const whole = the("[data-metro-whole]").getAttribute("href")!;
+		assert.ok(whole.includes(project), `${whole} is the project's`);
+		navigate(whole);
+		page.render(<Shown />);
+		await waitFor(() => the("[data-metro-view] [data-metro-line]"));
+		assert.equal(text("[data-metro-view] [class*=place]"), "Shop");
+	});
+});
+
+describe("Metro's texts", () => {
+	it("are there in Polish with the same keys and arguments as in English", () => {
+		assert.equal(metroPl.namespace, messages.namespace);
+		const polish = metroPl.messages;
+		assert.deepEqual(Object.keys(polish).sort(), Object.keys(metroEn).sort());
+		for (const [key, english] of Object.entries(metroEn)) {
+			const own = polish[key]!;
+			assert.equal(typeof own, typeof english, key);
+			if (typeof own !== "function" || typeof english !== "function") continue;
+			assert.equal(own.length, english.length, `${key} takes the same arguments`);
+			const args = Array.from({ length: own.length }, () => 7);
+			const words = (own as (...each: number[]) => string)(...args);
+			assert.equal(
+				words.split("7").length,
+				(english as (...each: number[]) => string)(...args).split("7").length,
+				key,
+			);
+		}
+	});
+
+	it("count in Polish as one does", () => {
+		const count = metroPl.messages.metroLines as (count: number) => string;
+		assert.deepEqual([1, 2, 4, 5, 12, 21, 22, 104, 112].map(count), [
+			"1 linia",
+			"2 linie",
+			"4 linie",
+			"5 linii",
+			"12 linii",
+			"21 linii",
+			"22 linie",
+			"104 linie",
+			"112 linii",
+		]);
+	});
+
+	it("show in Polish where the reader's language is, over the plugin's own page facet", async () => {
+		const { page } = await metro(BUSY as MetroMap, { language: "pl" });
+		await drawn(6);
+		await page.loaded();
+		assert.match(text("[data-metro-notice]"), /2 sprawy dla Ciebie/);
+		assert.match(text("[data-metro]"), /Na dysku.*Główna gałąź/s);
+	});
+});
