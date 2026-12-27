@@ -363,6 +363,30 @@ describe("a merged branch", () => {
 	});
 });
 
+describe("reviews of several commits", () => {
+	it("17: name each account with the commit it was given on, and count those of others apart", () => {
+		const old = commit("cc");
+		const review = (reviews: readonly Review[]) =>
+			lineOf(ready({}, { reviews: { commit: HERE, reviews } })).stations.review;
+		const wanted = [reviewOf(OTHER, { by: "bob", said: "changes" }), reviewOf(HERE, { by: "cy", said: "changes" })];
+		const said = { kind: "changes", by: ["cy"], more: 0, commit: HERE, others: 1 };
+		assert.deepEqual([review(wanted), review([...wanted].reverse())], [said, said]);
+		const approvals = [reviewOf(old, { by: "bob" }), reviewOf(OTHER, { by: "cy" }), reviewOf(OTHER, { by: "di" })];
+		const { kind, ...more } = review(approvals);
+		assert.deepEqual([kind, more], ["old", { by: ["cy", "di"], more: 0, commit: OTHER, others: 1, why: "commit" }]);
+	});
+});
+
+it("the marks under what waits are those of the same line with nothing waiting", () => {
+	for (const line of mapOf(mockup(), "known").lines) assert.ok(!Object.values(line.under).includes("you"));
+	const asks = [{ request: "r", question: true, text: "Which?" }];
+	for (const facts of [ready(), ready({ uncommitted: 1 }), ready({}, { checks: notKnown("unclear") })]) {
+		const { under, marks } = lineOf(facts);
+		assert.deepEqual(lineOf({ ...facts, asks }).under, under);
+		if (lineOf(facts).waits.length === 0) assert.deepEqual(under, marks);
+	}
+});
+
 describe("an agent at work", () => {
 	it("6: hides nothing that failed, is out of date or not known", () => {
 		const at = { agent: "working", settled: false } as const;

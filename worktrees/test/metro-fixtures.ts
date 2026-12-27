@@ -34,6 +34,15 @@ const line = (n: number, name: string, stations: Partial<Stations>, more: Partia
 		...stations,
 	},
 	marks: { copy: "done", commits: "notYet", pull: "notYet", checks: "notYet", review: "notYet", merged: "notYet" },
+	// Where nothing waits, both are the same.
+	under: more.marks ?? {
+		copy: "done",
+		commits: "notYet",
+		pull: "notYet",
+		checks: "notYet",
+		review: "notYet",
+		merged: "notYet",
+	},
 	here: "copy",
 	waits: [],
 	says: "idle",
@@ -65,6 +74,7 @@ export const LINES: readonly Line[] = [
 		{
 			tree: { kind: "read", commit: KEYS, uncommitted: 0 },
 			marks: { copy: "done", commits: "done", pull: "done", checks: "done", review: "done", merged: "you" },
+			under: { copy: "done", commits: "done", pull: "done", checks: "done", review: "done", merged: "notYet" },
 			here: "review",
 			waits: [{ kind: "merge", at: "merged", number: 18, url: url(18) }],
 			says: "merge",
@@ -80,6 +90,7 @@ export const LINES: readonly Line[] = [
 			worker: false,
 			tree: { kind: "read", commit: commit("2a7d1f0"), uncommitted: 3 },
 			marks: { copy: "done", commits: "you", pull: "notYet", checks: "notYet", review: "notYet", merged: "notYet" },
+			under: { copy: "done", commits: "done", pull: "notYet", checks: "notYet", review: "notYet", merged: "notYet" },
 			here: "commits",
 			waits: [
 				{
@@ -101,7 +112,7 @@ export const LINES: readonly Line[] = [
 			commits: { kind: "some", count: 6 },
 			pull: open(17, "Sprzątanie worktree", CLEAN),
 			checks: { kind: "old", commit: CLEAN, passed: 3, failed: 0, pending: 0, why: "uncommitted" },
-			review: { kind: "changes", by: ["recenzent"], more: 0, commit: CLEAN },
+			review: { kind: "changes", by: ["recenzent"], more: 0, commit: CLEAN, others: 0 },
 		},
 		{
 			agent: "working",
@@ -141,7 +152,7 @@ export const LINES: readonly Line[] = [
 			commits: { kind: "some", count: 5 },
 			pull: open(16, "Tłumaczenia", WORDS),
 			checks: { kind: "running", commit: WORDS, passed: 1, failed: 0, pending: 2 },
-			review: { kind: "old", by: ["recenzent"], more: 0, commit: commit("a90c2d3"), why: "commit" },
+			review: { kind: "old", by: ["recenzent"], more: 0, commit: commit("a90c2d3"), others: 0, why: "commit" },
 		},
 		{
 			tree: { kind: "read", commit: WORDS, uncommitted: 0 },
@@ -196,6 +207,14 @@ export const NO_RIGHTS: MetroRead = {
 			tree: none,
 			stations: { copy: none, commits: none, pull: none, checks: none, review: none, merged: none },
 			marks: {
+				copy: "unknown",
+				commits: "unknown",
+				pull: "unknown",
+				checks: "unknown",
+				review: "unknown",
+				merged: "unknown",
+			},
+			under: {
 				copy: "unknown",
 				commits: "unknown",
 				pull: "unknown",

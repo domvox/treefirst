@@ -128,6 +128,11 @@ type Tree = Extract<TreeFact, { readonly kind: "read" }>;
 
 /** How many accounts are named. */
 const NAMED = 4;
+/** Those of `reviews` that were given on commit `commit`, by account, and how many were given on others. */
+const givenOn = (reviews: readonly Review[], commit: string) => {
+	const its = reviews.filter((each) => each.commit === commit);
+	return { ...byOf(its), commit, others: reviews.length - its.length };
+};
 /** `reviews`' accounts, the first few by name. A deleted one has none, and is counted. */
 function byOf(reviews: readonly Review[]): { by: string[]; more: number } {
 	const by = [...new Set(reviews.map((each) => each.by).filter((name) => name !== ""))].slice(0, NAMED);
@@ -262,7 +267,9 @@ function reviewOf(forge: ForgeRead, pull: PullRequest, tree: Tree): ReviewFact {
 	if (verdict === undefined) return NOT_YET;
 	if (verdict === "changes") {
 		const wanted = reviews.filter(({ said }) => said === "changes");
-		return { kind: "changes", ...byOf(wanted), commit: wanted.at(-1)!.commit };
+		// Of what is here if there is one, else of the pull request, else the last.
+		const at = [tree.commit, pull.commit].find((each) => wanted.some(({ commit }) => commit === each));
+		return { kind: "changes", ...givenOn(wanted, at ?? wanted.at(-1)!.commit) };
 	}
 	const approvals = reviews.filter(({ said, whose }) => said === "approved" && whose === "other");
 	const here = approvals.filter(({ commit }) => commit === tree.commit);
@@ -274,7 +281,7 @@ function reviewOf(forge: ForgeRead, pull: PullRequest, tree: Tree): ReviewFact {
 	// Of the one that is nearest to what is here.
 	const why =
 		here.length === 0 ? "commit" : fresh.length === 0 ? "forge" : tree.uncommitted > 0 ? "uncommitted" : "commit";
-	return { kind: "old", ...byOf(approvals), commit: (fresh.at(-1) ?? here.at(-1) ?? approvals.at(-1))!.commit, why };
+	return { kind: "old", ...givenOn(approvals, (here[0] ?? approvals.at(-1)!).commit), why };
 }
 
 const REACHED_NOT = ["notYet", "reading", "unknown"];
@@ -413,6 +420,7 @@ export function lineOf(facts: LineFacts): Line {
 		tree,
 		stations,
 		marks: marksOf(stations, waits, here, agent),
+		under: marksOf(stations, [], here, agent),
 		here,
 		waits,
 		says: saysOf(stations, waits, agent),
