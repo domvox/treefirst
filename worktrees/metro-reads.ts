@@ -12,7 +12,7 @@ import {
 	bool,
 	type Context,
 	type Ctx,
-	type EpochMs,
+	EpochMs,
 	epochNow,
 	type FacetHost,
 	int,
@@ -77,9 +77,13 @@ const PATIENCE_MS = 5 * MINUTE;
 export const Mode = oneOf("new", "tick", "now");
 export type Mode = Static<typeof Mode>;
 
-/** One worktree someone looks at, and whether its session's agents work now. */
-const Wish = obj({ row: WorktreeRecord, working: bool() });
+/** What a session's agents do, as Pi lists it, and when it was last active: a turn may be over before anybody saw it. */
+const AGENTS = { working: bool(), touchedAt: EpochMs };
+/** One worktree someone looks at, and what its session's agents do now. */
+const Wish = obj({ row: WorktreeRecord, ...AGENTS });
 export type Wish = Static<typeof Wish>;
+const Seen = obj({ worktree: WorktreeId, ...AGENTS });
+type Seen = Static<typeof Seen>;
 
 /** What is known of one worktree. `gone`: git has it no more. `busy`: what is there of it is being read again. */
 export type Known = {
@@ -117,6 +121,7 @@ type Compared = Changes & { readonly base: string };
 type Entry = {
 	row: WorktreeRecord;
 	working: boolean;
+	touchedAt: number;
 	stops: number;
 	askedAt: number;
 	/** Those it was wished for together with. */
@@ -204,12 +209,14 @@ export class Readings {
 	}
 
 	/** Takes note of what the agents of these worktrees' sessions do now: a reading from before one stopped is no good. */
-	seen(agents: readonly { readonly worktree: WorktreeId; readonly working: boolean }[]): void {
-		for (const { worktree, working } of agents) {
+	seen(agents: readonly Seen[]): void {
+		for (const { worktree, working, touchedAt } of agents) {
 			const entry = this.#entries.get(worktree);
-			if (entry === undefined || entry.working === working) continue;
+			// Another person's list may be behind.
+			if (entry === undefined || touchedAt < entry.touchedAt) continue;
+			if (!working && (entry.working || touchedAt > entry.touchedAt)) entry.stops += 1;
 			entry.working = working;
-			if (!working) entry.stops += 1;
+			entry.touchedAt = touchedAt;
 		}
 	}
 
@@ -219,15 +226,16 @@ export class Readings {
 		for (const [worktree, { askedAt, gitRun, forgeRun }] of this.#entries)
 			if (now - askedAt > FORGOTTEN_MS && gitRun === undefined && forgeRun === undefined)
 				this.#entries.delete(worktree);
-		this.seen(wishes.map(({ row, working }) => ({ worktree: row.worktree, working })));
+		this.seen(wishes.map(({ row, ...agents }) => ({ worktree: row.worktree, ...agents })));
 		const all = wishes.map(({ row }) => row.worktree);
 		let started = false;
-		for (const { row, working } of wishes) {
+		for (const { row, working, touchedAt } of wishes) {
 			let entry = this.#entries.get(row.worktree);
 			if (entry === undefined) {
 				entry = {
 					row,
 					working,
+					touchedAt,
 					stops: 0,
 					askedAt: now,
 					peers: new Set(),
@@ -639,7 +647,7 @@ export const MetroReads = worktreesPlugin.local("metro-reads", {
 		revision: int({ min: 0 }),
 		/** `Known` of each. */
 		known: method(obj({ worktrees: arr(WorktreeId) }), unknown()),
-		seen: method(obj({ agents: arr(obj({ worktree: WorktreeId, working: bool() })) })),
+		seen: method(obj({ agents: arr(Seen) })),
 		want: method(obj({ wishes: arr(Wish), mode: Mode })),
 	},
 });

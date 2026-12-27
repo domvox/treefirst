@@ -2,7 +2,9 @@
 // put in it: sessions with a worktree and a commit, and what the forge has of their branches.
 
 import assert from "node:assert/strict";
-import { BACKGROUND_CONTEXT as context, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, epochNow, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { PagePerson, TestHarness, TestServer } from "@earendil-works/pi-roam/v1/testing";
 import type { WorktreeId } from "../contract.ts";
 import { type Line, type MetroMap, type MetroRead, ProjectMetro } from "../metro-contract.ts";
@@ -80,3 +82,17 @@ export async function working(w: World, project: Placed, name?: string): Promise
 	const { worktree, branch } = made.worktree;
 	return { h, session: h.session, worktree, folder, branch, head };
 }
+
+/** The review of an account that is not the one that opened the pull request. */
+export const reviewed = (at: string, state = "APPROVED") => ({ state, commit_id: at, user: { login: "bo" } });
+
+/** Has Pi list the agents of `made`'s session as at work, or as they are once they stopped; a test's session has no facts. */
+export const agentIs = (w: World, { h }: Pick<Made, "h">, attention: "working" | "none" | "failed"): Promise<unknown> =>
+	w.t.host.root(async (ctx) => {
+		const facts = { row: h.workspace, attention, touchedAt: epochNow() };
+		return setRowFacts(await ctx.get(Things, {}), SessionWorkspace, facts as never, ctx);
+	}, context);
+
+/** How often a git command of `commands` has `text` in it, or a forge's call of `calls`. */
+export const times = (commands: readonly (string | readonly string[])[], text: string): number =>
+	commands.filter((each) => (typeof each === "string" ? each : each.join(" ")).includes(text)).length;

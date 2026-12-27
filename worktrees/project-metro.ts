@@ -14,6 +14,7 @@ import {
 	type Ctx,
 	constant,
 	deny,
+	type EpochMs,
 	type FacetHost,
 	isChordError,
 	type PiRoamPrincipal,
@@ -68,10 +69,14 @@ type Own = {
 	readonly createdAt: number;
 };
 
-/** A line as it was told: all but what Pi says of the session, live. `working`: its agent did when this was looked up. */
+/**
+ * A line as it was told: all but what Pi says of the session, live. `working` and `touchedAt`: as the
+ * list had them when this was looked up.
+ */
 type ToldLine = Omit<LineFacts, "name" | "agent" | "shared"> & {
 	readonly unstarted: boolean;
 	readonly working: boolean;
+	readonly touchedAt: number;
 	readonly known: Known | undefined;
 	/** Where git has it: only worktrees of one repository can share files. */
 	readonly repository: string;
@@ -83,7 +88,8 @@ type Told = {
 	readonly asks: MetroRead["asks"];
 };
 
-const isWorking = ({ attention }: SelectionRow) => attention === "working";
+type Doing = { readonly working: boolean; readonly touchedAt: EpochMs };
+const doingOf = ({ attention, touchedAt }: SelectionRow): Doing => ({ working: attention === "working", touchedAt });
 
 /** Serves `ProjectMetro` on `host`, with the reader behind it, which leaves alone what `jobs` has work under way for. */
 export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs): void {
@@ -111,7 +117,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			const owns = new Map<SessionId, Own | null>();
 			const stale = new Set<SessionId>();
 			/** What the agents of each did when the list last said so. */
-			const agents = new Map<SessionId, boolean>();
+			const agents = new Map<SessionId, Doing>();
 			let asks: ReadonlyMap<string, readonly Ask[]> | undefined;
 			let areAsksOld = true;
 			let mode: Mode = "new";
@@ -197,7 +203,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				const all = rows.flatMap((row, i) => {
 					const session = sessions[i]!;
 					const own = owns.get(session);
-					return own == null ? [] : [{ session, own, working: isWorking(row), asks: asks?.get(session) ?? [] }];
+					return own == null ? [] : [{ session, own, ...doingOf(row), asks: asks?.get(session) ?? [] }];
 				});
 				// Those that ask, then the last active.
 				const wanted = [
@@ -228,7 +234,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					some.filter((each, i) => rights[i] && isGone(each)).map(({ session }) => session),
 				);
 				told.set({
-					lines: shown.map(({ session, own, working, asks: its, title, may: mayRead }): ToldLine => {
+					lines: shown.map(({ session, own, working, touchedAt, asks: its, title, may: mayRead }): ToldLine => {
 						const { row, worker, unstarted, createdAt } = own;
 						const said = row === null || !mayRead ? undefined : known.get(row.worktree);
 						return {
@@ -238,6 +244,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 							worker,
 							unstarted,
 							working,
+							touchedAt,
 							createdAt,
 							may: mayRead,
 							git: said?.git ?? READING,
@@ -253,8 +260,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					rest: wanted.map(({ session }) => session).filter((each) => !isShown.has(each) && !isLeftOut.has(each)),
 					asks: asks === undefined ? "unknown" : "known",
 				});
-				const wishes = shown.flatMap(({ own: { row }, working, may: mayRead }) =>
-					row !== null && mayRead ? [{ row, working }] : [],
+				const wishes = shown.flatMap(({ own: { row }, working, touchedAt, may: mayRead }) =>
+					row !== null && mayRead ? [{ row, working, touchedAt }] : [],
 				);
 				if (wishes.length > 0) await reads.want({ wishes, mode: how }, ctx);
 			};
@@ -262,17 +269,17 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			// What an agent does is noted as the list says it, however long a telling takes: a reading from before one stopped
 			// must not pass for one from after.
 			self.on(list.list, async ({ value: { rows } }, ctx) => {
-				const changed: { readonly worktree: WorktreeId; readonly working: boolean }[] = [];
+				const changed: (Doing & { readonly worktree: WorktreeId })[] = [];
 				const there = new Set<SessionId>();
 				for (const row of rows) {
 					const session = sessionOf(row.row as WorkspaceId);
 					there.add(session);
-					const [was, working] = [agents.get(session), isWorking(row)];
-					if (was === working) continue;
-					agents.set(session, working);
+					const [was, now] = [agents.get(session), doingOf(row)];
+					if (was?.working === now.working && was.touchedAt === now.touchedAt) continue;
+					agents.set(session, now);
 					stale.add(session);
 					const own = owns.get(session)?.row;
-					if (own != null) changed.push({ worktree: own.worktree, working });
+					if (own != null) changed.push({ worktree: own.worktree, ...now });
 				}
 				for (const session of agents.keys()) if (!there.has(session)) agents.delete(session);
 				if (changed.length > 0) await reads.seen({ agents: changed }, ctx);
@@ -300,7 +307,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					if (now === undefined) return READING;
 					const live = new Map(rows.map((row) => [sessionOf(row.row as WorkspaceId), row]));
 					const lines = now.lines.filter(({ session }) => live.has(session));
-					const facts = lines.map(({ unstarted, working, known, repository, ...line }): LineFacts => {
+					const facts = lines.map(({ unstarted, working, touchedAt, known, repository, ...line }): LineFacts => {
 						const row = live.get(line.session)!;
 						// In another repository there is nothing to share; of one the person may not read, that is not known.
 						const others = lines.filter(
@@ -313,8 +320,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 							...line,
 							name: row.name,
 							agent: agentOf(row, unstarted),
-							// It stopped since this was looked up.
-							settled: line.settled && !working,
+							// It was at work since this was looked up, or then.
+							settled: line.settled && !working && row.touchedAt === touchedAt,
 							shared: sharedOf(
 								known?.changes ?? READING,
 								others.map(({ session, worktree }) => ({
