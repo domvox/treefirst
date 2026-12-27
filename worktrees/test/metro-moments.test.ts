@@ -143,15 +143,16 @@ describe("a verdict", () => {
 	it("is asked for once more by itself when something changed, not in a circle", async () => {
 		d = await desk();
 		let files = 0;
+		const asked = () => d.since(0, "gh").filter(({ args }) => args.includes("/reviews")).length;
 		d.before = async ({ args }) => {
 			if (args.includes("/check-runs")) await writeFile(join(d.rows[0]!.path, `new-${files++}`), "x");
 		};
 		await d.read();
-		assert.equal(files, 2);
+		assert.equal(asked(), 2);
 		nothingReady();
 		assert.equal(d.map().unsure, 1);
 		await d.read();
-		assert.equal(files, 2, "and then when someone looks");
+		assert.equal(asked(), 2, "and then when someone looks");
 	});
 
 	it("nor after a later look at git alone saw another file", async () => {
@@ -212,6 +213,137 @@ describe("a pull request that was asked for", () => {
 			await d.close();
 		}
 		d = await desk();
+	});
+});
+
+describe("a reading of the forge", () => {
+	it("14: is of the repository origin is at after it as well: with another one there nothing it said counts", async () => {
+		d = await desk();
+		d.before = ({ args }) => {
+			if (args.includes("/check-runs")) d.origins = ["git@github.com:fork/shop.git"];
+		};
+		d.forge.unknown = "fork/shop";
+		const said: string[] = [];
+		await d.read();
+		for (const { args } of d.since(0, "gh")) if (args.includes("repos/fork/shop")) said.push(args);
+		assert.ok(said.length > 0, "it is asked about the other one");
+		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["notYet", [], 0]);
+	});
+
+	it("15: takes every pull request of the branch: nothing is to be sent that one of them merged", async () => {
+		d = await desk();
+		d.drafts[0] = "Ready to send";
+		const [first] = d.forge.pulls;
+		const merged = { ...first!, state: "closed", merged_at: "2026-12-27T10:00:00Z" };
+		const closed = { ...first!, number: 2, state: "closed", base: { ...first!.base, ref: "release" } };
+		d.forge.pulls = [merged, closed] as typeof d.forge.pulls;
+		await d.read();
+		assert.deepEqual([d.waits(), d.line().says, d.map().unsure], [[], "merged", 0]);
+		assert.deepEqual(d.line().stations.merged, { kind: "merged", into: "main" });
+	});
+
+	it("16: closed or merged while its checks were asked for, a pull request is not said to be open", async () => {
+		for (const [more, kind, merged] of [
+			[{ state: "closed" }, "closed", "notYet"],
+			[{ state: "closed", merged_at: "2026-12-27T10:00:00Z" }, "merged", "merged"],
+		] as const) {
+			d = await desk();
+			const said = new Set<string>();
+			let isOver = false;
+			d.before = ({ args }) => {
+				if (args.includes("/check-runs")) {
+					d.forge.pulls[0] = { ...d.forge.pulls[0]!, ...more } as (typeof d.forge.pulls)[number];
+					isOver = true;
+				} else if (isOver && d.line().forgeAt !== null) said.add(d.line().stations.pull.kind);
+			};
+			await d.read();
+			assert.deepEqual([d.line().stations.pull.kind, d.line().stations.merged.kind], [kind, merged]);
+			assert.ok(!said.has("open"), "at no moment since");
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("does not put together what was never so together: checks that failed before it was approved", async () => {
+		d = await desk();
+		const { reviews } = d.forge;
+		d.forge.reviews = () => [];
+		let once = true;
+		d.before = ({ args }) => {
+			if (!once || !args.endsWith("/pulls/1")) return;
+			once = false;
+			d.forge.checks = ["failure"];
+			d.forge.reviews = reviews;
+		};
+		const told = new Set<string>();
+		d.told = () => {
+			for (const kind of d.waits()) told.add(kind);
+		};
+		await d.read();
+		assert.deepEqual([once, [...told], d.line().stations.checks.kind], [false, [], "failed"]);
+	});
+
+	it("is made when git can be read again, though the forge was not due by itself", async () => {
+		d = await desk();
+		await d.read();
+		d.before = ({ args }) => (args.startsWith("status ") ? { exitCode: 128 } : undefined);
+		await d.read("now", 7000);
+		assert.equal(d.line().stations.copy.kind, "unknown");
+		d.before = () => undefined;
+		const from = d.ran.length;
+		await d.read("now", 20_000);
+		assert.ok(d.since(from, "gh").length > 0);
+		assert.deepEqual(d.waits(), ["merge"]);
+	});
+});
+
+describe("a reading of git", () => {
+	it("18: is told with its own date: a file seen later is not said to have been there earlier", async () => {
+		d = await desk();
+		await d.read();
+		const { gitAt } = d.line();
+		await writeFile(join(d.rows[0]!.path, "new"), "x");
+		// The forge is due, git by itself is not.
+		await d.read("tick", 6 * MIN);
+		const line = d.line();
+		assert.equal(line.tree.kind === "read" && line.tree.uncommitted, 1);
+		assert.ok(line.gitAt! > gitAt!, `${line.gitAt} is of before the file`);
+	});
+
+	it("counts from where origin's default branch is all the while", async () => {
+		d = await desk();
+		const { path } = d.rows[0]!;
+		let once = true;
+		d.before = ({ args }) => {
+			if (!once || !args.startsWith("status ")) return;
+			once = false;
+			git(d.at.shop, "update-ref", "refs/remotes/origin/main", git(path, "rev-parse", "HEAD"));
+		};
+		const counts = new Set<string>();
+		d.told = () => {
+			const { commits } = d.line().stations;
+			if (commits.kind === "some") counts.add(`${commits.count}`);
+		};
+		await d.read();
+		assert.deepEqual([once, [...counts]], [false, ["null"]]);
+	});
+
+	it("does not call a worktree broken because a command failed", async () => {
+		for (const [command, end] of [
+			["rev-parse --path-format=absolute", "timeout"],
+			["symbolic-ref --quiet HEAD", "timeout"],
+			["symbolic-ref --quiet HEAD", { exitCode: 128 }],
+		] as const) {
+			d = await desk();
+			d.before = ({ args }) => (args.startsWith(command) ? end : undefined);
+			await d.read();
+			assert.deepEqual([d.line().stations.copy.kind, d.waits(), d.map().unsure], ["unknown", [], 1], command);
+			await d.close();
+		}
+		d = await desk();
+		await rm(d.rows[0]!.path, { recursive: true });
+		await d.read();
+		assert.deepEqual([d.line().stations.copy.kind, d.waits()], ["broken", ["broken"]]);
 	});
 });
 

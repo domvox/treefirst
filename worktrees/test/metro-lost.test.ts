@@ -426,10 +426,11 @@ describe("the reader alone", () => {
 				["now", 2000, 1, 0],
 				["now", 10_000, 1, 1],
 			);
-			await steps("at rest", ["tick", 9 * MIN, 0, 0], ["tick", 2 * MIN, 1, 0], ["tick", 5 * MIN, 0, 1]);
+			// Git is read with the forge each time: what the forge says is held against that.
+			await steps("at rest", ["tick", 9 * MIN, 0, 0], ["tick", 2 * MIN, 1, 0], ["tick", 5 * MIN, 1, 1]);
 			opening = { id: "o1", last: 1, pending: false } as Opening;
 			await set({ user: { login: "ann" } });
-			await steps("sent since", ["tick", 0, 0, 1], ["tick", 0, 0, 0]);
+			await steps("sent since", ["tick", 0, 1, 1], ["tick", 0, 0, 0]);
 			await steps("open", ["tick", 4 * MIN, 0, 0], ["tick", 2 * MIN, 1, 1]);
 			working = true;
 			touchedAt += 1;
@@ -480,8 +481,8 @@ describe("the reader alone", () => {
 			await readings.done();
 			assert.deepEqual([asked, most], [2, 2]);
 			const isSilent = (each: Known) =>
-				each.forge.kind === "read" && each.forge.pull !== null && "reason" in each.forge.pull
-					? [each.git.kind, each.forge.pull.reason, each.forge.pull.detail]
+				each.forge.kind === "read" && "reason" in each.forge.pulls
+					? [each.git.kind, each.forge.pulls.reason, each.forge.pulls.detail]
 					: each;
 			const word = ["read", "unclear", "gh took too long"];
 			assert.deepEqual(

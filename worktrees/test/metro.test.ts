@@ -259,7 +259,12 @@ describe("a look", () => {
 		});
 		for (const { head, branch } of made) {
 			assert.equal(times(commands, `rev-list --count ${head}`), 1);
-			assert.equal(times(await forge.calls(), `head=acme:${branch}`), 1);
+			// Before it is called approved, once more after its reviews.
+			assert.equal(times(await forge.calls(), `head=acme:${branch}`), 2);
+			assert.equal(
+				times(await forge.calls(), `/${made.indexOf(made.find((each) => each.head === head)!) + 1}/reviews`),
+				1,
+			);
 		}
 		assert.equal(times(commands, "worktree list"), 1, "once for the repository");
 		const before = (await forge.calls()).length;
@@ -295,7 +300,9 @@ describe("a look", () => {
 		assert.equal(times(commands, `rev-list --count ${a.head}`), 1);
 		assert.equal(times(commands, `rev-list --count ${b.head}`), 0);
 		const calls = await forge.calls();
-		assert.deepEqual([times(calls, `head=acme:${a.branch}`), times(calls, `head=acme:${b.branch}`)], [1, 0]);
+		// Its reviews once, and the list before and after them, as it is approved.
+		assert.deepEqual([times(calls, `head=acme:${a.branch}`), times(calls, `head=acme:${b.branch}`)], [2, 0]);
+		assert.deepEqual([times(calls, "/1/reviews"), times(calls, "/2/reviews")], [1, 0]);
 		// From the moment it worked, nothing said any more that it can be merged: not with the agent at rest, either.
 		const maps = metro.told(from).map((each) => JSON.parse(each) as MetroRead);
 		const first = maps.findIndex((map) => lineOf(map, a)?.agent === "working");

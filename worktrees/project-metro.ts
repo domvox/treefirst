@@ -5,7 +5,7 @@
 // What was read of a worktree (`metro-reads.ts`, once for everybody) is told only to who may configure the session's
 // agents and use its machine there: asked for each line right before it is told, with nothing awaited in between, and
 // before a reading is wished for. A line leaves the map in the moment the person loses the session, as the map is worked
-// out of Pi's live list (`mapOf`); what stands behind Configure and Use goes at the next telling, a look at the latest.
+// out of Pi's live list (`mapTold`); what stands behind Configure and Use goes at the next telling, a look at the latest.
 
 import {
 	type Admission,
@@ -14,14 +14,12 @@ import {
 	type Ctx,
 	constant,
 	deny,
-	type EpochMs,
 	type FacetHost,
 	isChordError,
 	type PiRoamPrincipal,
 	Question,
 	RequestInbox,
 	SelectionList,
-	type SelectionRow,
 	type SessionId,
 	sessionOf,
 	sleep,
@@ -32,27 +30,27 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { callerOfPrincipal, givesTo, ServerRuntime, serveSelections, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { WorktreeId } from "./contract.ts";
 import { DraftStore } from "./drafts.ts";
 import { mayUse } from "./machine.ts";
 import { messages } from "./messages.ts";
-import { type AgentNow, type MetroMap, type MetroRead, MOST_LINES, ProjectMetro } from "./metro-contract.ts";
-import {
-	type Ask,
-	type End,
-	type GitFacts,
-	type LineFacts,
-	mapOf,
-	notKnown,
-	READING,
-	sharedOf,
-} from "./metro-lines.ts";
+import { type MetroMap, MOST_LINES, ProjectMetro } from "./metro-contract.ts";
+import { type Ask, READING } from "./metro-lines.ts";
 import { type Known, MetroReads, type Mode, serveMetroReads, type ToldJobs } from "./metro-reads.ts";
+import {
+	type Doing,
+	doingOf,
+	type Found,
+	mapTold,
+	type Own,
+	ownIn,
+	type Told,
+	toldLine,
+	type Where,
+} from "./metro-told.ts";
 import { Turns } from "./metro-turns.ts";
-import { below } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { mainLocation, ticksOn } from "./session.ts";
 import { type WorktreeRecord, WorktreeStore } from "./store.ts";
@@ -73,63 +71,6 @@ const GRACE_MS = 300;
 /** The Inbox's page, and how many of them are read. */
 const PAGE = 100;
 const PAGES = 20;
-
-/** What the stores have of a session: the worktrees made for it, and whether it is a worker. */
-type Found = {
-	readonly made: readonly WorktreeRecord[];
-	readonly worker: boolean;
-	readonly unstarted: boolean;
-	readonly workerAt: number;
-};
-/** Where a session's main conversation works (`null`: nowhere); `unsaid`: it did not say. */
-type Where = { readonly at: Location | null } | "unsaid";
-/**
- * What makes a session a line: its own worktree it works in, or that it is a worker that has none yet (`row`: `null`).
- * `place`: what is said in the place of git while it is not known that it works in `row`, the last made for it.
- */
-type Own = Pick<Found, "worker" | "unstarted"> & {
-	readonly row: WorktreeRecord | null;
-	readonly createdAt: number;
-	readonly place: "there" | GitFacts;
-};
-const UNSAID = { ...notKnown("unreachable", "where this session works can't be read"), at: null };
-
-/**
- * A line as it was told: all but what Pi says of the session, live. `working` and `touchedAt`: as the
- * list had them when this was looked up.
- */
-type ToldLine = Omit<LineFacts, "name" | "agent" | "shared"> & {
-	readonly unstarted: boolean;
-	readonly working: boolean;
-	readonly touchedAt: number;
-	readonly known: Known | undefined;
-	/** Where git has it: only worktrees of one repository can share files. */
-	readonly repository: string;
-};
-type Told = {
-	readonly lines: readonly ToldLine[];
-	/** The sessions that would be lines, had the map more. */
-	readonly rest: readonly SessionId[];
-	readonly asks: MetroRead["asks"];
-};
-
-/** A line as one end of an overlap: one whose place is not known, or that may not be read, has nothing known of it. */
-const endOf = ({
-	session,
-	worktree,
-	repository,
-	known,
-}: Pick<ToldLine, "session" | "worktree" | "repository" | "known">): End => ({
-	session,
-	worktree,
-	place: repository,
-	isReadable: known !== undefined,
-	changes: known?.changes ?? READING,
-	pairs: known?.pairs ?? [],
-});
-
-type Doing = { readonly working: boolean; readonly touchedAt: EpochMs };
-const doingOf = ({ attention, touchedAt }: SelectionRow): Doing => ({ working: attention === "working", touchedAt });
 
 /** Serves `ProjectMetro` on `host`, with the reader behind it, which leaves alone what `jobs` has work under way for. */
 export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs): void {
@@ -215,23 +156,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			/** What `session` is, as far as it is known; `null`: no line. */
 			const ownOf = (session: SessionId): Own | null => {
 				const its = found.get(session);
-				if (its === undefined) return null;
-				const { made, worker, unstarted, workerAt } = its;
-				const where = wheres.get(session);
-				const last = made.at(-1);
-				// One that has a worktree and does not say whether it works there is no session without one.
-				if (last !== undefined && (where === undefined || where === "unsaid"))
-					return {
-						row: last,
-						worker,
-						unstarted,
-						createdAt: last.createdAt,
-						place: where === undefined ? READING : UNSAID,
-					};
-				const at = typeof where === "object" ? where.at : null;
-				const row = made.find((e) => e.machine === at?.machine && below(e.path, at.folder) !== undefined);
-				if (row !== undefined) return { row, worker, unstarted, createdAt: row.createdAt, place: "there" };
-				return unstarted ? { row: null, worker, unstarted, createdAt: workerAt, place: "there" } : null;
+				return its === undefined ? null : ownIn(its, wheres.get(session));
 			};
 			/** The open requests the person may answer, by the session that asked, as Pi lists them for them. */
 			const asked = async (ctx: Ctx): Promise<ReadonlyMap<string, readonly Ask[]> | undefined> => {
@@ -323,29 +248,15 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					some.filter((each, i) => rights[i] && isGone(each)).map(({ session }) => session),
 				);
 				told.set({
-					lines: shown.map(({ session, own, working, touchedAt, asks: its, title, may: mayRead }): ToldLine => {
-						const { row, worker, unstarted, createdAt, place } = own;
-						const said = row === null || !mayRead || place !== "there" ? undefined : known.get(row.worktree);
-						return {
-							session,
-							worktree: row?.worktree ?? null,
-							branch: row?.branch ?? "",
-							worker,
-							unstarted,
-							working,
-							touchedAt,
-							createdAt,
+					lines: shown.map(({ own, title, may: mayRead, ...its }) =>
+						toldLine({
+							...its,
+							own,
+							draft: title,
 							may: mayRead,
-							git: place === "there" ? (said?.git ?? READING) : place,
-							forge: said?.forge ?? READING,
-							settled: said?.settled === true,
-							draft: mayRead ? title : "",
-							asks: its,
-							busy: said?.busy === true,
-							known: said,
-							repository: row === null || !mayRead ? "" : `${row.machine}\n${row.repository}`,
-						};
-					}),
+							known: own.row === null ? undefined : known.get(own.row.worktree),
+						}),
+					),
 					rest: wanted.map(({ session }) => session).filter((each) => !isShown.has(each) && !isLeftOut.has(each)),
 					asks: asks === undefined ? "unknown" : "known",
 				});
@@ -415,21 +326,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			return {
 				map: self.derive([list.list, told], ([{ rows }, now]): MetroMap => {
 					if (now === undefined) return READING;
-					const live = new Map(rows.map((row) => [sessionOf(row.row as WorkspaceId), row]));
-					const lines = now.lines.filter(({ session }) => live.has(session));
-					const ends = lines.map(endOf);
-					const facts = lines.map(({ unstarted, working, touchedAt, known, repository, ...line }): LineFacts => {
-						const row = live.get(line.session)!;
-						return {
-							...line,
-							name: row.name,
-							agent: agentOf(row, unstarted),
-							// It was at work since this was looked up, or then.
-							settled: line.settled && !working && row.touchedAt === touchedAt,
-							shared: sharedOf(endOf({ ...line, known, repository }), ends),
-						};
-					});
-					return mapOf(facts, now.asks, now.rest.filter((session) => live.has(session)).length);
+					return mapTold(now, new Map(rows.map((row) => [sessionOf(row.row as WorkspaceId), row])));
 				}),
 				look: async ({ now }) => {
 					if (mode !== "now") mode = now ? "now" : "tick";
@@ -442,11 +339,6 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 		},
 		{ admit: admitPerson },
 	);
-}
-
-function agentOf({ attention }: SelectionRow, unstarted: boolean): AgentNow {
-	if (attention === "working" || attention === "failed") return attention;
-	return unstarted ? "unstarted" : "idle";
 }
 
 const NOT_HERE: Admission<never> = deny("worktrees: not present in this place", messages.message("notPresent"));
