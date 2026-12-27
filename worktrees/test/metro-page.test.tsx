@@ -18,7 +18,7 @@ import { as, CASES, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtur
 import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
 import { clock, hide, metro, NARROW, the, WIDE } from "./metro-world.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
-import { closeWorld } from "./page-world.tsx";
+import { closeWorld, sessionIn } from "./page-world.tsx";
 
 afterEach(closeWorld);
 
@@ -411,10 +411,15 @@ describe("Metro's doors", () => {
 			page.things.makeWorkspace({ kind, workspace, name, input, by } as never) as Promise<string>;
 		const project = await make(Project.name, page.team, "Shop", { folder: `${home}/shop` });
 		const session = await make(SessionWorkspace.name, project, "Fix login", { model: null, location: null });
+		const alone = await sessionIn(page, "Fix login");
+		page.render(<MetroPaneView conversation={ROOT_CONVERSATION} route={NOWHERE} session={alone} />);
+		await waitFor(() => the("[data-metro-pane] [data-metro-line]"));
+		await page.loaded();
+		assert.ok(document.querySelector("[data-metro-whole]") === null, "no page of its own where it is in no project");
 		page.render(<MetroPaneView conversation={ROOT_CONVERSATION} route={NOWHERE} session={session as SessionId} />);
 		await waitFor(() => the("[data-metro-pane] [data-metro-line]"));
 		assert.ok(document.querySelector("[class*=place]") === null, "its tab and the chat say where it is");
-		const whole = the("[data-metro-whole]").getAttribute("href")!;
+		const whole = (await waitFor(() => the("[data-metro-whole]"))).getAttribute("href")!;
 		assert.ok(whole.includes(project), `${whole} is the project's`);
 		navigate(whole);
 		page.render(<Shown />);

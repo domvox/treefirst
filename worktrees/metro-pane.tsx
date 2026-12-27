@@ -2,6 +2,7 @@
 // and a view of a project on a page of its own.
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import {
 	ErrorLine,
 	NotAvailable,
@@ -53,10 +54,15 @@ export function MetroPaneView({ session }: SidePartProps<undefined>) {
 function Beside({ session }: { readonly session: SessionId }) {
 	const hold = useWorkspace(session, METRO_INFO);
 	const links = useLinks();
+	const parent = hold.kind === "ready" ? (hold.held.data.info.parent ?? undefined) : undefined;
+	const above = useWorkspace(parent, METRO_INFO);
 	if (hold.kind === "unavailable") return <NotAvailable />;
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
-	const parent = hold.kind === "ready" ? (hold.held.data.info.parent ?? undefined) : undefined;
-	const whole = parent && links.href({ kind: "workspace", workspace: parent }, { kind: "view", view: MetroView });
+	// Only a project has the view: a session right below Pi, say, shows its map here alone.
+	const whole =
+		parent !== undefined && above.kind === "ready" && above.held.data.info.kind === Project.name
+			? links.href({ kind: "workspace", workspace: parent }, { kind: "view", view: MetroView })
+			: undefined;
 	return <MetroMap here={session} key={parent} project={parent} whole={whole} />;
 }
 

@@ -18,8 +18,8 @@
 	--ticket: light-dark(oklch(0.968 0.059 94), oklch(0.279 0.038 89));
 	--error: light-dark(oklch(0.551 0.206 25), oklch(0.739 0.161 25));
 
-	--ground: var(--semantic-color-background-surface);
 	--paper: var(--semantic-color-background-canvas);
+	--inset: var(--semantic-color-background-surface);
 	--ink: var(--semantic-color-text-primary);
 	--muted: var(--semantic-color-text-secondary);
 	--line: var(--semantic-color-border-secondary);
@@ -36,8 +36,6 @@
 	flex: 1 0 auto;
 	inline-size: 100%;
 	min-inline-size: 0;
-	min-block-size: 100%;
-	background: var(--ground);
 	color: var(--ink);
 	font-family: var(--semantic-font-family-ui);
 	font-size: 1rem;
@@ -46,9 +44,11 @@
 	overflow-wrap: break-word;
 }
 
-/* The side entry scrolls by itself; on a page of its own the page's main area does. */
+/* The side entry scrolls by itself, so the map's head stays at the pane's own edge; on a page of its own the page's main
+ * area scrolls, with an edge around it. */
 .pane {
 	block-size: 100%;
+	padding: var(--semantic-dimension-space-padding-medium);
 	overflow: auto;
 }
 
@@ -100,7 +100,8 @@
 }
 
 .page {
-	--edge: clamp(0.75rem, 4.1cqi - 0.25rem, 3.5rem);
+	/* What it stands in has its own edge around it: only a wide page gets more. */
+	--edge: clamp(0rem, 4.1cqi - 1.75rem, 2.5rem);
 	--space: clamp(0.875rem, 0.44rem + 1.65cqi, 1.625rem);
 	--radius: 1rem;
 	display: grid;
@@ -108,7 +109,7 @@
 	grid-template-columns: minmax(0, 1fr);
 	inline-size: min(100% - 2 * var(--edge), 74rem);
 	margin-inline: auto;
-	padding-block: var(--space);
+	padding-block-end: var(--space);
 }
 
 /* The head */
@@ -141,7 +142,7 @@
 .mark {
 	inline-size: 2.25rem;
 	block-size: 2.25rem;
-	stroke: var(--ground);
+	stroke: var(--paper);
 	stroke-width: 3.7;
 }
 
@@ -1156,7 +1157,7 @@
 	position: relative;
 	z-index: 5;
 	border-block: 1px solid var(--line);
-	background: var(--ground);
+	background: var(--inset);
 	scroll-margin-block: 5rem 0.75rem;
 }
 
@@ -1165,7 +1166,7 @@
 	grid-template-columns: var(--who) minmax(0, 1fr);
 	gap: 1rem 0;
 	padding: 1.25rem var(--side) 1.375rem;
-	--surface: var(--ground);
+	--surface: var(--inset);
 }
 
 .about {
@@ -1542,7 +1543,7 @@
 	}
 
 	.shared:hover {
-		background: var(--ground);
+		background: var(--inset);
 	}
 }
 
