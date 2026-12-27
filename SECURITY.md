@@ -13,6 +13,9 @@ On this repository’s GitHub page, open **Security → Report a vulnerability**
 - **Reading is not restricted.** Agents can read files outside the worktree, secrets included.
 - **Worktrees share Git data** including branches, tags, the stash, configuration and remotes. Filters named by the repository (LFS, for example) still run. Turning hooks off is a setting a command can undo.
 - **Ports, databases, caches and services are shared.** A session’s subagents share its worktree.
+- **A reviewer’s shell is no sandbox either.** It can write, push, read secrets and use the network as you can. The plugin notices a committed file that was changed in its checkout, not a change undone in the same command, nor anything written elsewhere.
+- **A reviewer’s approval is a model’s opinion, not a security check.** It reads code others wrote, which may try to sway it. A person who writes to the reviewer can sway it, too.
+- **No limit on tokens or money.** The reviewer’s limit counts reviews. Workers have none.
 - **Other tools.** While a worktree is required, the plugin blocks agents from using MCP tools, typing in terminals or running unrecognized tools, even inside their own worktree.
 - **Outside the checks.** The plugin does not check your own terminal, the Files pane or MCP servers started outside a tool call. Another plugin’s hook may change a call after this one looked at it.
 - **A plugin that is off or removed guards nothing.** “Disable here” on the switch instead blocks `bash`, `write`, `edit` and whatever else may change something. Reading, drafts and calls to subagents and workers still run, and those are held to the same rule.
@@ -43,4 +46,5 @@ On this repository’s GitHub page, open **Security → Report a vulnerability**
 
 - The plugin keeps no token. `gh` and `tea` use their own sign-ins on the session’s machine.
 - It talks to the git remote (fetch, and push after confirmation) and, for pull requests, to the forge.
+- **With a reviewer on**, Pi also stores the workers’ task texts, the orchestrator’s messages and the reviewer’s findings, until the orchestrator’s session is removed. The code, the task and the messages go to the provider of the reviewer’s model: a second one, if it is another than the workers’.
 - Pi stores folder names, branches, drafts and notes. Keep passwords out of notes. **Go on later** stores a checksum of uncommitted changes, not copies of the files.

@@ -1,3 +1,20 @@
+## [Unreleased]
+
+### Added
+
+- A reviewer, off by default. A person picks a model and a number of reviews in the orchestrator's Worktree pane. When the
+  orchestrator asks, a fresh session judges one exact commit of a worker against its task, in a checkout of its own above
+  which it stands, so that nothing in the commit instructs it. Problems go to the worker; an approval counts only for that
+  commit and task, is a model's opinion, and sends or merges nothing.
+- The gate holds a reviewer's session to reading, `bash` in its unchanged checkout, and handing its verdict in, whatever
+  the switch says, for as long as that session exists.
+- The person who turned it on is asked in Pi's Inbox when the rounds make no progress.
+
+### Changed
+
+- While a reviewer is on, Pi stores the workers' task texts, the orchestrator's messages and the findings.
+- The plugin needs `pi.providers`, for the model picker.
+
 ## [0.4.0]
 
 Needs Pi Roam 1.12.0. The first release of this fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT), as
