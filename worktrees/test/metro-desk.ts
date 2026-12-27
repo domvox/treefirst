@@ -81,7 +81,7 @@ export async function desk(count = 1, shared = false) {
 		touchedAt: 1,
 		busy: (_key: string) => false,
 		/** Called before each command; what it answers (`Ended`) is how that ends, without having run. */
-		before: (_command: Command): unknown => undefined,
+		before: (_command: Command, _stop: AbortSignal | undefined): unknown => undefined,
 	};
 	const reach = async ({ path }: WorktreeRecord) => {
 		const node = new NodeExecutionEnv({ cwd: path }) as unknown as ExecutionEnv;
@@ -92,7 +92,7 @@ export async function desk(count = 1, shared = false) {
 				const exec: ExecutionEnv["exec"] = async (argv, options, ctx) => {
 					const command = named(argv as readonly string[], options?.cwd ?? path);
 					ran.push(command);
-					const own = (await its.before(command)) as Ended | undefined;
+					const own = (await its.before(command, ctx.abortSignal)) as Ended | undefined;
 					const end =
 						own ??
 						(command.program === "gh"
@@ -166,6 +166,7 @@ export async function desk(count = 1, shared = false) {
 				.lines.find(({ session }) => session === `s${i}`)!
 				.waits.map(({ kind }) => kind),
 		want,
+		ctx: withAbortSignal(ends.signal, context),
 		/** Wishes, and waits until all of it is read; a map told on the way wishes for what does not hold any more. */
 		read: async (mode: Mode = "new", later = 0): Promise<void> => {
 			its.now += later;

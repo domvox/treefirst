@@ -245,6 +245,9 @@ describe("ready for a merge", () => {
 			"a right is missing": ready({}, {}, { may: false }),
 			"the agent works": ready({}, {}, { agent: "working" }),
 			"it was read before the agent stopped": ready({}, {}, { settled: false }),
+			"it does not belong together": ready({}, { bound: notKnown("moved") }),
+			"another number of files was here then": ready({}, { uncommitted: 2 }),
+			"it was asked about another commit": ready({}, { about: OTHER }),
 			"a draft": ready({}, { pull: { ...pull, state: "draft" } }),
 			closed: ready({}, { pull: { ...pull, state: "closed" } }),
 			"merged already": ready({}, { pull: { ...pull, state: "merged" } }),
@@ -274,6 +277,24 @@ describe("ready for a merge", () => {
 			const said = waitsIn(facts);
 			assert.ok(!said.includes("merge") && !said.includes("unchecked"), `${what}: ${said}`);
 		}
+	});
+
+	it("is not said to have passed or to be approved by what does not belong together, and that is not known", () => {
+		for (const facts of [ready({}, { bound: notKnown("moved") }), ready({}, { uncommitted: 1 })]) {
+			const { stations, turn } = lineOf(facts);
+			for (const at of ["checks", "review"] as const)
+				assert.deepEqual(stations[at], notKnown("moved"), JSON.stringify(stations[at]));
+			assert.deepEqual([turn, mapOf([facts], "known").unsure], ["unknown", 1]);
+		}
+		// What failed, or was asked for, is said all the same.
+		const failed = ready({}, { bound: notKnown("moved"), checks: { passed: 1, failed: 1, pending: 0 } });
+		assert.equal(lineOf(failed).stations.checks.kind, "failed");
+		// Nothing is ready to be sent or pushed on it, either.
+		const bound = notKnown("moved");
+		const drafted = factsOf(1, gitOf(HERE, { count: 1 }), forgeOf(HERE, { bound }), { draft: "New" });
+		const behind = ready({}, { bound, pull: pullOf(7, "Open", OTHER), stands: "ahead" });
+		for (const facts of [drafted, behind])
+			assert.deepEqual([waitsIn(facts), mapOf([facts], "known").unsure], [[], 1]);
 	});
 
 	it("4: without any check it is unchecked, never passed", () => {

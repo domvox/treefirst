@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -26,6 +26,7 @@ import { claimOf } from "../worktree-git.ts";
 import { amid, ending, withGit } from "./between.ts";
 import { type ForgeWorld, forgeWorld, LOGIN, pullOf } from "./forge-world.ts";
 import { agentIs, lineOf, type Made, type Metro, openMetro, reviewed, working } from "./metro-world.ts";
+import { COPY } from "./plugin-copy.ts";
 import { commit, git, repositories } from "./repositories.ts";
 import { SSH_SKIP, type SshServer, sshServer } from "./ssh.ts";
 import { create, madeAt, type Placed, type World, world } from "./world.ts";
@@ -213,6 +214,52 @@ describe("on a server", () => {
 		assert.deepEqual(commands.slice(marks[0]! + 1, marks[1]), []);
 		assert.equal(waits, true, "it was to be read again");
 		assert.ok(lineOf(await metro.settled(), b) !== undefined);
+	});
+});
+
+describe("a session that does not say where it works", () => {
+	/** The sessions that never answer that, whoever asks. */
+	const silent = new Set<string>();
+	before(async () => {
+		w = await world();
+		// The plugin asks a session through one function: in the server's copy it does not answer for these.
+		const file = join(COPY, "session.ts");
+		const text = await readFile(file, "utf8");
+		const real = "export function mainLocation(";
+		assert.ok(text.includes(real));
+		Object.assign(globalThis, { metroSilent: silent });
+		const instead = `
+export function mainLocation(host: Host, session: SessionId, context: Context): Promise<Location | null> {
+	const { metroSilent } = globalThis as unknown as { metroSilent?: ReadonlySet<string> };
+	if (metroSilent?.has(session) !== true) return whereItIs(host, session, context);
+	return new Promise((_, reject) => context.abortSignal?.addEventListener("abort", () => reject(new Error("silent"))));
+}
+`;
+		await writeFile(file, `${text.replace(real, "function whereItIs(")}${instead}`);
+		await w.t.apply(context);
+	});
+	after(async () => {
+		Reflect.deleteProperty(globalThis, "metroSilent");
+		await w?.close();
+	});
+
+	it("stays a line, not known, holds up no other, and is read once it does", async () => {
+		const at = await w.project("Silent", { on: true });
+		const [near, far] = [await working(w, at, "near-silent"), await working(w, at, "far-silent")];
+		silent.add(far.session);
+		const began = Date.now();
+		const metro = await open(at);
+		await metro.until((map) => lineOf(map, near)?.forgeAt != null, "the other line");
+		assert.ok(Date.now() - began < 5000, "told while the silent one is waited for");
+		const map = await metro.until((now) => lineOf(now, far)?.says === "unreachable", "the silent one");
+		const line = lineOf(map, far)!;
+		assert.deepEqual([line.stations.copy.kind, line.waits, line.gitAt], ["unknown", [], null]);
+		// Without a forge the other's pull request is not known, either.
+		assert.deepEqual([map.lines.length, map.more, map.unsure, map.readAt], [2, 0, 2, null]);
+		silent.clear();
+		await metro.look();
+		const after = await metro.until((now) => lineOf(now, far)?.stations.copy.kind === "stands", "it says so again");
+		assert.equal(after.lines.length, 2);
 	});
 });
 

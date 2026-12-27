@@ -785,7 +785,10 @@ export class Readings {
 	): Promise<T | O> {
 		const limit = AbortSignal.timeout(ms);
 		try {
-			return await work(withAbortSignal(limit, stop === undefined ? ctx : withAbortSignal(stop, ctx)));
+			const said = await work(withAbortSignal(limit, stop === undefined ? ctx : withAbortSignal(stop, ctx)));
+			// A command that was stopped may still have ended by itself, with nothing to go by.
+			if (stop?.aborted === true) throw new Interrupted();
+			return said;
 		} catch (error) {
 			ctx.abortSignal?.throwIfAborted();
 			if (stop?.aborted === true || error instanceof Interrupted) throw new Interrupted();

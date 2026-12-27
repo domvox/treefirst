@@ -8,6 +8,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import { type Command, type Desk, desk } from "./metro-desk.ts";
 import { commit, git, pushElsewhere } from "./repositories.ts";
 
@@ -213,6 +214,50 @@ describe("while Pi changes a worktree", () => {
 		await d.readings.done();
 		assert.deepEqual([d.waits(), d.errors], [["merge"], []], "it goes on once Pi is done");
 	});
+
+	it("the command that runs there is stopped, and all of it is read again after", async () => {
+		d = await desk();
+		let [isBusy, stopped, looked] = [false, false, 0];
+		d.busy = () => isBusy;
+		d.before = async ({ args }, stop) => {
+			if (!args.startsWith("status ") || ++looked > 1) return;
+			await new Promise((next) => stop?.addEventListener("abort", next));
+			stopped = true;
+			return { exitCode: 130 };
+		};
+		d.want("new");
+		while (looked === 0) await wait(5);
+		isBusy = true;
+		d.readings.begun(`session\n${d.rows[0]!.session}`);
+		await wait(50);
+		assert.equal(stopped, true);
+		const from = d.ran.length;
+		await wait(600);
+		assert.deepEqual(d.since(from), []);
+		isBusy = false;
+		await d.readings.done();
+		assert.deepEqual([d.waits(), d.errors], [["merge"], []]);
+	});
+
+	it("what Pi did between the forge's answer and the last look is read again as well", async () => {
+		d = await desk();
+		let [isBusy, reviewed, once] = [false, false, true];
+		d.busy = () => isBusy;
+		d.before = ({ args }) => {
+			if (args.includes("/reviews")) reviewed = true;
+			else if (reviewed && once && args.startsWith("rev-parse --path-format=absolute")) {
+				once = false;
+				isBusy = true;
+				// Sent, say, or closed: nothing in the worktree tells.
+				d.forge.pulls[0] = { ...d.forge.pulls[0]!, state: "closed" };
+				setTimeout(() => {
+					isBusy = false;
+				}, 100);
+			}
+		};
+		await d.read();
+		assert.deepEqual([once, d.waits(), d.line().stations.pull.kind], [false, [], "closed"]);
+	});
 });
 
 describe("the forge", () => {
@@ -245,5 +290,26 @@ describe("shared files", () => {
 		await d.read("now", 20_000);
 		assert.deepEqual(d.line(1).stations.commits, { kind: "some", count: null }, "none left");
 		assert.deepEqual([sharing(0), sharing(1)], [[], []]);
+	});
+});
+
+describe("what is kept", () => {
+	it("goes with the worktree nobody asks for any more, and all that was kept for it", async () => {
+		d = await desk(3, true);
+		await d.read();
+		const { readings, rows, ctx } = d;
+		assert.deepEqual(readings.kept, { worktrees: 3, peers: 6, pairs: 6, repositories: 2, forges: 0, changed: 0 });
+		readings.ended(`session\n${rows[1]!.session}`);
+		const wish = (count: number) =>
+			rows.slice(0, count).map((row) => ({ row, working: false, touchedAt: 1 as EpochMs }));
+		d.now += 20 * MIN;
+		readings.want(wish(1), "new", ctx);
+		d.now += 20 * MIN;
+		readings.want(wish(1), "new", ctx);
+		await readings.done();
+		assert.deepEqual(readings.kept, { worktrees: 1, peers: 0, pairs: 0, repositories: 2, forges: 0, changed: 0 });
+		d.now += 31 * MIN;
+		readings.want([], "tick", ctx);
+		assert.deepEqual(Object.values(readings.kept), [0, 0, 0, 0, 0, 0]);
 	});
 });

@@ -24,6 +24,7 @@ import {
 	type SelectionRow,
 	type SessionId,
 	sessionOf,
+	sleep,
 	until,
 	untilAborted,
 	type Watchable,
@@ -31,6 +32,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { callerOfPrincipal, givesTo, ServerRuntime, serveSelections, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { WorktreeId } from "./contract.ts";
@@ -38,8 +40,9 @@ import { DraftStore } from "./drafts.ts";
 import { mayUse } from "./machine.ts";
 import { messages } from "./messages.ts";
 import { type AgentNow, type MetroMap, type MetroRead, MOST_LINES, ProjectMetro } from "./metro-contract.ts";
-import { type Ask, type LineFacts, mapOf, READING, sharedOf } from "./metro-lines.ts";
+import { type Ask, type GitFacts, type LineFacts, mapOf, notKnown, READING, sharedOf } from "./metro-lines.ts";
 import { type Known, MetroReads, type Mode, serveMetroReads, type ToldJobs } from "./metro-reads.ts";
+import { Turns } from "./metro-turns.ts";
 import { below } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { mainLocation, ticksOn } from "./session.ts";
@@ -55,19 +58,32 @@ const Sessions = worktreesPlugin.selection("metro-sessions", {
 
 /** How many sessions are looked up at once. */
 const AT_ONCE = 8;
-/** How long a session may take to say where it works. */
+/** How long a session may take to say where it works, and how long the map waits for one that was never asked. */
 const WHERE_MS = 10_000;
+const GRACE_MS = 300;
 /** The Inbox's page, and how many of them are read. */
 const PAGE = 100;
 const PAGES = 20;
 
-/** What makes a session a line: its own worktree it works in, or that it is a worker that has none yet (`row`: `null`). */
-type Own = {
-	readonly row: WorktreeRecord | null;
+/** What the stores have of a session: the worktrees made for it, and whether it is a worker. */
+type Found = {
+	readonly made: readonly WorktreeRecord[];
 	readonly worker: boolean;
 	readonly unstarted: boolean;
-	readonly createdAt: number;
+	readonly workerAt: number;
 };
+/** Where a session's main conversation works (`null`: nowhere); `unsaid`: it did not say. */
+type Where = { readonly at: Location | null } | "unsaid";
+/**
+ * What makes a session a line: its own worktree it works in, or that it is a worker that has none yet (`row`: `null`).
+ * `place`: what is said in the place of git while it is not known that it works in `row`, the last made for it.
+ */
+type Own = Pick<Found, "worker" | "unstarted"> & {
+	readonly row: WorktreeRecord | null;
+	readonly createdAt: number;
+	readonly place: "there" | GitFacts;
+};
+const UNSAID = { ...notKnown("unreachable", "where this session works can't be read"), at: null };
 
 /**
  * A line as it was told: all but what Pi says of the session, live. `working` and `touchedAt`: as the
@@ -113,9 +129,16 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			/** Counts what may have changed what is told. */
 			const wake = self.writable(0);
 			const again = () => wake.set(wake.value + 1);
-			/** What each session was found to be, and those to look up anew; `null`: no line. */
-			const owns = new Map<SessionId, Own | null>();
+			/** What was found of each session, and those to look up anew. */
+			const found = new Map<SessionId, Found>();
 			const stale = new Set<SessionId>();
+			/** Where each works as it said last, those being asked, and those to be asked once more after that. */
+			const wheres = new Map<SessionId, Where>();
+			const asking = new Map<SessionId, Promise<void>>();
+			const once = new Set<SessionId>();
+			const turns = new Turns(AT_ONCE);
+			/** This object's life: what a session is asked under, as no telling waits for it. */
+			let live: Ctx<PiRoamPrincipal> | undefined;
 			/** What the agents of each did when the list last said so. */
 			const agents = new Map<SessionId, Doing>();
 			let asks: ReadonlyMap<string, readonly Ask[]> | undefined;
@@ -134,21 +157,57 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					return false;
 				}
 			};
-			const ownOf = async (session: SessionId, ctx: Ctx): Promise<Own | null> => {
+			const findOf = async (session: SessionId, ctx: Ctx): Promise<Found> => {
 				const made = (await store.rows({ session }, ctx)).filter(({ ready }) => ready);
 				const worker = await workers.workerOf({ session }, ctx);
-				const more = { worker: worker !== null, unstarted: worker?.started === false };
-				if (made.length > 0) {
-					const bound = withAbortSignal(AbortSignal.timeout(WHERE_MS), ctx);
-					const at = await mainLocation(runtime.value.host, session, bound).catch(() => {
-						// Archived or removed since, or it does not say.
-						ctx.abortSignal?.throwIfAborted();
-						return null;
-					});
-					const row = made.find((e) => e.machine === at?.machine && below(e.path, at.folder) !== undefined);
-					if (row !== undefined) return { row, ...more, createdAt: row.createdAt };
+				const unstarted = worker?.started === false;
+				return { made, worker: worker !== null, unstarted, workerAt: worker?.createdAt ?? 0 };
+			};
+			/** Asks `session` where it works; the map is told once it has said, or has not in time. */
+			const locate = (session: SessionId): void => {
+				if (asking.has(session)) {
+					once.add(session);
+					return;
 				}
-				return more.unstarted ? { row: null, ...more, createdAt: worker!.createdAt } : null;
+				const ctx = live;
+				if (ctx === undefined) return;
+				const ask = async () => {
+					const bound = withAbortSignal(AbortSignal.timeout(WHERE_MS), ctx);
+					const said = mainLocation(runtime.value.host, session, bound).then(
+						(at): Where => ({ at }),
+						(): Where => "unsaid",
+					);
+					const late = untilAborted(bound).then((): Where => "unsaid");
+					wheres.set(session, await Promise.race([said, late]));
+				};
+				const asked = turns.run("", ask).finally(() => {
+					asking.delete(session);
+					if (ctx.abortSignal?.aborted === true) return;
+					if (once.delete(session)) locate(session);
+					again();
+				});
+				asking.set(session, asked);
+			};
+			/** What `session` is, as far as it is known; `null`: no line. */
+			const ownOf = (session: SessionId): Own | null => {
+				const its = found.get(session);
+				if (its === undefined) return null;
+				const { made, worker, unstarted, workerAt } = its;
+				const where = wheres.get(session);
+				const last = made.at(-1);
+				// One that has a worktree and does not say whether it works there is no session without one.
+				if (last !== undefined && (where === undefined || where === "unsaid"))
+					return {
+						row: last,
+						worker,
+						unstarted,
+						createdAt: last.createdAt,
+						place: where === undefined ? READING : UNSAID,
+					};
+				const at = typeof where === "object" ? where.at : null;
+				const row = made.find((e) => e.machine === at?.machine && below(e.path, at.folder) !== undefined);
+				if (row !== undefined) return { row, worker, unstarted, createdAt: row.createdAt, place: "there" };
+				return unstarted ? { row: null, worker, unstarted, createdAt: workerAt, place: "there" } : null;
 			};
 			/** The open requests the person may answer, by the session that asked, as Pi lists them for them. */
 			const asked = async (ctx: Ctx): Promise<ReadonlyMap<string, readonly Ask[]> | undefined> => {
@@ -178,15 +237,25 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				const { rows } = list.list.value;
 				const sessions = rows.map(({ row }) => sessionOf(row as WorkspaceId));
 				const there = new Set(sessions);
-				for (const session of owns.keys()) if (!there.has(session)) owns.delete(session);
-				const unknown = sessions.filter((session) => stale.has(session) || !owns.has(session));
+				for (const session of found.keys())
+					if (!there.has(session)) {
+						found.delete(session);
+						wheres.delete(session);
+					}
+				const unknown = sessions.filter((session) => stale.has(session) || !found.has(session));
 				// What it was stays until it is known what it is: what happens to it meanwhile is noted all the same.
 				for (const session of unknown) stale.delete(session);
 				for (let at = 0; at < unknown.length; at += AT_ONCE) {
 					const some = unknown.slice(at, at + AT_ONCE);
-					const found = await Promise.all(some.map((session) => ownOf(session, ctx)));
-					for (const [i, session] of some.entries()) owns.set(session, found[i]!);
+					const each = await Promise.all(some.map((session) => findOf(session, ctx)));
+					for (const [i, session] of some.entries()) {
+						found.set(session, each[i]!);
+						if (each[i]!.made.length > 0) locate(session);
+					}
 				}
+				// Mostly they say at once; one that does not holds up nobody, and is a line that is being read until then.
+				const first = sessions.flatMap((session) => (wheres.has(session) ? [] : (asking.get(session) ?? [])));
+				if (first.length > 0) await Promise.race([Promise.all(first), sleep(GRACE_MS, ctx)]);
 				if (areAsksOld) {
 					areAsksOld = false;
 					asks = await asked(ctx).catch(() => {
@@ -198,8 +267,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				}
 				const all = rows.flatMap((row, i) => {
 					const session = sessions[i]!;
-					const own = owns.get(session);
-					return own == null ? [] : [{ session, own, ...doingOf(row), asks: asks?.get(session) ?? [] }];
+					const own = ownOf(session);
+					return own === null ? [] : [{ session, own, ...doingOf(row), asks: asks?.get(session) ?? [] }];
 				});
 				// Those that ask, then the last active.
 				const wanted = [
@@ -210,8 +279,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				const known = new Map(
 					((await reads.known({ worktrees: ids }, ctx)) as Known[]).map((each) => [each.worktree, each]),
 				);
-				const isGone = ({ own: { row } }: (typeof wanted)[number]) =>
-					row !== null && known.get(row.worktree)?.gone === true;
+				const isGone = ({ own: { row, place } }: (typeof wanted)[number]) =>
+					row !== null && place === "there" && known.get(row.worktree)?.gone === true;
 				// One git has no more is no line: as many more are looked at.
 				const some = wanted.slice(0, MOST_LINES + wanted.filter(isGone).length);
 				const titles = await Promise.all(
@@ -231,8 +300,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				);
 				told.set({
 					lines: shown.map(({ session, own, working, touchedAt, asks: its, title, may: mayRead }): ToldLine => {
-						const { row, worker, unstarted, createdAt } = own;
-						const said = row === null || !mayRead ? undefined : known.get(row.worktree);
+						const { row, worker, unstarted, createdAt, place } = own;
+						const said = row === null || !mayRead || place !== "there" ? undefined : known.get(row.worktree);
 						return {
 							session,
 							worktree: row?.worktree ?? null,
@@ -243,7 +312,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 							touchedAt,
 							createdAt,
 							may: mayRead,
-							git: said?.git ?? READING,
+							git: place === "there" ? (said?.git ?? READING) : place,
 							forge: said?.forge ?? READING,
 							settled: said?.settled === true,
 							draft: mayRead ? title : "",
@@ -257,14 +326,31 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					asks: asks === undefined ? "unknown" : "known",
 				});
 				// Those git has no more, too: it may have one again.
-				const wishes = some.flatMap(({ session, own: { row }, working, touchedAt }, i) =>
-					row !== null && rights[i] && (isShown.has(session) || isLeftOut.has(session))
+				const wishes = some.flatMap(({ session, own: { row, place }, working, touchedAt }, i) =>
+					row !== null && place === "there" && rights[i] && (isShown.has(session) || isLeftOut.has(session))
 						? [{ row, working, touchedAt }]
 						: [],
 				);
 				if (wishes.length > 0) await reads.want({ wishes, mode: how }, ctx);
 			};
 
+			// A session given a worktree is a line from then on.
+			self.onLive(async (ctx) => {
+				live = ctx;
+				for (const session of found.keys()) stale.add(session);
+				again();
+				const ends = (key: string) => {
+					const session = key.startsWith("session\n") ? (key.slice("session\n".length) as SessionId) : undefined;
+					if (session === undefined || !agents.has(session)) return;
+					stale.add(session);
+					again();
+				};
+				const stop = jobs.follow(() => undefined, ends);
+				await untilAborted(ctx).finally(() => {
+					live = undefined;
+					stop();
+				});
+			});
 			// What an agent does is noted as the list says it, however long a telling takes: a reading from before one stopped
 			// must not pass for one from after.
 			self.on(list.list, async ({ value: { rows } }, ctx) => {
@@ -277,7 +363,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					if (was?.working === now.working && was.touchedAt === now.touchedAt) continue;
 					agents.set(session, now);
 					stale.add(session);
-					const own = owns.get(session)?.row;
+					const own = ownOf(session)?.row;
 					if (own != null) changed.push({ worktree: own.worktree, ...now });
 				}
 				for (const session of agents.keys()) if (!there.has(session)) agents.delete(session);
@@ -289,17 +375,6 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				again();
 			});
 			self.on(reads.revision, again);
-			// A session given a worktree is a line from then on.
-			self.onLive(async (ctx) => {
-				const ends = (key: string) => {
-					const session = key.startsWith("session\n") ? (key.slice("session\n".length) as SessionId) : undefined;
-					if (session === undefined || !agents.has(session)) return;
-					stale.add(session);
-					again();
-				};
-				const stop = jobs.follow(() => undefined, ends);
-				await untilAborted(ctx).finally(stop);
-			});
 			self.on(wake, async (_call, ctx) => {
 				const how = mode;
 				mode = "new";
@@ -347,7 +422,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				}),
 				look: async ({ now }) => {
 					if (mode !== "now") mode = now ? "now" : "tick";
-					for (const session of owns.keys()) stale.add(session);
+					for (const session of agents.keys()) stale.add(session);
 					areAsksOld = true;
 					again();
 					return null;
