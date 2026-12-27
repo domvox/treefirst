@@ -251,7 +251,7 @@ function Notice({
 								<b>
 									<bdi>{line.name}</bdi>
 								</b>
-								<span>{waitWords(t, wait)}</span>
+								<span>{waitWords(t, line, wait)}</span>
 							</span>
 							<Drawing of="arrow" />
 						</button>
@@ -287,10 +287,7 @@ function Axis({ lines, children }: { readonly lines: readonly Line[]; readonly c
 			<div aria-hidden="true" className={styles.zones}>
 				<span>{t("metroDisk")}</span>
 				<span title={forge}>{forge}</span>
-				<span>
-					<span className={styles.long}>{t("metroMain")}</span>
-					<span className={styles.short}>{t("metroMainShort")}</span>
-				</span>
+				<span>{t("metroTarget")}</span>
 				{STATIONS.map((at) => (
 					<span className={styles.station} key={at}>
 						{t(STATION_NAMES[at])}

@@ -10,7 +10,17 @@ import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
 import { type Line, type Shared, STATIONS, type StationName } from "./metro-contract.ts";
 import { branches, COLORS, type Drawn, drawnOf, filesOf, letterOf, type Numbers, waitKey } from "./metro-look.ts";
-import { captionOf, MARK_WORDS, STATION_NAMES, saidOf, together, WHY, waitWords, wordOf } from "./metro-words.ts";
+import {
+	besideOf,
+	captionOf,
+	MARK_WORDS,
+	STATION_NAMES,
+	saidOf,
+	sentenceOf,
+	together,
+	WHY,
+	waitWords,
+} from "./metro-words.ts";
 import type { Playing } from "./use-metro.ts";
 
 const useTexts = () => useMessages(messages);
@@ -154,7 +164,7 @@ function Branch({ count: many, at, join }: { readonly count: number; readonly at
 /** What a line's agents do now, and beside it what else is worth a word. */
 export function State({ line, whole = false }: { readonly line: Line; readonly whole?: boolean }) {
 	const { t } = useTexts();
-	const says = t(wordOf(line));
+	const says = sentenceOf(t, line);
 	const out = line.tree.kind === "read" && line.tree.uncommitted > 0 ? t("metroOut", line.tree.uncommitted) : "";
 	if (line.agent !== "working") return <span className={styles.state}>{says}</span>;
 	const more = whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
@@ -202,11 +212,11 @@ export function LineRow(props: LineRowProps) {
 	const letter = letterOf(number);
 	const from = branches(line);
 	const spoken = STATIONS.map((at) => {
-		const caption = captionOf(t, line, at);
+		const caption = `${captionOf(t, line, at)}${besideOf(t, line, at)}`;
 		const drawn = drawnOf(line, at);
 		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[drawn === "notRead" ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
 	});
-	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : t(wordOf(line))];
+	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : sentenceOf(t, line)];
 	return (
 		<li
 			className={styles.row}
@@ -281,6 +291,7 @@ export function LineRow(props: LineRowProps) {
 				{STATIONS.map((at, index) => {
 					const under = drawnOf(line, at);
 					const caption = captionOf(t, line, at);
+					const beside = besideOf(t, line, at);
 					const waits = from.get(at);
 					const moment = playing?.at === at ? playing : undefined;
 					const met = join !== undefined && at === "commits";
@@ -303,8 +314,12 @@ export function LineRow(props: LineRowProps) {
 							<span className={styles.pin}>
 								<Sign at={at} under={under} />
 								{caption === "" ? null : (
-									<span className={styles.caption} data-long={caption.length > 10 ? "" : undefined}>
+									<span
+										className={styles.caption}
+										data-long={at !== "merged" && caption.length > 10 ? "" : undefined}
+									>
 										{caption}
+										{beside === "" ? null : <span className={styles.beside}>{beside}</span>}
 									</span>
 								)}
 							</span>
@@ -424,7 +439,7 @@ export function LineDetails(props: LineDetailsProps) {
 					{line.waits.map((wait) => (
 						<p className={styles.ask} key={waitKey(wait)}>
 							<Bang />
-							<span>{waitWords(t, wait)}</span>
+							<span>{waitWords(t, line, wait)}</span>
 						</p>
 					))}
 					{shared.map((each) => {

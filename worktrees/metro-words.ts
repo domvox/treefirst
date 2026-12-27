@@ -36,6 +36,7 @@ const SAYS = {
 	asked: "metroSayAsked",
 	merge: "metroSayMerge",
 	unchecked: "metroSayUnchecked",
+	skipped: "metroSaySkipped",
 	send: "metroSaySend",
 	push: "metroSayPush",
 	look: "metroSayLook",
@@ -52,6 +53,7 @@ const SAYS = {
 	checksOld: "metroSayChecksOld",
 	checksRunning: "metroSayChecksRunning",
 	inReview: "metroSayInReview",
+	approvedDraft: "metroSayApprovedDraft",
 	merged: "metroSayMerged",
 	closed: "metroSayClosed",
 	working: "metroWorks",
@@ -76,15 +78,35 @@ export const WHY = {
 	unclear: "metroWhySilent",
 } as const satisfies Record<NotKnown["reason"], string>;
 
-/** What `wait` is about, in one sentence: an agent's question in its own words. */
-export function waitWords(t: T, wait: Wait): string {
+/**
+ * The branch `into` where it is another one than origin's default branch, or that is not known; `""`: it is that one, which
+ * goes without saying, or the forge does not say where it goes.
+ */
+const elsewhere = (into: string, { defaultBranch }: Line) => (into === defaultBranch ? "" : into);
+
+/**
+ * Where what is here went, or where its open pull request goes, if that is worth a word (`elsewhere`). What is merged says it
+ * by itself: it may be another pull request than the one that is shown.
+ */
+function targetOf(line: Line): string {
+	const { pull, merged } = line.stations;
+	if ("into" in merged) return elsewhere(merged.into, line);
+	return pull.kind === "open" ? elsewhere(pull.into, line) : "";
+}
+
+/** What `wait` of `line` is about, in one sentence: an agent's question in its own words. */
+export function waitWords(t: T, line: Line, wait: Wait): string {
 	switch (wait.kind) {
 		case "asked":
 			return wait.question ? wait.text : t("metroWaitAsks", wait.text);
 		case "merge":
-			return t("metroWaitMerge", wait.number);
+			return t("metroWaitMerge", wait.number, elsewhere(wait.into, line));
 		case "unchecked":
-			return t("metroWaitUnchecked", wait.number);
+			return t(
+				line.stations.checks.kind === "skipped" ? "metroWaitSkipped" : "metroWaitUnchecked",
+				wait.number,
+				elsewhere(wait.into, line),
+			);
 		case "send":
 			return t("metroWaitSend", wait.title);
 		case "push":
@@ -101,8 +123,16 @@ export function waitWords(t: T, wait: Wait): string {
 /** The most a station's caption counts up to. */
 const count = (n: number) => (n > 999 ? "999+" : `${n}`);
 
+/** What `captionOf` leaves for where there is room: how many checks did not run beside those that passed. */
+export function besideOf(t: T, { stations: { checks } }: Line, at: StationName): string {
+	return at === "checks" && checks.kind === "passed" && checks.skipped > 0
+		? `, ${t("metroFactSkipped", checks.skipped)}`
+		: "";
+}
+
 /** The few letters under a station; `""`: its sign says it all. */
-export function captionOf(t: T, { stations }: Line, at: StationName): string {
+export function captionOf(t: T, line: Line, at: StationName): string {
+	const { stations } = line;
 	switch (at) {
 		case "copy":
 			return stations.copy.kind === "broken" ? t("metroCapBroken") : "";
@@ -119,6 +149,7 @@ export function captionOf(t: T, { stations }: Line, at: StationName): string {
 		case "checks": {
 			const fact = stations.checks;
 			if (fact.kind === "none") return t("metroCapNone");
+			if (fact.kind === "skipped") return t("metroCapSkipped");
 			if (fact.kind === "running") return t("metroCapRunning");
 			if (fact.kind === "failed") return t("metroCapFailed", fact.failed);
 			if (fact.kind === "old") return t("metroCapOld");
@@ -131,20 +162,30 @@ export function captionOf(t: T, { stations }: Line, at: StationName): string {
 			return kind === "old" ? t("metroCapOldReview") : "";
 		}
 		case "merged": {
+			// Where it goes, or went, stands under the last station before anything does, where it is not the default branch.
+			const target = targetOf(line);
 			const { kind } = stations.merged;
+			if (target !== "") return t("into" in stations.merged ? "metroCapInto" : "metroFactInto", target);
 			return kind === "merged" ? t("metroCapYes") : kind === "old" ? t("metroCapOld") : "";
 		}
 	}
 }
 
 /**
- * The key of a line's one sentence. The server's word is not the whole of it: an open pull request that waits for a review
- * may have its approval already, and with several of them the forge did say something.
+ * A line's one sentence. The server's word is not the whole of it: with several pull requests the forge did say something,
+ * and where one goes elsewhere than into the default branch, that is said with it.
  */
-export function wordOf({ says, stations: { pull, review } }: Line) {
-	if (says === "forgeUnknown" && pull.kind === "unknown" && pull.reason === "severalPulls") return "metroSaySeveral";
-	if (says !== "inReview" || review.kind !== "approved") return SAYS[says];
-	return pull.kind === "open" && pull.draft ? "metroSayApprovedDraft" : "metroSayApproved";
+export function sentenceOf(t: T, line: Line): string {
+	const { says, stations } = line;
+	const { pull } = stations;
+	if (says === "forgeUnknown" && pull.kind === "unknown" && pull.reason === "severalPulls")
+		return t("metroSaySeveral");
+	const target = targetOf(line);
+	if (target !== "" && says === "merged") return t("metroSayMergedInto", target);
+	const said = t(SAYS[says]);
+	return target !== "" && (says === "merge" || says === "unchecked" || says === "skipped")
+		? t("metroSayInto", said, target)
+		: said;
 }
 
 /** What is said of one station in the details: in words, and of which commit. */
@@ -203,24 +244,32 @@ export function saidOf(t: T, line: Line, at: StationName): Said {
 			const pull = stations.pull;
 			if (pull.kind !== "open" && pull.kind !== "merged" && pull.kind !== "closed") break;
 			const stands = STANDS[pull.stands];
-			const text =
-				pull.kind === "open"
-					? t(pull.draft ? "metroFactDraft" : "metroFactOpen", pull.number)
-					: pull.kind === "merged"
-						? t("metroFactMergedPull", pull.number, pull.into)
-						: t("metroFactClosed", pull.number);
-			return { text: together(text, stands === undefined ? "" : t(stands)), commit: pull.commit };
+			const target = elsewhere(pull.into, line);
+			const words = { open: "metroFactOpen", merged: "metroFactMergedPull", closed: "metroFactClosed" } as const;
+			const said = t(pull.kind === "open" && pull.draft ? "metroFactDraft" : words[pull.kind], pull.number);
+			const went = pull.kind === "merged" && target !== "";
+			return {
+				text: together(
+					went ? `${said} ${t("metroCapInto", target)}` : said,
+					went || target === "" ? "" : t("metroFactInto", target),
+					stands === undefined ? "" : t(stands),
+				),
+				commit: pull.commit,
+			};
 		}
 		case "checks": {
 			const checks = stations.checks;
 			if (checks.kind === "none") return { text: t("metroFactNoChecks"), commit: checks.commit };
+			if (checks.kind === "skipped")
+				return { text: t("metroFactAllSkipped", checks.skipped), commit: checks.commit };
 			if (!("passed" in checks)) break;
-			const { passed, failed, pending } = checks;
+			const { passed, skipped, failed, pending } = checks;
 			return {
 				text: together(
 					t("metroFactChecks", passed, passed + failed + pending),
 					failed === 0 ? "" : t("metroFactFailed", failed),
 					pending === 0 ? "" : t("metroFactPending", pending),
+					skipped === 0 ? "" : t("metroFactSkipped", skipped),
 					checks.kind === "old" ? t(OLD[checks.why]) : "",
 				),
 				commit: checks.commit,
@@ -244,8 +293,13 @@ export function saidOf(t: T, line: Line, at: StationName): Said {
 		}
 		case "merged": {
 			const merged = stations.merged;
-			if (merged.kind === "merged") return { text: t("metroFactMerged", merged.into) };
-			if (merged.kind === "old") return { text: t("metroFactMergedOld", merged.into) };
+			if (merged.kind !== "merged" && merged.kind !== "old") break;
+			return {
+				text: together(
+					merged.into === "" ? t("metroSayMerged") : t("metroFactMerged", merged.into),
+					merged.kind === "old" ? t("metroFactMergedMore") : "",
+				),
+			};
 		}
 	}
 	return { text: t("metroFactNotYet") };

@@ -12,10 +12,11 @@ import { navigate, PageView, usePageView, type ViewRoute } from "@earendil-works
 import { waitFor } from "@testing-library/dom";
 import { messages } from "../messages.ts";
 import { type Line, MARKS, type MetroMap, type MetroRead, STATIONS } from "../metro-contract.ts";
-import { metroEn, metroPl } from "../metro-messages.ts";
+import { besidePolish, metroEn, metroPl } from "../metro-messages.ts";
 import { MetroPaneView } from "../metro-pane.tsx";
 import { as, CASES, LIST, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
 import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
+import { targets } from "./metro-lines.node.ts";
 import { clock, hide, metro, NARROW, the, WIDE } from "./metro-stage.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
 import { closeWorld, sessionIn } from "./page-world.tsx";
@@ -471,7 +472,7 @@ describe("Metro only shows", () => {
 		const bare: Line = {
 			...shortcuts,
 			stations: { ...shortcuts.stations, pull: { ...pull, url: "" } },
-			waits: [{ kind: "merge", at: "merged", number: 18, url: "" }],
+			waits: [{ kind: "merge", at: "merged", number: 18, url: "", into: "main" }],
 		};
 		const { page, tell, looks } = await metro(mapOf([bare, SEARCH, UNCLEAR]));
 		await drawn(3);
@@ -576,23 +577,6 @@ describe("Metro only shows", () => {
 		assert.ok(document.querySelector("[data-metro-pull]") === null, "none of them is the one to open");
 	});
 
-	it("says that an approval is there, where the pull request is still a draft", async () => {
-		const [line] = LINES as readonly [Line];
-		const pull = line.stations.pull as Extract<Line["stations"]["pull"], { kind: "open" }>;
-		const of = (draft: boolean): Line => ({
-			...line,
-			stations: { ...line.stations, pull: { ...pull, draft } },
-			waits: [],
-			marks: line.under,
-			says: "inReview",
-		});
-		const { tell } = await metro(mapOf([of(true)]));
-		const state = () => text("[data-metro-line=s1] [class*=state]");
-		await waitFor(() => assert.equal(state(), "Approved, still a draft"));
-		tell(mapOf([of(false)]));
-		await waitFor(() => assert.equal(state(), "Approved"));
-	});
-
 	it("explains a silence once, for every station it is about", async () => {
 		const { page } = await metro(BUSY);
 		await drawn(6);
@@ -601,6 +585,50 @@ describe("Metro only shows", () => {
 		assert.match(said[0]!, /^Not known\. The forge did not answer.*tea took too long$/);
 		assert.deepEqual(said.slice(1), ["Not known.", "Not known.", "Not known."]);
 	});
+});
+
+describe("Metro of the server's own lines", () => {
+	for (const [width, viewport] of WIDTHS)
+		it(`names each other target than the default branch, and what did not run, at ${width}`, async () => {
+			const { page } = await metro(mapOf(await targets()), { viewport, language: "pl" });
+			await drawn(7);
+			assert.match(text("[class*=zones]"), /Cel/);
+			assert.doesNotMatch(text("[class*=zones]"), /Główna/);
+			const caption = (n: number, at: string) =>
+				document.querySelector<HTMLElement>(`[data-metro-line=s${n}] [data-at=${at}] [class*=caption]`);
+			const long = "release/2026-12-winter-sale-hotfixes";
+			assert.deepEqual(
+				[1, 2, 3, 4, 5, 6, 7].map((n) => caption(n, "merged")?.textContent ?? ""),
+				["do release", "", `do ${long}`, "z release", `z ${long}`, "tak", ""],
+			);
+			// Seen there, whatever the name's length, and never over the station beside it.
+			for (const n of [1, 3, 4, 5]) {
+				const box = caption(n, "merged")!.getBoundingClientRect();
+				const [review, merged] = ["review", "merged"].map((at) => {
+					const { left, width } = the(`[data-at=${at}] [data-sign]`, lineOf(`s${n}`)).getBoundingClientRect();
+					return left + width / 2;
+				}) as [number, number];
+				assert.ok(box.width > 20 && box.left > review + (merged - review) / 4, `${n}: ${box.left} to ${box.right}`);
+				assert.ok(Math.abs((box.left + box.right) / 2 - merged) < 1.5, `${n} is under its station`);
+			}
+			assert.equal(caption(1, "checks")!.innerText, viewport === WIDE ? "3/3, 1 pominięty" : "3/3");
+			assert.match(button("s1").getAttribute("aria-label")!, /Testy: [^.]*, 3\/3, 1 pominięty\./);
+			assert.equal(caption(2, "checks")!.innerText, "pominięte");
+			assert.ok(
+				document.querySelector("[data-metro-line=s2] [data-at=checks] [data-sign=ticked]") === null,
+				"no tick",
+			);
+			assert.match(lineOf("s7").textContent!, /Zgoda jest, PR to szkic/);
+			const waits = [...document.querySelectorAll("[data-metro-wait]")].map((each) => each.textContent!);
+			assert.match(waits[0]!, /PR #1 do release: zgoda i testy są/);
+			assert.match(waits[1]!, /PR #2: zgoda jest, wszystkie testy pominięto/);
+			assert.deepEqual(overflows(), []);
+			for (const session of ["s1", "s3", "s5"]) {
+				await page.user.click(button(session));
+				await waitFor(() => the(`[data-metro-details=${session}]`));
+				assert.deepEqual(overflows(), [], session);
+			}
+		});
 });
 
 describe("Metro asks for a look", () => {
@@ -746,8 +774,12 @@ describe("Metro's texts", () => {
 	it("are there in Polish with the same keys and arguments as in English", () => {
 		assert.equal(metroPl.namespace, messages.namespace);
 		const polish = metroPl.messages;
-		assert.deepEqual(Object.keys(polish).sort(), Object.keys(metroEn).sort());
-		for (const [key, english] of Object.entries(metroEn)) {
+		// And the names that stand beside it: of the plugin's other words none is half there.
+		const all = messages.translations.find(({ locale }) => locale === "en")!.messages;
+		const beside = Object.keys(besidePolish).map((key) => [key, all[key]!] as const);
+		const whole = [...Object.entries(metroEn), ...beside];
+		assert.deepEqual(Object.keys(polish).sort(), whole.map(([key]) => key).sort());
+		for (const [key, english] of whole) {
 			const own = polish[key]!;
 			assert.equal(typeof own, typeof english, key);
 			if (typeof own !== "function" || typeof english !== "function") continue;
@@ -802,6 +834,6 @@ describe("Metro's texts", () => {
 		await drawn(6);
 		await page.loaded();
 		assert.match(text("[data-metro-notice]"), /2 sprawy dla Ciebie/);
-		assert.match(text("[data-metro]"), /Na dysku.*Główna gałąź/s);
+		assert.match(text("[data-metro]"), /Na dysku.*Cel/s);
 	});
 });

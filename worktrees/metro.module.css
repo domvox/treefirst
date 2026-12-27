@@ -517,10 +517,6 @@
 	grid-column: span 3;
 }
 
-.short {
-	display: none;
-}
-
 .network {
 	position: relative;
 	isolation: isolate;
@@ -721,6 +717,13 @@
 	/* The zones' rule stops at a word that is as wide as its station. */
 	padding-inline: 0.125rem;
 	background: linear-gradient(var(--surface) 0 0) center / 100% 1.1em no-repeat;
+}
+
+/* The name of a branch may be of any length. */
+.stop[data-at="merged"] .caption {
+	max-inline-size: 7.5rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .stop[data-under="failed"] .caption {
@@ -1688,14 +1691,6 @@
 		font-size: 0.71875rem;
 	}
 
-	.long {
-		display: none;
-	}
-
-	.short {
-		display: inline;
-	}
-
 	.state,
 	.caption {
 		font-size: 0.78125rem;
@@ -1718,8 +1713,13 @@
 
 /* A word that is wider than its station: there the sign says it, which the key names. */
 @container metro (inline-size < 45rem) {
-	.caption[data-long] {
+	.caption[data-long],
+	.beside {
 		display: none;
+	}
+
+	.stop[data-at="merged"] .caption {
+		max-inline-size: 4rem;
 	}
 }
 
