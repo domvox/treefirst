@@ -6,6 +6,7 @@ import type { Messages, Translator } from "@earendil-works/pi-roam/v1";
 import type { messages } from "./messages.ts";
 import type { Line, NotKnown, Stands, StationName, Wait } from "./metro-contract.ts";
 import { type Drawn, drawnOf, partlyOf } from "./metro-look.ts";
+import { quotable } from "./metro-quote.ts";
 
 /** The plugin's words in the reader's language. */
 export type T = typeof messages extends Messages<infer N, infer M> ? Translator<N, M> : never;
@@ -103,36 +104,45 @@ function shortened(name: string, room: number): string {
 	return `${signs.slice(0, room - 1 - end).join("")}…${signs.slice(-end).join("")}`;
 }
 
-/**
- * What `wait` of `line` is about, in one sentence: an agent's question in its own words. `room`: the most signs a branch's
- * name takes of it.
- */
-export function waitWords(t: T, line: Line, wait: Wait, room = Number.POSITIVE_INFINITY): string {
-	const into = "into" in wait ? shortened(elsewhere(wait.into, line), room) : "";
+/** What a wait is about: Metro's own words, and after them, as a quote alone, what an agent wrote. */
+export type Waits = { readonly words: string; readonly quote?: string };
+
+/** The most signs of a branch's name, and of what an agent wrote. */
+export type Rooms = { readonly branch: number; readonly quote: number };
+const WHOLE: Rooms = { branch: Number.POSITIVE_INFINITY, quote: Number.POSITIVE_INFINITY };
+
+/** As much of a question or request, and of a draft's title, as the contract takes: one this long was cut before. */
+const [TEXT_HELD, TITLE_HELD] = [4000, 500];
+
+/** What `wait` of `line` is about. No text of an agent's is ever a sentence of Metro: it is told as the agent's, in quotes. */
+export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): Waits {
+	const { checks } = line.stations;
+	const into = "into" in wait ? shortened(elsewhere(wait.into, line), rooms.branch) : "";
 	switch (wait.kind) {
 		case "asked":
-			return wait.question ? wait.text : t("metroWaitAsks", wait.text);
+			return {
+				words: t(wait.question ? "metroAgentAsks" : "metroAgentWants"),
+				quote: quotable(wait.text, rooms.quote, TEXT_HELD),
+			};
 		case "merge": {
 			const partly = partlyOf(line);
-			if (partly === undefined) return t("metroWaitMerge", wait.number, into);
-			return t("metroWaitPartly", wait.number, into, partly.passed, partly.all, partly.skipped);
+			if (partly === undefined) return { words: t("metroWaitMerge", wait.number, into) };
+			return { words: t("metroWaitPartly", wait.number, into, partly.passed, partly.all, partly.skipped) };
 		}
 		case "unchecked":
-			return t(
-				line.stations.checks.kind === "skipped" ? "metroWaitSkipped" : "metroWaitUnchecked",
-				wait.number,
-				into,
-			);
+			return {
+				words: t(checks.kind === "skipped" ? "metroWaitSkipped" : "metroWaitUnchecked", wait.number, into),
+			};
 		case "send":
-			return t("metroWaitSend", wait.title);
+			return { words: t("metroAgentDraft"), quote: quotable(wait.title, rooms.quote, TITLE_HELD) };
 		case "push":
-			return t("metroWaitPush", wait.number);
+			return { words: t("metroWaitPush", wait.number) };
 		case "look":
-			return wait.expected === 0 ? t("metroWaitLook") : t("metroWaitLookFor", wait.expected);
+			return { words: wait.expected === 0 ? t("metroWaitLook") : t("metroWaitLookFor", wait.expected) };
 		case "stopped":
-			return t("metroWaitStopped");
+			return { words: t("metroWaitStopped") };
 		case "broken":
-			return t("metroWaitBroken");
+			return { words: t("metroWaitBroken") };
 	}
 }
 

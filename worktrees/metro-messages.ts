@@ -35,7 +35,10 @@ export const metroEn = {
 	metroAsksUnknown: "Not known whether an agent asks you something",
 	metroShowAll: (count: number) => `Show all ${count}`,
 	metroShowLess: "Show fewer",
-	metroWaitAsks: (text: string) => `Asks for your consent: ${text}`,
+	metroAgentAsks: "The agent asks:",
+	metroAgentWants: "The agent asks for your consent:",
+	metroQuoteOpens: "“",
+	metroQuoteEnds: "”",
 	metroWaitMerge: (number: number, into: string) =>
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved and its checks passed. The next step is yours.`,
 	metroWaitPartly: (number: number, into: string, passed: number, all: number, skipped: number) =>
@@ -44,7 +47,7 @@ export const metroEn = {
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved. The forge has no checks of it.`,
 	metroWaitSkipped: (number: number, into: string) =>
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved, but all of its checks were skipped or have no result.`,
-	metroWaitSend: (title: string) => `The draft “${title}” waits for you to send it.`,
+	metroAgentDraft: "The agent's PR draft waits for you to send it:",
 	metroWaitPush: (number: number) => `PR #${number} lacks the new commits. Only you can send them.`,
 	metroWaitLook: "It is not known whether the PR was opened. Look on the forge.",
 	metroWaitLookFor: (number: number) => `PR #${number} was opened, but the forge does not show it. Look there.`,
@@ -70,6 +73,7 @@ export const metroEn = {
 	// What an agent does now, and the one sentence of a line.
 	metroHere: "You are here",
 	metroWorks: "At work",
+	metroWorksAsked: "At work, waits for an answer",
 	metroOut: (count: number) => `${en(count, "file")} not committed`,
 	metroSayAsked: "Waits for an answer",
 	metroSayMerge: "Approved, tests passed",
@@ -216,7 +220,10 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroAsksUnknown: "Unklar, ob ein Agent dich etwas fragt",
 	metroShowAll: (count) => `Alle ${count} zeigen`,
 	metroShowLess: "Weniger zeigen",
-	metroWaitAsks: (text) => `Bittet um deine Zustimmung: ${text}`,
+	metroAgentAsks: "Der Agent fragt:",
+	metroAgentWants: "Der Agent bittet um deine Zustimmung:",
+	metroQuoteOpens: "„",
+	metroQuoteEnds: "“",
 	metroWaitMerge: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung und Tests sind da. Der nächste Schritt liegt bei dir.`,
 	metroWaitPartly: (number, into, passed, all, skipped) =>
@@ -225,7 +232,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da. Tests hat der Git-Server keine.`,
 	metroWaitSkipped: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da, aber alle Tests sind übersprungen oder ohne Ergebnis.`,
-	metroWaitSend: (title) => `Der Entwurf „${title}“ wartet darauf, dass du ihn sendest.`,
+	metroAgentDraft: "Der PR-Entwurf des Agenten wartet darauf, dass du ihn sendest:",
 	metroWaitPush: (number) => `In PR #${number} fehlen die neuen Commits. Nur du kannst sie senden.`,
 	metroWaitLook: "Unklar, ob der PR geöffnet wurde. Sieh auf dem Git-Server nach.",
 	metroWaitLookFor: (number) => `PR #${number} wurde geöffnet, der Git-Server zeigt ihn aber nicht. Sieh dort nach.`,
@@ -249,6 +256,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroFirstText: "Jede Linie erscheint, sobald sie gelesen ist.",
 	metroHere: "Du bist hier",
 	metroWorks: "Arbeitet",
+	metroWorksAsked: "Arbeitet, wartet auf Antwort",
 	metroOut: (count) => `${de(count, "Datei", "Dateien")} nicht committet`,
 	metroSayAsked: "Wartet auf Antwort",
 	metroSayMerge: "Zustimmung und Tests sind da",
@@ -391,7 +399,10 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroAsksUnknown: "Nie wiadomo, czy agenci o coś pytają",
 	metroShowAll: (count) => `Pokaż wszystkie (${count})`,
 	metroShowLess: "Pokaż mniej",
-	metroWaitAsks: (text) => `Prosi o Twoją zgodę: ${text}`,
+	metroAgentAsks: "Agent pyta:",
+	metroAgentWants: "Agent prosi o Twoją zgodę:",
+	metroQuoteOpens: "„",
+	metroQuoteEnds: "”",
 	metroWaitMerge: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda i testy są. Teraz Twoja decyzja.`,
 	metroWaitPartly: (number, into, passed, all, skipped) =>
@@ -400,7 +411,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, testów nie ma. Teraz Twoja decyzja.`,
 	metroWaitSkipped: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, ale wszystkie testy są pominięte lub bez wyniku. Teraz Twoja decyzja.`,
-	metroWaitSend: (title) => `Szkic „${title}” czeka, aż go wyślesz.`,
+	metroAgentDraft: "Szkic PR od agenta czeka, aż go wyślesz:",
 	metroWaitPush: (number) => `W PR #${number} brakuje nowych commitów. Tylko Ty możesz je wysłać.`,
 	metroWaitLook: "Nie wiadomo, czy PR powstał. Sprawdź na serwerze.",
 	metroWaitLookFor: (number) => `PR #${number} powstał, ale serwer go nie pokazuje. Sprawdź tam.`,
@@ -424,6 +435,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroFirstText: "Każda pojawi się, gdy tylko ją odczytam.",
 	metroHere: "Tu jesteś",
 	metroWorks: "Pracuje",
+	metroWorksAsked: "Pracuje, czeka na odpowiedź",
 	metroOut: (count) => `${pl(count, "plik", "pliki", "plików")} poza commitem`,
 	metroSayAsked: "Czeka na odpowiedź",
 	metroSayMerge: "Zgoda i testy są",
