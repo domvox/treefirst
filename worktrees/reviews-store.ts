@@ -140,8 +140,8 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		 * answers those. Safe to repeat.
 		 */
 		turnOff: method(obj({ session: SessionId, grant: opt(GrantId) }), arr(ReviewRow)),
-		/** Notes a part of what `worker` was asked; one of the same call takes the place of the other. */
-		note: method(obj({ worker: WorkerId, orchestrator: SessionId, part: TaskPart })),
+		/** Notes a part of what `worker` was asked; `false`: one of the same call is noted, and stays. */
+		note: method(obj({ worker: WorkerId, orchestrator: SessionId, part: TaskPart }), bool()),
 		/** Forgets the part of call `call`: it surely was not sent. */
 		unnote: method(obj({ worker: WorkerId, call: str() })),
 		/** What `worker` was asked, its task first, then each message as it was sent. */
@@ -520,13 +520,13 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					let newest = -1;
 					for await (const row of tx.rows(tasks, taskOf(worker))) {
-						if (row.call === part.call) return null;
+						if (row.call === part.call) return false;
 						newest = row.number;
 					}
 					// A task noted after a message of it: it still comes first.
 					const number = part.call === "" ? 0 : Math.max(newest, 0) + 1;
 					tx.put(tasks, { worker, number, orchestrator, ...part });
-					return null;
+					return true;
 				}, ctx),
 			unnote: ({ worker, call }, ctx) =>
 				self.tx(async (tx) => {
@@ -678,15 +678,18 @@ export async function settingOf(
 	return setting?.grant === role.grant ? setting : null;
 }
 
-/** Notes what `worker` is asked under `role`, while a reviewer is on there; `whole`: nothing before it is unknown. */
+/**
+ * Notes what `worker` is asked under `role`, while a reviewer is on there; `whole`: nothing before it is unknown. Whether
+ * it was noted now, and not before.
+ */
 export async function noteTask(
 	role: Pick<Role, "session" | "grant">,
 	worker: WorkerId,
 	{ call, text, whole }: { readonly call: string; readonly text: string; readonly whole: boolean },
 	root: Ctx<PiRoamPrincipal>,
-): Promise<void> {
+): Promise<boolean> {
 	const setting = await settingOf(role, root);
-	if (setting === null) return;
+	if (setting === null) return false;
 	const part = { call, text, whole, setting: setting.setting };
-	await (await root.get(ReviewsStore, {})).note({ worker, orchestrator: role.session, part }, root);
+	return (await root.get(ReviewsStore, {})).note({ worker, orchestrator: role.session, part }, root);
 }

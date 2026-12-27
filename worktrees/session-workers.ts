@@ -22,7 +22,8 @@
 // the step it is in: that one runs to its end, so that nothing is left half-made.
 //
 // Turning the role off takes it at once, wins over one being given meanwhile, and answers once no send is under way
-// (`sends`), so nothing goes out after it. Nothing here stops, merges, pushes, moves back or removes anything, and no
+// (`sends`), so nothing goes out after it. A reviewer turned on under it ends with it (`review-end.ts`), and while one is
+// on, what a worker is asked is noted for it. Nothing here stops a worker, merges, pushes, moves back or removes anything, and no
 // caller names a session: a worker is named by its key among the orchestrator's own.
 
 import { createHash } from "node:crypto";
@@ -45,7 +46,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import type { Location } from "@earendil-works/pi-roam/v1/harness";
+import type { InputAuthor, Location } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerOfPrincipal,
 	type ExecutionEnv,
@@ -65,6 +66,8 @@ import { placed, type Reaching, reachedFor } from "./machine.ts";
 import { messages, refusalWords } from "./messages.ts";
 import { below, branchOf, joinPath, parentOf, slugOf, worktreesFolderOf } from "./names.ts";
 import { mayMakeIn, sessionNow, switchAt } from "./places.ts";
+import { endReviews } from "./review-end.ts";
+import { noteTask, ReviewsStore } from "./reviews-store.ts";
 import { type Host, mainLocation, sessionModel, ticksOn } from "./session.ts";
 import { admitPresent, type Make, makeAndMove, wordsOf } from "./session-worktree.ts";
 import { type WorktreeRecord, WorktreeStore } from "./store.ts";
@@ -97,7 +100,7 @@ const POLL_MS = 1_000;
 const ENTRIES = 50;
 
 /** What the calls work with. */
-type Work = {
+export type Work = {
 	readonly session: SessionId;
 	readonly reaching: Reaching;
 	readonly store: Reference<typeof WorkersStore>;
@@ -106,15 +109,15 @@ type Work = {
 	readonly jobs: Jobs;
 };
 
-type Root = Ctx<PiRoamPrincipal>;
+export type Root = Ctx<PiRoamPrincipal>;
 
 /** Why a call did nothing further, in words for the agent. */
-type No = { readonly kind: "refused"; readonly why: string };
-const no = (why: string): No => ({ kind: "refused", why: why.slice(0, 2000) });
+export type No = { readonly kind: "refused"; readonly why: string };
+export const no = (why: string): No => ({ kind: "refused", why: why.slice(0, 2000) });
 
 /** The locks of session `session`: its role's changes; what is sent under its role, with the last look before it. */
 const roleOf = (session: SessionId) => `role of\n${session}`;
-const sends = (session: SessionId) => `sends\n${session}`;
+export const sends = (session: SessionId) => `sends\n${session}`;
 
 /** Serves `SessionWorkers` on `host`, its work in flight in `jobs`. */
 export function serveSessionWorkers(host: FacetHost<PiRoamPrincipal>, jobs: Jobs): void {
@@ -177,7 +180,12 @@ export function serveSessionWorkers(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					}
 					offs.set(session, (offs.get(session) ?? 0) + 1);
 					// To its end, whoever waits: behind a role just being written, not behind a start under way.
-					const off = jobs.lock(roleOf(session), () => toItsEnd((own, root) => own.store.take({ session }, root)));
+					const off = jobs.lock(roleOf(session), () =>
+						toItsEnd(async (own, root) => {
+							await own.store.take({ session }, root);
+							await endReviews(own.host, session, undefined, root);
+						}),
+					);
 					await awaitWithContext(off, ctx);
 					await awaitWithContext(
 						jobs.lock(sends(session), async () => undefined),
@@ -276,6 +284,7 @@ async function giveRole(work: Work, person: PersonId, overtaken: () => boolean, 
 				if (holder?.parent === project) return refused("taken", holder.name);
 				// Archived, removed or moved away: it can't use the role any more.
 				await store.take({ session: other.session, grant: other.grant }, root);
+				await endReviews(host, other.session, other.grant, root);
 			}
 			const held = await store.role({ session }, root);
 			const same =
@@ -296,13 +305,15 @@ async function giveRole(work: Work, person: PersonId, overtaken: () => boolean, 
 			};
 			if (overtaken()) return refused("overtaken");
 			await store.give(role, root);
+			// Another giving of it: the reviewer of the one before is off.
+			if (!same) await endReviews(host, session, undefined, root);
 			return { kind: "on", role };
 		}),
 	);
 }
 
 /** The role a call works under, and the session's name. */
-type Granted = { readonly role: Role; readonly name: string };
+export type Granted = { readonly role: Role; readonly name: string };
 
 /**
  * The session's role, when everything it was given on still holds; else why not (see the file's head). `under`: what the
@@ -310,7 +321,7 @@ type Granted = { readonly role: Role; readonly name: string };
  * repository the session's folder is in, as the same folder may become another's; that takes a while, so all the rest is
  * read once more after it, and the role itself as the last. `printed`: with what git printed, for people only.
  */
-async function authority(work: Work, root: Root, under?: Granted, printed = false): Promise<Granted | No> {
+export async function authority(work: Work, root: Root, under?: Granted, printed = false): Promise<Granted | No> {
 	const { session, reaching, store, host } = work;
 	const role = await store.role({ session }, root);
 	if (role === null)
@@ -321,6 +332,7 @@ async function authority(work: Work, root: Root, under?: Granted, printed = fals
 	/** What the role was given for is gone: it ends, and doesn't come back with it. */
 	const ended = async (why: string): Promise<No> => {
 		await store.take({ session, grant: role.grant }, root);
+		await endReviews(host, session, role.grant, root);
 		return no(`${why}, so its role ended`);
 	};
 	const person = { kind: "person", person: role.person } as const;
@@ -398,7 +410,7 @@ async function whereIn({ host }: Work, row: WorkerRow, root: Root): Promise<stri
 const isThere = async (work: Work, row: WorkerRow, root: Root) => (await whereIn(work, row, root)) !== undefined;
 
 /** The very worktree worker `row` was given, by its id; one made later in its place is not it. */
-async function ownOf({ worktrees }: Work, row: WorkerRow, root: Root): Promise<WorktreeRecord | undefined> {
+export async function ownOf({ worktrees }: Work, row: WorkerRow, root: Root): Promise<WorktreeRecord | undefined> {
 	if (row.worktree === "") return undefined;
 	return (await worktrees.rows({ session: row.session as SessionId }, root)).find(
 		(each) =>
@@ -412,18 +424,18 @@ async function ownOf({ worktrees }: Work, row: WorkerRow, root: Root): Promise<W
 }
 
 /** Whether worker `row` is where it was left and, once it was given a worktree, that very one is still its own. */
-async function isOurs(work: Work, row: WorkerRow, root: Root): Promise<boolean> {
+export async function isOurs(work: Work, row: WorkerRow, root: Root): Promise<boolean> {
 	if (!(await isThere(work, row, root))) return false;
 	return row.worktree === "" || (await ownOf(work, row, root)) !== undefined;
 }
 
 /** Whether a call may go on now: why not, or `undefined`. */
-type Going = (root: Root) => Promise<No | undefined>;
+export type Going = (root: Root) => Promise<No | undefined>;
 
-const STOPPED = "the call was stopped, so it went no further";
+export const STOPPED = "the call was stopped, so it went no further";
 
 /** Whether a call under `granted`, stopped by `signal`, may go on now. */
-function goingUnder(work: Work, granted: Granted, signal: AbortSignal | undefined): Going {
+export function goingUnder(work: Work, granted: Granted, signal: AbortSignal | undefined): Going {
 	return async (root) => {
 		const now = await authority(work, root, granted);
 		if ("why" in now) return now;
@@ -457,7 +469,11 @@ async function start(
 					"it. Start the task with a new key",
 			);
 		if (!(await isThere(work, known, root))) return no(away(key));
-		if (known.started) return { kind: "started", worker: publicWorker(known), again: true };
+		if (known.started) {
+			// What it was sent since then is not known here.
+			await noteTask(role, known.worker, { call: "", text: task, whole: false }, root);
+			return { kind: "started", worker: publicWorker(known), again: true };
+		}
 	} else {
 		let there = 0;
 		for (const row of rows) if (row.session !== "" && (await sessionNow(row.session, root)) !== undefined) there++;
@@ -484,6 +500,8 @@ async function start(
 	if ("kind" in row) return row;
 	const placed = (await going()(root)) ?? (await placeWorker(work, role, row, root));
 	if ("kind" in placed) return placed;
+	// Before it is sent, so that nothing it was asked is ever unknown while a reviewer is on.
+	await noteTask(role, placed.worker, { call: "", text: task, whole: true }, root);
 	const sent = await deliver(
 		work,
 		granted,
@@ -632,13 +650,22 @@ async function placeWorker(work: Work, role: Role, row: WorkerRow, root: Root): 
  * Sends `input` to worker `row` in the orchestrator's name, once its own gate says that it holds it to the worktree it
  * was given and the call may still go on; else why nothing was sent, or, when nobody can tell, `unsure`, what to do then.
  * The last look and the send are one behind the lock `sends`, and the caller's own `signal` is looked at with nothing
- * awaited between it and the send. A send seen again (`requestId`) is placed once.
+ * awaited between it and the send. A send seen again (`requestId`) is placed once. `author`: another than the orchestrator.
  */
-async function deliver(
+export async function deliver(
 	work: Work,
 	granted: Granted,
 	row: WorkerRow,
-	{ unsure, ...input }: { readonly text: string; readonly requestId: string; readonly unsure: string },
+	{
+		unsure,
+		author,
+		...input
+	}: {
+		readonly text: string;
+		readonly requestId: string;
+		readonly unsure: string;
+		readonly author?: InputAuthor;
+	},
 	going: Going,
 	signal: AbortSignal | undefined,
 	root: Root,
@@ -683,13 +710,13 @@ async function deliver(
 				if (stopped !== undefined) return stopped;
 			}
 			return work.jobs.lock(sends(work.session), async (): Promise<MessageAnswer> => {
-				const author = { kind: "agent", session: work.session, name: granted.name } as const;
+				const by = author ?? ({ kind: "agent", session: work.session, name: granted.name } as const);
 				const control = await ctx.get(SessionControl, { session });
 				const not = (await loose()) ?? (await ready(ctx));
 				if (not !== undefined) return not;
 				if (signal?.aborted === true) return no(STOPPED);
 				sending = true;
-				await control.send({ ...input, author, whenBusy: "followUp" }, ctx);
+				await control.send({ ...input, author: by, whenBusy: "followUp" }, ctx);
 				return { kind: "sent" };
 			});
 		}, bound);
@@ -700,7 +727,11 @@ async function deliver(
 }
 
 /** The orchestrator's own worker of task `key`, started under the role it has now; else why there is none. */
-async function workerFor(work: Work, key: string, root: Root): Promise<{ granted: Granted; row: WorkerRow } | No> {
+export async function workerFor(
+	work: Work,
+	key: string,
+	root: Root,
+): Promise<{ granted: Granted; row: WorkerRow } | No> {
 	const granted = await authority(work, root);
 	if ("why" in granted) return granted;
 	const row = (await work.store.rows({ orchestrator: work.session }, root)).find((each) => each.key === key);
@@ -720,7 +751,12 @@ async function message(
 	if (!row.started) return no(`the worker of ${key} has not got its task yet: start it again with the same key`);
 	const input = { text, requestId: `message:${call}`, unsure: "read it before you send this again" };
 	const signal = root.abortSignal;
-	return deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root);
+	const noted = await noteTask(granted.role, row.worker, { call, text, whole: true }, root);
+	const sent = await deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root);
+	// Surely not sent, it is no part of the task; where that is not known, it is.
+	if (noted && sent.kind === "refused" && !sent.why.endsWith(input.unsure))
+		await (await root.get(ReviewsStore, {})).unnote({ worker: row.worker, call }, root);
+	return sent;
 }
 
 /** A worker that is not there, or not in the worktree made for it: nothing of it is read. */
@@ -824,6 +860,6 @@ async function doneIn(
 }
 
 /** Waits `ms`, or until `context` ends (then rejects). */
-function pause(ms: number, context: Context): Promise<void> {
+export function pause(ms: number, context: Context): Promise<void> {
 	return awaitWithContext(new Promise((next) => setTimeout(next, ms)), context);
 }

@@ -95,6 +95,22 @@ export function sessionModel(host: Host, session: SessionId, context: Context): 
 	return withAgent(host, session, async (agent) => agent.model.value, context);
 }
 
+/** The model session `session`'s main conversation works with: its own, else the session's; `null`: none chosen. */
+export function mainModel(host: Host, session: SessionId, context: Context): Promise<ModelChoice | null> {
+	return withAgent(
+		host,
+		session,
+		async (agent, root) => {
+			const main = await until(agent.main, (key) => key !== null, root);
+			const listed = await agent.settings.watch(root);
+			const own = listed.value.rows.find(({ conversation }) => conversation === main)?.model;
+			await listed.stop();
+			return own ?? agent.model.value;
+		},
+		context,
+	);
+}
+
 /** Moves session `session`'s main conversation, and so its default, to `location`; answers it as the machine spells it. */
 export function moveSession(host: Host, session: SessionId, location: Location, context: Context): Promise<Location> {
 	return withAgent(
