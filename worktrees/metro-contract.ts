@@ -131,16 +131,17 @@ const BY = { by: arr(Name), more: Count };
 
 /**
  * The reviews of the open pull request. `notYet`: no decision. `approved`: by another account than its author's, of the
- * very last commit here, nothing uncommitted, no request for changes left. `old`: approved once (`commit`), not now.
- * `changes`: asked for, and not taken back; `commit`: of which.
+ * very last commit here, nothing uncommitted, no request for changes left. `old`: approved once, not now. `changes`: asked
+ * for, and not taken back. In both, `by` and `more` are those who said it of `commit`, and `others` how many more accounts
+ * said it of other commits.
  */
 export const ReviewFact = union([
 	NotYet,
 	Reading,
 	NotKnown,
 	obj({ kind: lit("approved"), ...BY }),
-	obj({ kind: lit("changes"), ...BY, commit: Commit }),
-	obj({ kind: lit("old"), ...BY, commit: Commit, why: OldWhy }),
+	obj({ kind: lit("changes"), ...BY, commit: Commit, others: Count }),
+	obj({ kind: lit("old"), ...BY, commit: Commit, others: Count, why: OldWhy }),
 ]);
 export type ReviewFact = Static<typeof ReviewFact>;
 
@@ -261,7 +262,8 @@ export type Turn = Static<typeof Turn>;
 /**
  * One session. `name`, `agent` and `waits` of kind `asked` are Pi's, live. All else is as it was read: git at `gitAt`, the
  * forge at `forgeAt` (`null`: not so far). `busy`: it is being read again; what is shown is the reading before. `here`: the
- * last station it has reached. `worker`: an orchestrator started it. `host`: the forge's, `""` while not known.
+ * last station it has reached. `under`: the marks as they would be if nothing waited for this person, so never `you`.
+ * `worker`: an orchestrator started it. `host`: the forge's, `""` while not known.
  */
 export const Line = obj({
 	session: SessionId,
@@ -273,6 +275,7 @@ export const Line = obj({
 	tree: TreeFact,
 	stations: Stations,
 	marks: Marks,
+	under: Marks,
 	here: StationName,
 	waits: arr(Wait),
 	says: Says,
@@ -289,7 +292,7 @@ export type Line = Static<typeof Line>;
  * The map of one project for one person: only sessions Pi shows them there, and nothing at all of others, not even that
  * there are any. `more`: how many more of theirs there are than shown. `asks`: whether Pi could say who asks. `unsure`:
  * of how many, those of `more` among them, it can't be told whether they wait: with any, "nothing waits" is not said.
- * `readAt`: the oldest reading among the lines, `null` while one has none.
+ * `readAt`: the oldest reading among the lines that have a worktree, `null` while one of those has none.
  */
 export const MetroMap = union([
 	Reading,

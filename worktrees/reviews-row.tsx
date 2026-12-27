@@ -10,6 +10,7 @@ import type { BranchNow, PullRequest } from "./lifecycle-contract.ts";
 import { messages } from "./messages.ts";
 import { type ReviewsLook, SessionReadiness } from "./readiness-contract.ts";
 import { StatusChip } from "./status-chip.tsx";
+import { type Verdict, verdictOf } from "./verdict.ts";
 import styles from "./worktrees.module.css";
 
 /** How many reviews the row names; the rest are counted. */
@@ -28,32 +29,6 @@ const CHIPS = {
 } as const;
 /** What still holds something up is named first. */
 const ORDER = ["changes", "approved", "dismissed", "commented"] as const;
-
-type Read = Extract<ReviewsLook, { readonly kind: "read" }>;
-
-/**
- * What the reviews in `read` come to for the worktree as it stood in `now`, before they were asked for, and once they were
- * read (`here`); `undefined`: no decision that says anything.
- */
-export function verdictOf(
-	{ reviews, commit: at, here }: Pick<Read, "reviews" | "commit" | "here">,
-	now: BranchNow,
-): keyof typeof CHIPS | undefined {
-	if (reviews.some(({ said }) => said === "changes")) return "changes";
-	const approvals = reviews.filter(({ said, whose }) => said === "approved" && whose === "other");
-	if (approvals.length === 0) return undefined;
-	const { pull, commit, uncommitted } = now;
-	const current =
-		"number" in pull &&
-		(pull.state === "open" || pull.state === "draft") &&
-		commit !== "" &&
-		pull.commit === commit &&
-		at === commit &&
-		here.commit === commit &&
-		uncommitted === 0 &&
-		here.uncommitted === 0;
-	return current && approvals.some((approval) => approval.commit === commit && !approval.stale) ? "approved" : "old";
-}
 
 /** The reviews of `pull`, read again whenever the branch was (`now`). */
 export function ReviewsRow({
@@ -92,7 +67,7 @@ export function ReviewsRow({
 	}, [ready, now]);
 	// What was said beside an earlier look is not held against this one.
 	const said = read?.of === now ? read.said : undefined;
-	const row = (state: string, lines: readonly string[], verdict?: keyof typeof CHIPS) => (
+	const row = (state: string, lines: readonly string[], verdict?: Verdict) => (
 		<ValueRow
 			data={{ "data-worktrees-reviews": state }}
 			description={

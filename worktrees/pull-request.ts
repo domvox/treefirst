@@ -64,7 +64,7 @@ type PullsNow = { readonly kind: "known"; readonly value: readonly PullRequest[]
  * The pull requests of `branch`, the open one first, held against what is known here: `Sent` while the forge does not show
  * one that was asked for. Nothing is opened without this. `after`: the id of the last one asked for here, "" for none.
  */
-async function pullsNow(
+export async function pullsNow(
 	reached: Reached,
 	branch: string,
 	openings: Openings,
