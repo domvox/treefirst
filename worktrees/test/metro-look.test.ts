@@ -202,6 +202,13 @@ describe("A change of what is known", () => {
 			"checks turns",
 		],
 		["a request for changes", open, { ...open, review: "changes" }, "review arrives"],
+		// The one before was merged: that this one is there counts, not that "merged" is taken back.
+		[
+			"a new pull request whose checks fail, after a merge",
+			{ ...open, pull: "merged", stands: "ahead" },
+			{ ...open, checks: [0, 1, 0] },
+			"pull arrives",
+		],
 		["a merge", { ...open, review: "approved" }, { ...open, pull: "merged" }, "merged arrives"],
 	];
 	for (const agent of ["working", "idle"] as const)

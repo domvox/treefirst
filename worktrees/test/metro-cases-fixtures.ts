@@ -52,6 +52,7 @@ const pull = (number: number, at: string) => ({
 	url: url(number),
 	commit: at,
 	stands: "same" as const,
+	into: "main",
 });
 
 export const LIST = as(WORDS, 7, "Widok listy", {
@@ -59,7 +60,7 @@ export const LIST = as(WORDS, 7, "Widok listy", {
 	stations: {
 		copy: { kind: "stands" },
 		commits: { kind: "some", count: null },
-		pull: { kind: "merged", ...pull(15, MERGED), into: "main" },
+		pull: { kind: "merged", ...pull(15, MERGED) },
 		checks: NOT_YET,
 		review: NOT_YET,
 		merged: { kind: "merged", into: "main" },
@@ -78,7 +79,7 @@ export const SEARCH = as(WORDS, 8, "Wyszukiwarka", {
 		copy: { kind: "stands" },
 		commits: { kind: "some", count: 7 },
 		pull: { kind: "open", ...pull(19, BROKEN), draft: false },
-		checks: { kind: "failed", commit: BROKEN, passed: 2, failed: 1, pending: 0 },
+		checks: { kind: "failed", commit: BROKEN, passed: 2, skipped: 0, failed: 1, pending: 0 },
 		review: NOT_YET,
 		merged: NOT_YET,
 	},
@@ -111,7 +112,7 @@ export const UNCHECKED = as(SHORTCUTS, 10, "Eksport CSV", {
 	},
 	marks: { ...SHORTCUTS.marks, checks: "notYet" },
 	under: { ...SHORTCUTS.under, checks: "notYet" },
-	waits: [{ kind: "unchecked", at: "merged", number: 21, url: url(21) }],
+	waits: [{ kind: "unchecked", at: "merged", number: 21, url: url(21), into: "main" }],
 	says: "unchecked",
 });
 
@@ -132,7 +133,7 @@ export const UNPUSHED = as(WORDS, 12, "Skala pisma", {
 	stations: {
 		...WORDS.stations,
 		pull: { kind: "open", ...pull(14, PUSHED), stands: "ahead", draft: true },
-		checks: { kind: "old", commit: PUSHED, passed: 4, failed: 0, pending: 0, why: "commit" },
+		checks: { kind: "old", commit: PUSHED, passed: 4, skipped: 0, failed: 0, pending: 0, why: "commit" },
 		review: NOT_YET,
 	},
 	marks: { ...WORDS.marks, pull: "you", checks: "old", review: "notYet" },

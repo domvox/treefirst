@@ -167,11 +167,12 @@ export function momentOf(before: Seen, now: Seen, line: Line): Moment | undefine
 		return before.facts !== now.facts || (before.stale === undefined && !before.held.includes(waitKey(wait)));
 	});
 	if (fresh !== undefined) return { at: leavesAt(line, fresh.at), kind: "wait" };
-	const at = STATIONS.findLast((station) => {
+	const changed = STATIONS.filter((station) => {
 		const [was, is] = [before.under[station], now.under[station]];
 		return was !== is && known(was) && known(is);
 	});
-	if (at === undefined) return undefined;
-	const is = now.under[at];
-	return { at, kind: is === "notYet" || is === "old" ? "turns" : "arrives" };
+	// Where it got to, before what it left behind: a new pull request also takes "merged" back.
+	const isBack = (at: StationName) => now.under[at] === "notYet" || now.under[at] === "old";
+	const at = changed.findLast((station) => !isBack(station)) ?? changed.at(-1);
+	return at === undefined ? undefined : { at, kind: isBack(at) ? "turns" : "arrives" };
 }

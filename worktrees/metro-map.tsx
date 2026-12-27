@@ -10,19 +10,9 @@ import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useMemo, us
 import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
 import { type Line, type MetroRead, type MetroMap as MetroSaid, STATIONS } from "./metro-contract.ts";
-import {
-	Badge,
-	Bang,
-	Drawing,
-	LineDetails,
-	LineRow,
-	MARK_WORDS,
-	Sign,
-	STATION_NAMES,
-	timeOf,
-	waitWords,
-} from "./metro-line.tsx";
+import { Badge, Bang, Drawing, LineDetails, LineRow, Sign, timeOf } from "./metro-line.tsx";
 import { drawnOf, elsewhere, type Numbers, numbered, sharedWith, stretches, waitKey } from "./metro-look.ts";
+import { MARK_WORDS, STATION_NAMES, waitWords } from "./metro-words.ts";
 import { useMetro, useMoments, useStill } from "./use-metro.ts";
 
 /** How many waits the band names before it is opened: it must not push the map away. */
@@ -261,7 +251,7 @@ function Notice({
 								<b>
 									<bdi>{line.name}</bdi>
 								</b>
-								<span>{waitWords(t, wait)}</span>
+								<span>{waitWords(t, line, wait)}</span>
 							</span>
 							<Drawing of="arrow" />
 						</button>
@@ -297,10 +287,7 @@ function Axis({ lines, children }: { readonly lines: readonly Line[]; readonly c
 			<div aria-hidden="true" className={styles.zones}>
 				<span>{t("metroDisk")}</span>
 				<span title={forge}>{forge}</span>
-				<span>
-					<span className={styles.long}>{t("metroMain")}</span>
-					<span className={styles.short}>{t("metroMainShort")}</span>
-				</span>
+				<span>{t("metroTarget")}</span>
 				{STATIONS.map((at) => (
 					<span className={styles.station} key={at}>
 						{t(STATION_NAMES[at])}
