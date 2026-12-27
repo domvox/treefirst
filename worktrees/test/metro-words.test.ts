@@ -136,7 +136,9 @@ describe("Metro's words of a line", () => {
 			for (const wait of each.waits) readOf(t, each, wait);
 			for (const at of STATIONS) said.add(MARK_WORDS[each.marks[at]]);
 		}
-		const own = Object.keys(metroEn).filter((key) => /^metro(Say|Cap|Fact|Wait|Agent|Quote|Old|By|Why)[A-Z]/.test(key));
+		const own = Object.keys(metroEn).filter((key) =>
+			/^metro(Say|Cap|Fact|Wait|Agent|Quote|Old|By|Why)[A-Z]/.test(key),
+		);
 		assert.deepEqual(
 			own.filter((key) => !said.has(key)),
 			[],
