@@ -289,7 +289,7 @@ export type Line = Static<typeof Line>;
  * The map of one project for one person: only sessions Pi shows them there, and nothing at all of others, not even that
  * there are any. `more`: how many more of theirs there are than shown. `asks`: whether Pi could say who asks. `unsure`:
  * of how many, those of `more` among them, it can't be told whether they wait: with any, "nothing waits" is not said.
- * `readAt`: the oldest reading among the lines, `null` while one has none.
+ * `readAt`: the oldest reading among the lines that have a worktree, `null` while one of those has none.
  */
 export const MetroMap = union([
 	Reading,
