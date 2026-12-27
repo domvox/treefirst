@@ -87,7 +87,7 @@ export const LINES: readonly Line[] = [
 		"Eksport motywów",
 		{ commits: { kind: "some", count: 2 } },
 		{
-			// Only where the project's switch is off can an agent ask so today: no orchestrator's worker.
+			// A person's own session here; an orchestrator's worker may ask just so.
 			worker: false,
 			tree: { kind: "read", commit: commit("2a7d1f0"), uncommitted: 3 },
 			marks: { copy: "done", commits: "you", pull: "notYet", checks: "notYet", review: "notYet", merged: "notYet" },

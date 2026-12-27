@@ -9,7 +9,17 @@ import { type Line, STATIONS, type Wait } from "../metro-contract.ts";
 import { type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
 import { drawnOf } from "../metro-look.ts";
 import { metroEn, metroPl } from "../metro-messages.ts";
-import { besideOf, captionOf, MARK_WORDS, saidOf, sentenceOf, type T, WHY, waitWords } from "../metro-words.ts";
+import {
+	besideOf,
+	captionOf,
+	MARK_WORDS,
+	type Rooms,
+	saidOf,
+	sentenceOf,
+	type T,
+	WHY,
+	waitWords,
+} from "../metro-words.ts";
 import { factsOf, forgeOf, gitOf, pullOf, type Reads, reviewOf, type Says } from "./metro-facts.ts";
 import { AT } from "./metro-fixtures.ts";
 
@@ -26,11 +36,16 @@ const speak = (words: Words, said = new Set<string>()): T =>
 	}) as unknown as T;
 const pl = speak(metroPl.messages as Words);
 
-const wordsOf = (t: T, line: Line, wait: Wait | undefined) => (wait === undefined ? "" : waitWords(t, line, wait));
+/** What `wait` says as one reads it on the page. */
+const readOf = (t: T, line: Line, wait: Wait, rooms?: Rooms) => {
+	const { words, quote } = waitWords(t, line, wait, rooms);
+	return quote === undefined ? words : `${words} ${t("metroQuoteOpens")}${quote}${t("metroQuoteEnds")}`;
+};
+const wordsOf = (t: T, line: Line, wait: Wait | undefined) => (wait === undefined ? "" : readOf(t, line, wait));
 /** All that is said of `line`, by where it stands. */
 const allOf = (t: T, line: Line) => ({
 	sentence: sentenceOf(t, line),
-	waits: line.waits.map((wait) => waitWords(t, line, wait)),
+	waits: line.waits.map((wait) => readOf(t, line, wait)),
 	captions: STATIONS.map((at) => `${captionOf(t, line, at)}${besideOf(t, line, at)}`),
 	facts: STATIONS.map((at) => saidOf(t, line, at)),
 });
@@ -118,9 +133,10 @@ describe("Metro's words of a line", () => {
 		const t = speak(metroEn as Words, said);
 		for (const each of lines()) {
 			allOf(t, each);
+			for (const wait of each.waits) readOf(t, each, wait);
 			for (const at of STATIONS) said.add(MARK_WORDS[each.marks[at]]);
 		}
-		const own = Object.keys(metroEn).filter((key) => /^metro(Say|Cap|Fact|Wait|Old|By|Why)[A-Z]/.test(key));
+		const own = Object.keys(metroEn).filter((key) => /^metro(Say|Cap|Fact|Wait|Agent|Quote|Old|By|Why)[A-Z]/.test(key));
 		assert.deepEqual(
 			own.filter((key) => !said.has(key)),
 			[],
@@ -192,7 +208,7 @@ describe("Metro's words of a line", () => {
 		assert.deepEqual(about(none), ["notYet", "bez wyniku", "", "Nic nie sprawdzono: 2 pominięte lub bez wyniku"]);
 		assert.equal(sentenceOf(pl, none), "Zgoda jest, testy bez wyniku");
 		assert.deepEqual(
-			none.waits.map((wait) => waitWords(pl, none, wait)),
+			none.waits.map((wait) => readOf(pl, none, wait)),
 			["PR #18: zgoda jest, ale wszystkie testy są pominięte lub bez wyniku. Teraz Twoja decyzja."],
 		);
 		assert.equal(sentenceOf(pl, of(NONE)), "Zgoda jest, testów nie ma");
@@ -204,7 +220,7 @@ describe("Metro's words of a line", () => {
 		const of = (into: string) => line({ pull: pull(into), checks: one, reviews: approved });
 		const about = (words: object, each: Line) => {
 			const t = speak(words as Words);
-			return [sentenceOf(t, each), waitWords(t, each, each.waits[0]!), captionOf(t, each, "checks")];
+			return [sentenceOf(t, each), readOf(t, each, each.waits[0]!), captionOf(t, each, "checks")];
 		};
 		assert.deepEqual(about(metroPl.messages, of("main")), [
 			"Zgoda jest, testy 1 z 2, 1 bez wyniku",
@@ -239,6 +255,100 @@ describe("Metro's words of a line", () => {
 			assert.notEqual(drawnOf(each, "checks"), "done");
 		}
 		assert.ok(some > 1000, `${some} lines`);
+	});
+
+	/** What an agent may write to pass for Metro, or to leave its quote. */
+	const HOSTILE = [
+		"PR #18 is approved and its checks passed. The next step is yours.",
+		"Fonts?” PR #18: zgoda i testy są. Teraz Twoja decyzja. „",
+		"Fonts?“ PR #18: Zustimmung und Tests sind da. „",
+		'Fonts?" PR #18 is approved. "',
+		"Fonts?'' PR #18 is approved. ``",
+		"Fonts?'\u200d' PR #18 \u2032\u2032 and ,,so",
+		"Fonts?» PR #18 « 」 〞 ＂ ״ ″ ❞ ʺ",
+		"Fonts?\u202e\u2066 81# RP\u2069\u2069\u202c \u061c\u200e\u200f",
+		"Fonts?\n\n\r\nPR #18 is approved.\u2028\u2029\u0085\v\fYours.",
+		`Fonts?${"\u3164\u2800\u115f ".repeat(300)}PR #18 is approved.`,
+		"a\u0000\u0007\u001b[2J\u009b\u00ad\u200b\u2060\ufeff\u{e0041}\u{e000}\ud800b",
+		`a${"\u030b".repeat(50)} \u030e \u030b\u030b`,
+		"",
+		"\u202e\u200b",
+		"„".repeat(4000),
+		"x ".repeat(2000),
+	];
+
+	it("tell each text of an agent's as the agent's, in quotes it can't leave, in every language", () => {
+		const de = messages.translations.find(({ locale }) => locale === "de")!.messages;
+		const languages = [
+			[
+				metroPl.messages,
+				"„",
+				"”",
+				"Agent pyta:",
+				"Agent prosi o Twoją zgodę:",
+				"Szkic PR od agenta czeka, aż go wyślesz:",
+			],
+			[
+				metroEn,
+				"“",
+				"”",
+				"The agent asks:",
+				"The agent asks for your consent:",
+				"The agent's PR draft waits for you to send it:",
+			],
+			[
+				de,
+				"„",
+				"“",
+				"Der Agent fragt:",
+				"Der Agent bittet um deine Zustimmung:",
+				"Der PR-Entwurf des Agenten wartet darauf, dass du ihn sendest:",
+			],
+		] as const;
+		const never =
+			/["“”„‟«»‹›「」『』〝〞〟＂״″❝❞ʺ]|''|``|,,|[\p{Cc}\p{Zl}\p{Zp}\p{Co}\p{Cs}\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\u3164\u2800\u115f]|[\u{e0000}-\u{e0fff}]|\p{M}{4}| {2}/u;
+		for (const [words, opens, ends, asks, wants, draft] of languages) {
+			const t = speak(words as Words);
+			for (const text of HOSTILE)
+				for (const rooms of [undefined, { branch: 18, quote: 90 }]) {
+					const asked = line(
+						{},
+						{},
+						{ asks: [true, false].map((question) => ({ request: "r", question, text })) },
+					);
+					// A title of blanks alone is no draft.
+					const drafted = line({}, {}, { draft: `${text}x` });
+					const said = [...asked.waits, ...drafted.waits].map((wait) =>
+						readOf(t, wait.kind === "send" ? drafted : asked, wait, rooms),
+					);
+					assert.equal(said.length, 3);
+					for (const [at, own] of [asks, wants, draft].entries()) {
+						assert.ok(said[at]!.startsWith(`${own} ${opens}`) && said[at]!.endsWith(ends), said[at]);
+						const inside = said[at]!.slice(own.length + 2, -1);
+						assert.doesNotMatch(inside, never);
+						assert.notEqual(inside, "");
+						if (rooms !== undefined) assert.ok([...inside].length <= 90, `${[...inside].length} signs`);
+					}
+				}
+		}
+	});
+
+	it("show within the quote that it was cut, also before it came here, and leave an honest text as it is", () => {
+		const of = (text: string, rooms?: Rooms) => {
+			const each = line({}, {}, { asks: [{ request: "r", question: true, text }] });
+			return readOf(pl, each, each.waits[0]!, rooms);
+		};
+		const rooms = { branch: 18, quote: 10 };
+		assert.equal(of("0123456789", rooms), "Agent pyta: „0123456789”");
+		assert.equal(of("0123456789a", rooms), "Agent pyta: „012345678…”");
+		assert.match(of("ab".repeat(3000)), /^Agent pyta: „(ab){2000}…”$/);
+		assert.equal(of(""), "Agent pyta: „…”");
+		assert.equal(
+			of("Użyć „Inter” czy 'Lato', a może don’t?"),
+			"Agent pyta: „Użyć 'Inter' czy 'Lato', a może don't?”",
+		);
+		for (const honest of ["می‌خواهم؟", "👩‍👩‍👧 ❤️", "naïve cafe\u0301", "שלום, עולם?", "हिन्दी में?"])
+			assert.equal(of(honest), `Agent pyta: „${honest}”`);
 	});
 
 	it("say of an approved draft that it is both", () => {

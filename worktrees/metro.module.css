@@ -352,19 +352,17 @@
 	text-align: center;
 }
 
+/* Nothing is cut here: each text is as short as it has to be, and a quote always shows its end. */
 .ticket span > span {
-	display: -webkit-box;
-	overflow: clip;
+	display: block;
 	font-size: 0.90625rem;
 	line-height: 1.35;
 	overflow-wrap: anywhere;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 3;
 }
 
-/* The page's own words, and short: how many checks were skipped is never cut off. */
-.ticket:is([data-metro-wait="merge"], [data-metro-wait="unchecked"]) span > span {
-	-webkit-line-clamp: none;
+/* The marks are the page's own, in its language. */
+.quote {
+	quotes: none;
 }
 
 .quiet {
@@ -1348,9 +1346,16 @@
 
 .ask > span:last-child {
 	min-inline-size: 0;
+}
+
+/* A long one scrolls under the word of whose it is, which stays. */
+.ask .quote {
+	display: block;
 	max-block-size: 14rem;
 	overflow: auto;
-	white-space: pre-line;
+	margin-block-start: 0.25rem;
+	border-inline-start: 0.1875rem solid var(--seam);
+	padding-inline-start: 0.625rem;
 }
 
 .ask .bang {
