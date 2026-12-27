@@ -11,7 +11,7 @@
 
 import type { Context, EpochMs } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
-import { type Asked, isOpen, type Reached } from "./forge.ts";
+import { type Asked, isOpen, openFirst, type Reached } from "./forge.ts";
 import { type Ran, succeeded } from "./git-run.ts";
 import { countOf } from "./git-state.ts";
 import type { PullRequest, Sent, Unknown } from "./lifecycle-contract.ts";
@@ -19,7 +19,7 @@ import type { NotKnown, Stands } from "./metro-contract.ts";
 import { onlyReads } from "./metro-env.ts";
 import { type Both, type ForgeRead, type GitRead, isKnown, notKnown, type Of, severalIn } from "./metro-lines.ts";
 import { type Opening, placeKey } from "./openings.ts";
-import { between, type Changes, changesOf, originDefault } from "./overlap.ts";
+import { between, type Changes, changesOf, originBranch } from "./overlap.ts";
 import { commitOf, type Openings, originOf, pullsNow } from "./pull-request.ts";
 import { publicOf, type WorktreeRecord } from "./store.ts";
 import { claimOf, git, recorded, standing } from "./worktree-git.ts";
@@ -30,15 +30,18 @@ export type RepositoryNow = {
 	readonly claims: ReadonlySet<string> | undefined;
 	/** Its commit; `undefined`: not known. */
 	readonly base: string | undefined;
+	/** Its name, `""` with `base` not known. */
+	readonly main: string;
 };
 
 /** Reads that of repository `repository`. */
 export async function repositoryOf(env: ExecutionEnv, repository: string, context: Context): Promise<RepositoryNow> {
 	const records = await recorded(env, repository, context);
-	const base = await originDefault(env, repository, context);
-	if ("kind" in records) return { claims: undefined, base };
+	const at = await originBranch(env, repository, context);
+	const [base, main] = [at?.commit, at?.name ?? ""];
+	if ("kind" in records) return { claims: undefined, base, main };
 	// The path as well: a claim that was moved is not the one on record.
-	return { claims: new Set(records.map(({ path, locked }) => `${path}\n${locked ?? ""}`)), base };
+	return { claims: new Set(records.map(({ path, locked }) => `${path}\n${locked ?? ""}`)), base, main };
 }
 
 /** Whether git has worktree `row` as the one made for its session. */
@@ -109,7 +112,7 @@ async function brokenIn(
 export async function gitOf(
 	env: ExecutionEnv,
 	row: WorktreeRecord,
-	base: string | undefined,
+	{ base, main }: Pick<RepositoryNow, "base" | "main">,
 	at: EpochMs,
 	context: Context,
 ): Promise<
@@ -127,8 +130,9 @@ export async function gitOf(
 			? notKnown("noBase")
 			: ((await countOf(env, repository, ["rev-list", "--count", look.commit, `^${base}`], context)) ??
 				notKnown("gitSilent"));
-	if ((await originDefault(env, repository, context)) !== base) return "changed";
-	return { kind: "read", at, ...look, base, count, origin };
+	const now = await originBranch(env, repository, context);
+	if (now?.commit !== base || (now?.name ?? "") !== main) return "changed";
+	return { kind: "read", at, ...look, base, main, count, origin };
 }
 
 /**
@@ -145,7 +149,7 @@ export async function stillAs(
 	if (!isKnown(origin)) return { nothing: origin };
 	if (!isKnown(of.origin) || origin.url !== of.origin.url) return { nothing: MOVED };
 	if ((await standing(env, row.path, row, context)) !== undefined) return MOVED;
-	const base = await originDefault(env, row.repository, context);
+	const base = (await originBranch(env, row.repository, context))?.commit;
 	// The files last: they are what changes most.
 	const look = await lookOf(env, row, context);
 	if ("reason" in look) return look;
@@ -223,12 +227,17 @@ export const saysNothing = (why: NotKnown | Unknown, of: GitRead, at: EpochMs, h
 	};
 };
 
+/** The pull requests each forge had of a branch, by number: that a list lacks one does not undo it. */
+export type Had = Map<string, Set<number>>;
+/** The most of them that are asked for one by one. */
+const LACKING = 5;
+
 /** The most merged pull requests of one branch that are held against what is here. */
 const MERGED = 4;
 
 /**
  * What `reached`, a forge, has of the branch of worktree `row`, which stood as `of` right before. Whether it still does is
- * the caller's to ask (`stillAs`).
+ * the caller's to ask (`stillAs`). `had` is kept from one reading to the next, and grows with what this one is told.
  */
 export async function forgeOf(
 	env: ExecutionEnv,
@@ -237,6 +246,7 @@ export async function forgeOf(
 	of: GitRead,
 	at: EpochMs,
 	openings: Pick<Openings, "of">,
+	had: Had,
 	context: Context,
 ): Promise<Said> {
 	const { forge } = reached;
@@ -245,9 +255,25 @@ export async function forgeOf(
 	const looking = onlyRead(openings, (row) => {
 		opening = stampOf(row);
 	});
+	const numbers = had.get(place) ?? new Set();
+	had.set(place, numbers);
+	// One of a list that can't be read may be another one that is open.
+	const strict: Reached = { ...reached, pulls: (of, ctx, words) => reached.pulls(of, ctx, words, true) };
+	/** Every pull request of the branch now. One the forge had before, and a list lacks, is asked for by its number. */
 	const listed = async (): Promise<readonly PullRequest[] | Sent | NotKnown> => {
-		const said = await pullsNow(reached, branch, looking, context);
-		return said.kind === "known" ? said.value : said.kind === "sent" ? said : notKnown(said.reason, said.detail);
+		const said = await pullsNow(strict, branch, looking, context);
+		if (said.kind !== "known") return said.kind === "sent" ? said : notKnown(said.reason, said.detail);
+		const all = [...said.value];
+		const lacking = [...numbers].filter((number) => !all.some((each) => each.number === number));
+		if (lacking.length > LACKING) return notKnown("unclear", "the list lacks many pull requests");
+		for (const number of lacking) {
+			const one = plain(await reached.pull(number, branch, context));
+			if (one === null) numbers.delete(number);
+			else if (isKnown(one)) all.push(one);
+			else return one;
+		}
+		for (const { number } of all) numbers.add(number);
+		return openFirst(all);
 	};
 	const begun = { kind: "read", at, of, host: forge.host } as const;
 	const told = (reading: Omit<ForgeRead, keyof typeof begun>): Said => ({
@@ -299,7 +325,11 @@ export async function forgeOf(
 	const areStill = areSame(pulls, now);
 	const checks = { of: commit, said: again };
 	// Two that differ, the last of which has nothing against it, are no answer: it is asked again at once.
-	const isOdd = isAsked && isKnown(again) && again.failed + again.pending === 0 && again.passed !== said.passed;
+	const isOdd =
+		isAsked &&
+		isKnown(again) &&
+		again.failed + again.pending === 0 &&
+		(again.passed !== said.passed || again.skipped !== said.skipped);
 	return told({ pulls: now, stands, checks, reviews, whole: areStill && !isOdd ? true : MOVED });
 }
 const plain = <T>(asked: Asked<T>): T | NotKnown =>

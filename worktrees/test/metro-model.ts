@@ -101,6 +101,9 @@ export const KINDS: readonly (readonly [string, number])[] = [
 	["openElsewhere", 2],
 	["openBeside", 2],
 	["lag", 3],
+	["lose", 3],
+	["garble", 2],
+	["retarget", 2],
 	["close", 5],
 	["merge", 5],
 	["draft", 4],
@@ -145,6 +148,8 @@ export type Behind = {
 	readonly row: number;
 	readonly place: 0 | 1;
 	readonly pulls: readonly Pull[];
+	/** Those it lacks, by number. */
+	readonly lacks: readonly number[];
 };
 
 export class World {
@@ -155,8 +160,8 @@ export class World {
 	readonly answers: Answer[] = [];
 	readonly forge: { readonly at: number; readonly row: number }[] = [];
 	readonly behind: Behind[] = [];
-	/** What lists show while they are behind, and how many more of them do. */
-	#lag: { readonly pulls: Moment["pulls"]; left: number } | undefined;
+	/** What lists show while they are behind, and how many more of them do. `garbled`: the number of one that can't be read. */
+	#lag: { readonly pulls: Moment["pulls"]; readonly garbled?: number; left: number } | undefined;
 	/** When any command was asked. */
 	readonly asked: number[] = [];
 	/** What happened, in words, when asked for. */
@@ -310,6 +315,16 @@ export class World {
 			lag: () => {
 				this.#lag = { pulls, left: 1 + (how % 5) };
 			},
+			// Lists lack one of the branch, or have it in a shape nobody can read: once, or in every retry.
+			lose: () => {
+				const rest = pulls.map((all, i) => (i === origin ? all.filter((each) => each !== any) : all));
+				if (any !== undefined)
+					this.#lag = { pulls: rest as unknown as Moment["pulls"], left: how % 3 === 0 ? 1 : 50 };
+			},
+			garble: () => {
+				if (any !== undefined) this.#lag = { pulls, garbled: any.number, left: how % 3 === 0 ? 1 : 50 };
+			},
+			retarget: () => open && this.#pull(origin, open.number, { base: open.base === "main" ? "release" : "main" }),
 			openElsewhere: () => add(tree.commit, { state: "closed", base: "release" }),
 			close: () => open && this.#pull(origin, open.number, { state: "closed" }),
 			merge: () => {
@@ -328,6 +343,10 @@ export class World {
 					["queued"],
 					["success", "success"],
 					[],
+					["skipped"],
+					["success", "skipped"],
+					["neutral", "skipped"],
+					["skipped", "queued"],
 				];
 				this.#set({ checks: { ...this.now.checks, [target()]: each[how % each.length]! } });
 			},
@@ -401,7 +420,7 @@ export class World {
 		}
 		const was = this.moments.length;
 		acts[kind]!();
-		if (this.moments.length > was || kind === "look" || kind === "lag")
+		if (this.moments.length > was || ["look", "lag", "lose", "garble"].includes(kind))
 			this.story?.push(`  ${this.now.at}  * ${kind} of ${of} (${how}): ${this.#words(of)}`);
 	}
 	#fault: { readonly how: (typeof FAULTS)[number]; readonly on: string } | undefined;
@@ -553,8 +572,12 @@ export class World {
 		this.forge.push({ at, row });
 		const json = (value: unknown) => said(0, JSON.stringify(value));
 		const full = { full_name: PLACES[place] };
+		const lag = this.#lag;
+		const isGarbledOne = ({ number, of }: Pull) => number === lag?.garbled && of === row;
 		const told = (pull: Pull, isListed = false) => {
-			this.answers.push({ at, row, place, pull, isListed });
+			// A list one of which can't be read says nothing of the others, either.
+			const isGarbled = isListed && lag?.garbled !== undefined && lag.pulls[place].some(isGarbledOne);
+			if (!isGarbled) this.answers.push({ at, row, place, pull, isListed });
 			return {
 				number: pull.number,
 				title: `Pull ${pull.number}`,
@@ -569,19 +592,29 @@ export class World {
 		};
 		if (path === "/pulls") {
 			const [, branch] = /head=[^:]+:(\S+)/.exec(args.join(" ")) ?? [];
-			const lag = this.#lag;
 			if (lag !== undefined) {
 				lag.left -= 1;
 				if (lag.left <= 0) this.#lag = undefined;
 				// Of a review it says nothing.
-				const behind = lag.pulls[place].map((each) => ({
-					...each,
-					reviews: pulls[place][each.number - 1]!.reviews,
+				const all = pulls[place].map((pull) => ({
+					pull,
+					its: lag.pulls[place].find((each) => each.number === pull.number),
 				}));
-				this.behind.push({ at, row, place, pulls: behind });
+				const behind = all.flatMap(({ pull, its }) =>
+					its === undefined ? [] : [{ ...its, reviews: pull.reviews }],
+				);
+				const lacks = all.flatMap(({ pull, its }) => (its === undefined ? [pull.number] : []));
+				this.behind.push({ at, row, place, pulls: behind, lacks });
 			}
 			const listed = lag?.pulls[place] ?? pulls[place];
-			return json(listed.filter((each) => `pi/${each.of}` === branch).map((each) => told(each, true)));
+			const its = listed.filter((each) => `pi/${each.of}` === branch);
+			return json(
+				its.map((each) =>
+					each.number === lag?.garbled
+						? { number: each.number, state: "open", head: { sha: null } }
+						: told(each, true),
+				),
+			);
 		}
 		const [, number, reviews] = /^\/pulls\/(\d+)(\/reviews)?$/.exec(path) ?? [];
 		if (number !== undefined) {

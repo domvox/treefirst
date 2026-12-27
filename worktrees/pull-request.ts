@@ -21,6 +21,7 @@ import {
 	type Reached,
 	samePlace,
 	unknown,
+	withSkipped,
 } from "./forge.ts";
 import { MachineLost, type Ran, REMOTE_TIMEOUT_MS, run, succeeded, whyNot } from "./git-run.ts";
 import { countOf, filesOf, gitFolderOf, underWay } from "./git-state.ts";
@@ -192,7 +193,12 @@ export async function lookAt(
 	const pulls = await pullsNow(reached, branch, openings, context);
 	const pull = pulls.kind === "known" ? (pulls.value[0] ?? ({ kind: "noPull" } as const)) : pulls;
 	const checks = "number" in pull && isOpen(pull) ? await reached.checks(pull.commit, context) : null;
-	return { ...stands, forge: reached.forge, pull, checks: checks?.kind === "known" ? checks.value : checks };
+	return {
+		...stands,
+		forge: reached.forge,
+		pull,
+		checks: checks?.kind === "known" ? withSkipped(checks.value) : checks,
+	};
 }
 
 /** A plan with what sending it needs beside it. */

@@ -10,7 +10,7 @@ import { afterEach, describe, it } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import { claimOf } from "../worktree-git.ts";
-import { type Command, type Desk, desk } from "./metro-desk.ts";
+import { type Command, type Desk, desk, until } from "./metro-desk.ts";
 import { commit, git, pushElsewhere } from "./repositories.ts";
 
 let d: Desk;
@@ -449,6 +449,104 @@ describe("a reading of the forge", () => {
 		d = await desk();
 	});
 
+	it("25: a check that was skipped, or ended without a verdict, is none that passed", async () => {
+		for (const each of ["skipped", "neutral"]) {
+			d = await desk();
+			d.forge.checks = [each];
+			await d.read();
+			assert.equal(d.line().stations.checks.kind, "skipped", each);
+			assert.deepEqual([d.waits(), d.line().says, d.map().unsure], [["unchecked"], "skipped", 0]);
+			d.forge.checks = [each, "success"];
+			await d.read("now", 20_000);
+			const { checks } = d.line().stations;
+			assert.ok(checks.kind === "passed" && checks.passed === 1 && checks.skipped === 1);
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("26: one merged into another branch than the default one says which, and what it is the default to", async () => {
+		d = await desk();
+		const [first] = d.forge.pulls;
+		const release = { ...first!, base: { ...first!.base, ref: "release" } };
+		d.forge.pulls = [release];
+		await d.read();
+		assert.deepEqual(
+			d.line().waits.map((each) => [each.kind, "into" in each && each.into]),
+			[["merge", "release"]],
+		);
+		d.forge.pulls = [
+			{ ...release, state: "closed", merged_at: "2026-12-27T10:00:00Z" },
+		] as unknown as typeof d.forge.pulls;
+		await d.read("now", 20_000);
+		const { stations, defaultBranch } = d.line();
+		assert.deepEqual(stations.merged, { kind: "merged", into: "release" });
+		assert.deepEqual([stations.commits, defaultBranch], [{ kind: "some", count: 1 }, "main"]);
+	});
+
+	it("27: keeps a pull request it was told of, whatever lists lack it, until it is asked for and is not there", async () => {
+		for (const [more, kind] of [
+			[{}, "open"],
+			[{ state: "closed", merged_at: "2026-12-27T10:00:00Z" }, "merged"],
+		] as const) {
+			d = await desk();
+			d.drafts[0] = "Ready to send";
+			d.before = ({ args }) => {
+				if (!args.includes("/check-runs") || d.forge.listed !== undefined) return;
+				d.forge.listed = [];
+				d.forge.pulls[0] = { ...d.forge.pulls[0]!, ...more } as (typeof d.forge.pulls)[number];
+			};
+			const said = new Set<string>();
+			d.told = () => {
+				if (d.forge.listed !== undefined)
+					for (const each of [d.line().stations.pull, ...d.line().waits]) said.add(each.kind);
+			};
+			await d.read();
+			for (let i = 0; i < 3; i++) await d.read("now", 20_000);
+			// Also when its origin was elsewhere for a while, where there is none.
+			d.origins = ["git@github.com:fork/shop.git"];
+			d.forge.unknown = "fork/shop";
+			d.told = () => {};
+			await d.read("now", 20_000);
+			d.origins = [];
+			await d.read("now", 20_000);
+			assert.equal(d.line().stations.pull.kind, kind);
+			assert.ok(!said.has("notYet") && !said.has("send") && !d.waits().includes("send"), [...said].join());
+			await d.close();
+		}
+		d = await desk();
+		d.drafts[0] = "Ready to send";
+		await d.read();
+		d.forge.pulls = [];
+		await d.read("now", 20_000);
+		assert.deepEqual([d.line().stations.pull.kind, d.waits(), d.map().unsure], ["notYet", ["send"], 0]);
+	});
+
+	it("is of no list one of which can't be read: that may be another one that is open", async () => {
+		d = await desk();
+		d.forge.garbled = true;
+		await d.read();
+		const { pull } = d.line().stations;
+		assert.ok(pull.kind === "unknown" && pull.reason === "unclear", JSON.stringify(pull));
+		assert.deepEqual([d.waits(), d.map().unsure], [[], 1]);
+	});
+
+	it("does not say that there are no checks when only the last look had none", async () => {
+		d = await desk();
+		let isAsked = false;
+		d.before = ({ args }) => {
+			if (args.includes("/reviews")) isAsked = true;
+			else if (isAsked && args.includes("/check-runs")) d.forge.checks = [];
+		};
+		const looks: number[] = [];
+		d.told = () => {
+			if (d.line().stations.checks.kind === "none")
+				looks.push(d.ran.filter(({ args }) => args.includes("/check-runs")).length);
+		};
+		await d.read();
+		assert.deepEqual([looks[0], d.waits()], [4, ["unchecked"]]);
+	});
+
 	it("does not put together what was never so together: checks that failed before it was approved", async () => {
 		d = await desk();
 		const { reviews } = d.forge;
@@ -591,7 +689,7 @@ describe("while Pi changes a worktree", () => {
 			from = d.ran.length;
 		};
 		d.want("new");
-		while (from < 0) await wait(5);
+		await until(() => from >= 0);
 		await wait(600);
 		assert.deepEqual(
 			d.since(from).filter(({ cwd }) => cwd === path),
@@ -613,7 +711,7 @@ describe("while Pi changes a worktree", () => {
 			return { exitCode: 130 };
 		};
 		d.want("new");
-		while (looked === 0) await wait(5);
+		await until(() => looked > 0);
 		isBusy = true;
 		d.readings.begun(`session\n${d.rows[0]!.session}`);
 		await wait(50);
@@ -685,7 +783,7 @@ describe("a reading", () => {
 			};
 			d.now += 20_000;
 			d.want("now");
-			while (!looked) await wait(5);
+			await until(() => looked);
 			d.readings.begun(key);
 			await wait(20);
 			go();

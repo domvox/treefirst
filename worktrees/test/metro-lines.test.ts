@@ -178,7 +178,7 @@ describe("something not known", () => {
 describe("ready for a merge", () => {
 	it("3: when all of it holds, and not with any one condition turned around", () => {
 		assert.deepEqual(lineOf(ready()).waits, [
-			{ kind: "merge", at: "merged", number: 7, url: "https://git.example.test/acme/shop/pulls/7" },
+			{ kind: "merge", at: "merged", number: 7, url: "https://git.example.test/acme/shop/pulls/7", into: "main" },
 		]);
 		const pull = pullOf(7, "Ready", HERE);
 		const checks = { passed: 2, failed: 0, pending: 0 };
@@ -247,6 +247,45 @@ describe("ready for a merge", () => {
 	});
 });
 
+describe("25: checks that were skipped", () => {
+	it("are none that passed: with no other it is unchecked, and says why", () => {
+		const line = lineOf(ready({}, { checks: { passed: 0, skipped: 2, failed: 0, pending: 0 } }));
+		assert.deepEqual(line.stations.checks, { kind: "skipped", commit: HERE, skipped: 2 });
+		assert.deepEqual([line.marks.checks, kinds(line.waits), line.says], ["notYet", ["unchecked"], "skipped"]);
+	});
+
+	it("are told beside those that passed, failed or run", () => {
+		for (const [checks, kind] of [
+			[{ passed: 1, skipped: 2, failed: 0, pending: 0 }, "passed"],
+			[{ passed: 0, skipped: 2, failed: 1, pending: 0 }, "failed"],
+			[{ passed: 0, skipped: 2, failed: 0, pending: 1 }, "running"],
+		] as const) {
+			const line = lineOf(ready({}, { checks }));
+			assert.deepEqual(line.stations.checks, { kind, commit: HERE, ...checks });
+			assert.deepEqual(kinds(line.waits), kind === "passed" ? ["merge"] : []);
+		}
+	});
+});
+
+describe("26: where a pull request goes", () => {
+	it("is told of one that is open, merged or closed, with the default branch beside it", () => {
+		for (const state of ["open", "merged", "closed"] as const)
+			for (const base of ["release", "main", ""]) {
+				const line = lineOf(ready({ main: "trunk" }, { pull: pullOf(7, "Seven", HERE, { state, base }) }));
+				const { pull, merged } = line.stations;
+				assert.ok(pull.kind === state && pull.into === base);
+				if (state === "merged") assert.deepEqual(merged, { kind: "merged", into: base });
+				if (state === "open")
+					assert.deepEqual(
+						line.waits.map((each) => "into" in each && each.into),
+						[base],
+					);
+				assert.equal(line.defaultBranch, "trunk");
+			}
+		assert.equal(lineOf(ready({}, {}, { may: false })).defaultBranch, "", "that is behind the same right");
+	});
+});
+
 describe("a merged branch", () => {
 	const pull = pullOf(7, "Done", HERE, { state: "merged" });
 
@@ -269,10 +308,10 @@ describe("a merged branch", () => {
 });
 
 describe("a draft that is approved", () => {
-	it("does not say that it waits for a review", () => {
+	it("says so, not that it waits for a review", () => {
 		const draft = lineOf(ready({}, { pull: { ...pullOf(17, "Dokumentacja", HERE), state: "draft" } }));
 		assert.equal(draft.stations.review.kind, "approved");
-		assert.notEqual(draft.says, "inReview");
+		assert.equal(draft.says, "approvedDraft");
 		assert.deepEqual(draft.waits, []);
 	});
 });

@@ -58,6 +58,7 @@ import {
 	changesIn,
 	forgeOf,
 	gitOf,
+	type Had,
 	isHeld,
 	isSilence,
 	type RepositoryNow,
@@ -154,6 +155,8 @@ type Entry = {
 	goneAt: number;
 	git?: Kept<GitReading>;
 	forge?: Said & { readonly stops: number };
+	/** What pull requests it had, whatever became of a reading. */
+	readonly had: Had;
 	parted: boolean;
 	/** An opening is there, or an end of one, that the forge's reading does not know of. */
 	isBehind: boolean;
@@ -321,6 +324,7 @@ export class Readings {
 					peers: new Set(),
 					gone: false,
 					goneAt: 0,
+					had: new Map(),
 					parted: false,
 					isBehind: false,
 					pairs: new Map(),
@@ -636,11 +640,11 @@ export class Readings {
 		const turn = async (leave: Leave) => {
 			const read = async (bound: Context): Promise<GitReading | "changed" | "gone"> => {
 				const env = await this.#reached(row, bound, leave);
-				const { claims, base } = await this.#repositoryNow(row, since, ctx);
+				const { claims, ...main } = await this.#repositoryNow(row, since, ctx);
 				const at = this.#around.now() as EpochMs;
 				if (claims === undefined) return { ...notKnown("gitSilent"), at };
 				if (!isHeld(row, claims)) return "gone";
-				const reading = await gitOf(env, row, base, at, bound);
+				const reading = await gitOf(env, row, main, at, bound);
 				if (reading === "changed" || reading.kind === "read") return reading;
 				// Removed since the claims were read, it is none that is broken, or that git is silent about.
 				const now = await this.#repositoryNow(row, this.#next(), ctx);
@@ -737,7 +741,8 @@ export class Readings {
 					return;
 				}
 				const at = now();
-				const read = (bound: Context) => forgeOf(env, row, reached, of, at, this.#around.openings(bound), bound);
+				const read = (bound: Context) =>
+					forgeOf(env, row, reached, of, at, this.#around.openings(bound), entry.had, bound);
 				said = await this.#bounded(FORGE_MS, read, nothing, ctx, leave.stop);
 				const { pulls, checks, reviews } = said.reading;
 				const why = [pulls, checks?.said, reviews?.said].map(unknownIn).find((each) => each && isSilence(each));

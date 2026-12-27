@@ -3,6 +3,7 @@
 // happens there every time.
 
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
@@ -20,13 +21,23 @@ import { commit, git, repositories } from "./repositories.ts";
 /** A command as a test names it: the program and its arguments, without what every git command of the reader has. */
 export type Command = { readonly program: string; readonly args: string; readonly cwd: string };
 /** What a command ends with instead of running. */
-export type Ended = { readonly exitCode: number; readonly stdout?: string } | "timeout";
+export type Ended = { readonly exitCode: number; readonly stdout?: string; readonly stderr?: string } | "timeout";
+const NOT_FOUND: Ended = { exitCode: 1, stdout: "{}", stderr: "gh: Not Found (HTTP 404)" };
 
 const PLAIN = ["--no-pager", "--no-optional-locks"];
 function named(argv: readonly string[], cwd: string): Command {
 	const at = argv[0] === "env" ? argv.indexOf("git") : 0;
 	const [program = "", ...args] = argv.slice(at);
 	return { program, args: args.filter((each) => !PLAIN.includes(each)).join(" "), cwd };
+}
+
+/** Waits until `holds`, for ten seconds at most: a test whose command never comes ends, and so does its process. */
+export async function until(holds: () => boolean): Promise<void> {
+	const end = performance.now() + 10_000;
+	while (!holds()) {
+		if (performance.now() > end) throw new Error(`it never came to that: ${holds}`);
+		await wait(5);
+	}
 }
 
 /** `count` worktrees of one repository, each with one commit adding a file of its own, or the one `shared`. */
@@ -50,6 +61,8 @@ export async function desk(count = 1, shared = false) {
 		checks: ["success"],
 		/** The states of its statuses, which it keeps apart from its check-runs. */
 		statuses: [] as string[],
+		/** Whether its lists have one more that can't be read. */
+		garbled: false,
 		/** What its lists show while they are behind, not what is so. */
 		listed: undefined as undefined | ReturnType<typeof pullOf>[],
 		/** A repository that has none. */
@@ -62,6 +75,10 @@ export async function desk(count = 1, shared = false) {
 		if (forge.unknown !== "" && args.includes(`repos/${forge.unknown}`)) return [];
 		const path = args.split(" ").at(-1)!.replace("repos/acme/shop", "").replace(/\?.*$/, "");
 		const [, number = "", reviews] = /^\/pulls\/(\d+)(\/reviews)?$/.exec(path) ?? [];
+		if (path === "/pulls" && forge.garbled) {
+			const [first] = forge.pulls;
+			return [first, { ...first, number: 9, head: { ...first!.head, sha: null } }];
+		}
 		if (path === "/pulls")
 			return (forge.listed ?? forge.pulls).filter(({ head }) => args.includes(`head=acme:${head.ref} `));
 		if (reviews !== undefined) return forge.reviews(Number(number));
@@ -114,14 +131,19 @@ export async function desk(count = 1, shared = false) {
 						: undefined;
 					const told = origin === undefined ? undefined : { exitCode: 0, stdout: `${origin}\n` };
 					const own = ((await its.before(command, ctx.abortSignal)) ?? told) as Ended | undefined;
+					const asked =
+						command.program === "gh" && own === undefined ? { answer: answered(command.args) } : undefined;
 					const end =
 						own ??
-						(command.program === "gh"
-							? { exitCode: 0, stdout: JSON.stringify(answered(command.args)) }
-							: undefined);
+						(asked === undefined
+							? undefined
+							: asked.answer === undefined
+								? NOT_FOUND
+								: { exitCode: 0, stdout: JSON.stringify(asked.answer) });
 					if (end === undefined) return target.exec(argv, options, ctx);
 					if (end === "timeout") return { ok: false, error: { code: "timeout", message: "timeout" } } as never;
 					options?.onOutput?.(end.stdout ?? "", ctx, { stream: "stdout" } as never);
+					if (end.stderr !== undefined) options?.onOutput?.(end.stderr, ctx, { stream: "stderr" } as never);
 					return { ok: true, value: { exitCode: end.exitCode } } as never;
 				};
 				return exec;

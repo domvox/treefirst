@@ -25,6 +25,7 @@ import type { WorktreeRecord } from "../store.ts";
 import { claimOf } from "../worktree-git.ts";
 import { amid, ending, withGit } from "./between.ts";
 import { type ForgeWorld, forgeWorld, LOGIN, pullOf } from "./forge-world.ts";
+import { until } from "./metro-desk.ts";
 import { agentIs, lineOf, type Made, type Metro, openMetro, reviewed, working } from "./metro-world.ts";
 import { COPY } from "./plugin-copy.ts";
 import { commit, git, repositories } from "./repositories.ts";
@@ -184,7 +185,7 @@ describe("on a server", () => {
 		const script = `case "$PWD $*" in "${a.folder} "*--branch*) : > '${reached}'; sleep 15;; esac`;
 		await withGit(w.at.dir, script, async () => {
 			const metro = await open(at);
-			while (!existsSync(reached)) await wait(10);
+			await until(() => existsSync(reached));
 			const began = Date.now();
 			const answer = await w.as(async (ctx) =>
 				(await ctx.get(SessionLifecycle, { session: a.session })).inspect({ worktree: a.worktree }, ctx),

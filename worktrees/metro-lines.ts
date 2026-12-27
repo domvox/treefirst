@@ -11,8 +11,8 @@
 
 import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import type { WorktreeId } from "./contract.ts";
-import type { Address } from "./forge.ts";
-import type { Checks, PullRequest, Sent } from "./lifecycle-contract.ts";
+import type { Address, Checked } from "./forge.ts";
+import type { PullRequest, Sent } from "./lifecycle-contract.ts";
 import {
 	type AgentNow,
 	type ChecksFact,
@@ -61,7 +61,7 @@ export const isKnown = <T>(said: T | NotKnown): said is T =>
 
 /**
  * One reading of a worktree, begun at `at`: `commit` with `uncommitted` files, `count` commits on top of `base`, which was
- * origin's default branch all the while, and where origin is (`origin`).
+ * origin's default branch all the while, by the name `main` (`""`: not known), and where origin is (`origin`).
  */
 export type GitRead = {
 	readonly kind: "read";
@@ -69,6 +69,7 @@ export type GitRead = {
 	readonly commit: string;
 	readonly uncommitted: number;
 	readonly base: string | undefined;
+	readonly main: string;
 	readonly count: number | NotKnown;
 	readonly origin: Address | NotKnown;
 };
@@ -83,7 +84,7 @@ export type GitReading =
  * One reading of the forge, its first question asked at `at`, of what git had read right before (`of`). `pulls`: every pull
  * request of the branch, the open one first, then the newest, each as the forge had it last. `stands`: how the commit here
  * stands to those of them that matter. `checks`: of the open one's commit; that all passed, or that there are none, is `whole`
- * only when two looks in a row said so, as one asks for them in parts. `reviews`: of pull request `number` at the commit it had.
+ * only when two looks in a row said the same, as one asks for them in parts. `reviews`: of pull request `number` at the commit it had.
  * `whole`: all of it was so together, and `of` was still so after it; else why that can't be said.
  */
 export type ForgeRead = {
@@ -93,7 +94,7 @@ export type ForgeRead = {
 	readonly host: string;
 	readonly pulls: readonly PullRequest[] | Sent | NotKnown;
 	readonly stands: readonly Of<Stands>[];
-	readonly checks: Of<Checks> | null;
+	readonly checks: Of<Checked> | null;
 	readonly reviews: (Of<readonly Review[]> & { readonly number: number }) | null;
 	readonly whole: true | NotKnown;
 };
@@ -241,13 +242,11 @@ function stationsOf(facts: LineFacts): { stations: Stations; tree: TreeFact } {
 		url: pull.url,
 		commit: pull.commit,
 		stands: isKnown(said) ? said : "other",
+		into: pull.base.slice(0, 500),
 	} as const;
 	const known = { copy, commits: commits(true) };
 	if (!isOpen(pull)) {
-		const fact: PullFact =
-			pull.state === "merged"
-				? { kind: "merged", ...its, into: pull.base.slice(0, 500) }
-				: { kind: "closed", ...its };
+		const fact: PullFact = { kind: pull.state === "merged" ? "merged" : "closed", ...its };
 		const merged = mergedOf(forge, git, pulls);
 		return { stations: { ...known, pull: fact, checks: NOT_YET, review: NOT_YET, merged }, tree };
 	}
@@ -286,13 +285,13 @@ function checksOf(forge: ForgeRead, { commit }: PullRequest, tree: Tree, bound: 
 	if (forge.checks?.of !== commit) return notKnown("moved");
 	const checks = forge.checks.said;
 	if (!isKnown(checks)) return checks;
-	const { passed, failed, pending } = checks;
-	const said = { commit, passed, failed, pending };
+	const { passed, skipped, failed, pending } = checks;
+	const said = { commit, passed, skipped, failed, pending };
 	if (failed > 0) return { kind: "failed", ...said };
 	if (pending > 0) return { kind: "running", ...said };
-	if (passed === 0) return { kind: "none", commit };
-	// That they passed, now or for another commit, is said of a whole reading alone.
+	// That they passed, now or for another commit, or that there is none that did, is said of a whole reading alone.
 	if (forge.whole !== true) return forge.whole;
+	if (passed === 0) return skipped === 0 ? { kind: "none", commit } : { kind: "skipped", commit, skipped };
 	if (tree.uncommitted > 0) return { kind: "old", ...said, why: "uncommitted" };
 	if (commit !== tree.commit) return { kind: "old", ...said, why: "commit" };
 	return bound === true ? { kind: "passed", ...said } : bound;
@@ -344,9 +343,9 @@ function waitsOf(facts: LineFacts, stations: Stations, tree: TreeFact, here: Sta
 	const atRest = agent !== "working" && settled && isWhole(facts);
 	const clean = tree.kind === "read" && tree.uncommitted === 0;
 	if (atRest && clean && pull.kind === "open" && pull.stands === "same" && !pull.draft && review.kind === "approved") {
-		const its = { at: "merged", number: pull.number, url: pull.url } as const;
+		const its = { at: "merged", number: pull.number, url: pull.url, into: pull.into } as const;
 		if (checks.kind === "passed") waits.push({ kind: "merge", ...its });
-		if (checks.kind === "none") waits.push({ kind: "unchecked", ...its });
+		if (checks.kind === "none" || checks.kind === "skipped") waits.push({ kind: "unchecked", ...its });
 	}
 	const more = commits.kind === "some" && commits.count !== null;
 	const pulls = git.kind === "read" && forge.kind === "read" && !("kind" in forge.pulls) ? forge.pulls : undefined;
@@ -387,7 +386,7 @@ function marksOf(stations: Stations, waits: readonly Wait[], here: StationName, 
 		// Merged with nothing new here is done, wherever the worktree went since.
 		if ("stands" in fact && fact.stands !== "same" && stations.merged.kind !== "merged") return "old";
 		if (at === here && agent === "working") return "working";
-		return fact.kind === "notYet" || fact.kind === "none" ? "notYet" : "done";
+		return ["notYet", "none", "skipped"].includes(fact.kind) ? "notYet" : "done";
 	};
 	return {
 		copy: markOf("copy"),
@@ -420,12 +419,14 @@ function saysOf(stations: Stations, waits: readonly Wait[], agent: AgentNow): Sa
 		checksRunning: checks.kind === "running",
 		// One that is approved waits for no review: that of a draft may be there before it is ready.
 		inReview: pull.kind === "open" && review.kind !== "approved",
+		approvedDraft: pull.kind === "open" && pull.draft && review.kind === "approved",
 		merged: merged.kind === "merged",
 		closed: pull.kind === "closed",
 		working: agent === "working",
 		idle: true,
 	};
-	for (const { kind } of waits) holds[kind] = true;
+	// What is not checked is told by why: there are none, or all were skipped.
+	for (const { kind } of waits) holds[kind === "unchecked" && checks.kind === "skipped" ? "skipped" : kind] = true;
 	return SAYS.find((each) => holds[each] === true)!;
 }
 
@@ -473,6 +474,7 @@ export function lineOf(facts: LineFacts): Line {
 		says: saysOf(stations, waits, agent),
 		turn: turnOf(facts, stations, waits),
 		shared: tree.kind === "read" ? facts.shared : tree,
+		defaultBranch: tree.kind === "read" && git.kind === "read" ? git.main.slice(0, 500) : "",
 		host: tree.kind === "read" && forge.kind === "read" ? forge.host.slice(0, 500) : "",
 		gitAt: may && git.kind !== "reading" ? git.at : null,
 		forgeAt: tree.kind === "read" && forge.kind === "read" ? forge.at : null,

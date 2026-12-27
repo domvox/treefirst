@@ -70,6 +70,12 @@ it("does not believe everything: each way to be wrong is found", async () => {
 		"one of several": stations(({ stations: { pull } }) =>
 			pull.kind === "unknown" && pull.reason === "severalPulls" ? { pull: { kind: "notYet" } } : {},
 		),
+		"skipped as passed": stations(({ stations: { checks } }) =>
+			checks.kind === "skipped" ? { checks: { ...checks, kind: "passed", passed: 1, failed: 0, pending: 0 } } : {},
+		),
+		"an open pull request into another branch": stations(({ stations: { pull } }) =>
+			pull.kind === "open" ? { pull: { ...pull, into: pull.into === "main" ? "release" : "main" } } : {},
+		),
 		"running as passed": stations(({ stations: { checks } }) =>
 			checks.kind === "running"
 				? { checks: { ...checks, kind: "passed", passed: checks.passed + checks.pending, pending: 0 } }

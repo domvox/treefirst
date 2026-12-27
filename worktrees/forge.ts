@@ -88,6 +88,15 @@ export type Words = { readonly title: string; readonly body: string };
 /** A pull request as it is when its reviews are asked for, its commit, and its reviews. */
 export type Reviewed = { readonly pull: PullRequest; readonly commit: string; readonly reviews: Review[] };
 
+/** Checks as a forge has them: `skipped` ones did not run, or ended without a verdict (neutral), and are none of `passed`. */
+export type Checked = Checks & { readonly skipped: number };
+/** The same for what tells none of the skipped ones apart, and counts them as passed. */
+export const withSkipped = ({ skipped, passed, failed, pending }: Checked): Checks => ({
+	passed: passed + skipped,
+	failed,
+	pending,
+});
+
 /** A forge that can be asked for one repository. */
 export type Reached = {
 	readonly forge: Forge;
@@ -95,12 +104,13 @@ export type Reached = {
 	repository(ctx: Context): Promise<Asked<{ readonly isPrivate: boolean }>>;
 	/**
 	 * The pull requests from branch `branch` of the repository into itself, the open one first, then the newest; with
-	 * `words` only those with exactly that title and description.
+	 * `words` only those with exactly that title and description. One on the list that can't be read makes it not known:
+	 * unless another one is open, or, with `every`, always.
 	 */
-	pulls(branch: string, ctx: Context, words?: Words): Promise<Asked<readonly PullRequest[]>>;
+	pulls(branch: string, ctx: Context, words?: Words, every?: boolean): Promise<Asked<readonly PullRequest[]>>;
 	/** Pull request `number`, asked for by itself; `null`: the forge has none of that number from branch `branch`. */
 	pull(number: number, branch: string, ctx: Context): Promise<Asked<PullRequest | null>>;
-	checks(commit: string, ctx: Context): Promise<Asked<Checks>>;
+	checks(commit: string, ctx: Context): Promise<Asked<Checked>>;
 	/** What each account last said of pull request `number`, which has to be one from branch `branch`, and its commit now. */
 	reviews(number: number, branch: string, ctx: Context): Promise<Asked<Reviewed>>;
 	/**
@@ -163,11 +173,11 @@ function github(env: ExecutionEnv, cwd: string, repository: string): Reached {
 	return {
 		forge,
 		repository: async (ctx) => repositoryOf(await ask("", ["--jq", "{full_name,private}"], ctx), forge),
-		pulls: async (branch, ctx, words) => {
+		pulls: async (branch, ctx, words, every) => {
 			const head = `${repository.split("/")[0]}:${branch}`;
 			const query = ["--method", "GET", "-f", `head=${head}`, "-f", "state=all", "-f", `per_page=${PAGE}`];
 			const read = words === undefined ? PULL : `${PULL}+{body}`;
-			return pullsOf(await ask("/pulls", [...query, "--jq", `map(${read})`], ctx), forge, branch, words);
+			return pullsOf(await ask("/pulls", [...query, "--jq", `map(${read})`], ctx), forge, branch, words, every);
 		},
 		pull: async (number, branch, ctx) => singleOf(await ask(`/pulls/${number}`, ["--jq", PULL], ctx), forge, branch),
 		checks: async (commit, ctx) => {
@@ -218,10 +228,10 @@ function forgejo(
 	return {
 		forge,
 		repository: async (ctx) => repositoryOf(await ask("", [], ctx), forge),
-		pulls: async (branch, ctx, words) => {
+		pulls: async (branch, ctx, words, every) => {
 			// A server that does not know `head` answers with all of them: `pullsOf` picks, and knows a cut list.
 			const query = new URLSearchParams({ state: "all", sort: "recentupdate", limit: `${PAGE}`, head: branch });
-			return pullsOf(await ask(`/pulls?${query}`, [], ctx), forge, branch, words);
+			return pullsOf(await ask(`/pulls?${query}`, [], ctx), forge, branch, words, every);
 		},
 		pull: async (number, branch, ctx) => singleOf(await ask(`/pulls/${number}`, [], ctx), forge, branch),
 		checks: async (commit, ctx) => checksOf([await ask(`/commits/${commit}/status?limit=100`, [], ctx), "statuses"]),
@@ -349,7 +359,13 @@ function readPull(value: unknown, forge: Forge, branch: string) {
 
 export const isOpen = ({ state }: PullRequest) => state === "open" || state === "draft";
 
-function pullsOf(asked: Asked<unknown>, forge: Forge, branch: string, words?: Words): Asked<readonly PullRequest[]> {
+function pullsOf(
+	asked: Asked<unknown>,
+	forge: Forge,
+	branch: string,
+	words?: Words,
+	every = false,
+): Asked<readonly PullRequest[]> {
 	if (asked.kind === "unknown") return asked;
 	if (!Array.isArray(asked.value)) return unknown("unclear", "the pull requests");
 	const read = asked.value.map((each) => readPull(each, forge, branch));
@@ -357,7 +373,8 @@ function pullsOf(asked: Asked<unknown>, forge: Forge, branch: string, words?: Wo
 		words === undefined || (theirs.title === words.title && theirs.body === words.body);
 	const found = read.flatMap((each) => (each?.its && said(each.words) ? [each.pull] : []));
 	// One it can't read, or more than it looked through, may be the one asked for.
-	if (!found.some(isOpen) && (read.includes(undefined) || read.length >= PAGE))
+	const isCut = read.includes(undefined);
+	if ((every && isCut) || (!found.some(isOpen) && (isCut || read.length >= PAGE)))
 		return unknown("unclear", "not every pull request could be read");
 	return known(openFirst(found));
 }
@@ -380,8 +397,8 @@ function pullOf(asked: Asked<unknown>, forge: Forge, branch: string): Asked<Pull
 }
 
 /** The checks in `lists`, each an answer and the name of its list; not known unless every one is, whole. */
-function checksOf(...lists: readonly (readonly [Asked<unknown>, string])[]): Asked<Checks> {
-	const checks = { passed: 0, failed: 0, pending: 0 };
+function checksOf(...lists: readonly (readonly [Asked<unknown>, string])[]): Asked<Checked> {
+	const checks = { passed: 0, skipped: 0, failed: 0, pending: 0 };
 	for (const [asked, name] of lists) {
 		if (asked.kind === "unknown") return asked;
 		const { total_count: total, [name]: rows } = fields(asked.value);
@@ -392,7 +409,8 @@ function checksOf(...lists: readonly (readonly [Asked<unknown>, string])[]): Ask
 		for (const row of read) {
 			const { status, conclusion } = fields(row);
 			const said = status === "completed" ? conclusion : status;
-			if (["success", "neutral", "skipped"].includes(String(said))) checks.passed += 1;
+			if (said === "success") checks.passed += 1;
+			else if (said === "neutral" || said === "skipped") checks.skipped += 1;
 			else if (["pending", "queued", "in_progress", "waiting", "requested"].includes(String(said)))
 				checks.pending += 1;
 			else checks.failed += 1;

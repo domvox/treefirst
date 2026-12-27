@@ -19,6 +19,7 @@ export const gitOf = (at: string, more: Reads = {}): GitRead => ({
 	uncommitted: 0,
 	at: AT,
 	base: "ba5e".padEnd(40, "0"),
+	main: "main",
 	count: 0,
 	origin: ORIGIN,
 	...more,
@@ -29,7 +30,7 @@ export type Says = Partial<Pick<ForgeRead, "at" | "host" | "whole">> & {
 	readonly uncommitted?: number;
 	readonly pull?: PullRequest | Sent | NotKnown | null;
 	readonly stands?: Stands | NotKnown;
-	readonly checks?: Checks | NotKnown | null;
+	readonly checks?: (Checks & { readonly skipped?: number }) | NotKnown | null;
 	readonly checked?: string;
 	readonly reviews?: { readonly commit: string; readonly reviews: readonly Review[] } | NotKnown | null;
 };
@@ -51,7 +52,8 @@ export function forgeOf(commitThen: string, says: Says = {}): ForgeRead {
 		host: says.host ?? "git.example.test",
 		pulls: pull === null ? [] : "number" in pull ? [pull] : pull,
 		stands: of === "" ? [] : [{ of, said: stands }],
-		checks: checks === null ? null : { of: checked ?? of, said: checks },
+		checks:
+			checks === null ? null : { of: checked ?? of, said: "kind" in checks ? checks : { skipped: 0, ...checks } },
 		reviews:
 			reviews === null
 				? null

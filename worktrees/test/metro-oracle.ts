@@ -57,9 +57,17 @@ export class Oracle {
 		return [
 			...moments,
 			// It is all one knows of them from then on.
-			...behind.flatMap(({ at, place, pulls }) =>
+			...behind.flatMap(({ at, place, pulls, lacks }) =>
 				this.#between(at, until).map((moment) => {
-					const all = moment.pulls.map((each, j) => (j === place ? pulls : each)) as unknown as Moment["pulls"];
+					// One it lacks nobody can miss who was not told of it otherwise; else it is as it is.
+					const isTold = (number: number) =>
+						this.#world.answers.some(
+							(each) =>
+								each.row === i && each.place === place && each.pull.number === number && each.at <= until,
+						);
+					const missed = lacks.filter(isTold);
+					const shown = [...pulls, ...moment.pulls[place].filter(({ number }) => missed.includes(number))];
+					const all = moment.pulls.map((each, j) => (j === place ? shown : each)) as unknown as Moment["pulls"];
 					return { ...moment, pulls: all };
 				}),
 			),
@@ -115,8 +123,8 @@ export class Oracle {
 		if (open.commit !== commit) return this.#world.isBefore(open.commit, commit) ? ["push"] : [];
 		if (open.draft || !this.#isApproved(open, commit)) return [];
 		const checks = this.#checksOf(moment, commit);
-		if (checks.length === 0) return ["unchecked"];
-		return checks.every((each) => each === "success") ? ["merge"] : [];
+		if (!checks.every((each) => ["success", "skipped", "neutral"].includes(each))) return [];
+		return checks.includes("success") ? ["merge"] : ["unchecked"];
 	}
 	#isApproved(pull: Pull, commit: string): boolean {
 		const words = this.#words(pull);
@@ -179,7 +187,11 @@ export class Oracle {
 		const gitEnd = gitAt === null ? now.at : first("git", gitAt);
 		const forgeEnd = forgeAt === null ? now.at : first("forge", forgeAt);
 		if (tree.kind === "read") {
-			this.tally.facts += 3;
+			this.tally.facts += 4;
+			if (line.defaultBranch !== "main") return `default branch: ${line.defaultBranch}`;
+			for (const wait of waits)
+				if ("into" in wait && !(stations.pull.kind === "open" && stations.pull.into === wait.into))
+					return `waits: into ${wait.into}, unlike the pull request`;
 			if (gitAt === null) return "git: said without a date";
 			// A reading is as old as its beginning: something was asked right then.
 			const next = world.asked.find((each) => each >= gitAt);
@@ -284,7 +296,7 @@ export class Oracle {
 				p.state === pull.kind &&
 				p.draft === draft &&
 				pull.title === `Pull ${p.number}` &&
-				(pull.kind !== "merged" || pull.into === p.base);
+				pull.into === p.base;
 			if (
 				!window.some(
 					(m) => m.origin === place && isIt({ ...its(m), ...(pull.kind === "open" ? {} : { draft }) } as Pull),
@@ -311,11 +323,17 @@ export class Oracle {
 			if (pull.kind !== "open" || checks.commit !== pull.commit)
 				return "checks: of another commit than the pull request's";
 			const { commit } = checks;
-			const wanted = checks.kind === "none" ? [0, 0, 0] : [checks.failed, checks.pending, checks.passed];
+			const wanted =
+				checks.kind === "none"
+					? [0, 0, 0, 0]
+					: checks.kind === "skipped"
+						? [0, 0, 0, checks.skipped]
+						: [checks.failed, checks.pending, checks.passed, checks.skipped];
 			const sumOf = (all: readonly string[]) => {
 				const pending = all.filter((each) => each === "queued" || each === "pending").length;
 				const passed = all.filter((each) => each === "success").length;
-				return [all.length - pending - passed, pending, passed];
+				const skipped = all.filter((each) => each === "skipped" || each === "neutral").length;
+				return [all.length - pending - passed - skipped, pending, passed, skipped];
 			};
 			const isIt = (sum: readonly number[]) => sum.join() === wanted.join();
 			// That all passed was so at one moment. What failed or runs is seen in two parts, each of a moment of its own.
@@ -324,7 +342,8 @@ export class Oracle {
 				window.map((m) => sumOf(m[part][commit] ?? [])),
 			);
 			const isApart = runs!.some((a) => statuses!.some((b) => isIt(a.map((each, at) => each + b[at]!))));
-			const isGood = checks.kind === "passed" || checks.kind === "old";
+			const isGood = !["failed", "running"].includes(checks.kind);
+			if (checks.kind === "passed" && checks.passed === 0) return "checks: passed, but none did";
 			if (isGood ? !together && !this.#cameBack(window, i) : !isApart)
 				return `checks: ${JSON.stringify(checks)} was never so`;
 		}
@@ -416,7 +435,10 @@ export class Oracle {
 			const isIts = its?.state === "open" && its.commit === tree.commit && tree.uncommitted === 0;
 			const all = this.#checksOf(m, tree.commit);
 			if (place !== undefined && this.#isSeveral(this.#mine(m, i), tree.commit)) return false;
-			if (good.includes("passed") && !(isIts && all.length > 0 && all.every((each) => each === "success")))
+			if (
+				good.includes("passed") &&
+				!(isIts && all.includes("success") && all.every((each) => ["success", "skipped", "neutral"].includes(each)))
+			)
 				return false;
 			if (good.includes("approved") && !(isIts && this.#isApproved(its, tree.commit))) return false;
 			return ready.every((kind) => m.at >= stopped && this.waitsAt(m, i, drafted).includes(kind));
