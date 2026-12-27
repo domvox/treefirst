@@ -211,7 +211,9 @@ function Notice({
 	const { t } = useMessages(messages);
 	const [all, setAll] = useState(false);
 	const waits = read.lines.flatMap((line) => line.waits.map((wait) => ({ line, wait })));
-	const unsure = read.asks === "unknown" || read.unsure > 0;
+	// Two things may not be known, and each is said: who asks, and of how many lines the rest.
+	const asks = read.asks === "unknown" ? [t("metroAsksUnknown")] : [];
+	const unsure = asks.length > 0 || read.unsure > 0;
 	if (waits.length === 0) {
 		// Nobody is there to wait: the map says so.
 		if (read.lines.length === 0 && !unsure) return null;
@@ -220,11 +222,12 @@ function Notice({
 				<h2 aria-live="polite" className={styles.quiet}>
 					{unsure ? <Sign at="pull" under="unknown" /> : <Drawing of="all" />}
 					<span>
-						{!unsure
-							? t("metroNone")
-							: read.asks === "unknown"
-								? t("metroAsksUnknown")
-								: t("metroUnsure", read.unsure)}
+						{(unsure
+							? [...asks, ...(read.unsure > 0 ? [t("metroUnsure", read.unsure)] : [])]
+							: [t("metroNone")]
+						).map((said) => (
+							<span key={said}>{said}</span>
+						))}
 					</span>
 				</h2>
 			</section>
@@ -237,11 +240,11 @@ function Notice({
 				<Bang />
 				<div>
 					<h2 aria-live="polite">{t("metroWaits", waits.length)}</h2>
-					{unsure ? (
-						<p data-metro-unsure="">
-							{read.asks === "unknown" ? t("metroAsksUnknown") : t("metroUnsureMore", read.unsure)}
+					{[...asks, ...(read.unsure > 0 ? [t("metroUnsureMore", read.unsure)] : [])].map((said) => (
+						<p data-metro-unsure="" key={said}>
+							{said}
 						</p>
-					) : null}
+					))}
 				</div>
 			</div>
 			<ul className={styles.tickets}>

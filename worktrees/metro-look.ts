@@ -127,17 +127,21 @@ export function branches(line: Line): ReadonlyMap<StationName, readonly Wait[]> 
 	return from;
 }
 
-/** What a person sees of a line, to tell by it what changed. */
-export type Seen = { readonly under: Readonly<Record<StationName, Drawn>>; readonly waits: readonly string[] };
+/** What a person sees of a line, to tell by it what changed. `asks`: whether it was known who asks. */
+export type Seen = {
+	readonly under: Readonly<Record<StationName, Drawn>>;
+	readonly waits: readonly string[];
+	readonly asks: boolean;
+};
 
-export function seenOf(line: Line): Seen {
+export function seenOf(line: Line, asks: boolean): Seen {
 	const under = {} as Record<StationName, Drawn>;
 	for (const at of STATIONS) {
 		const now = drawnOf(line, at);
 		// An agent that starts or stops changes nothing of the station it stands at.
 		under[at] = now === "working" ? "done" : now;
 	}
-	return { under, waits: line.waits.map(waitKey) };
+	return { under, waits: line.waits.map(waitKey), asks };
 }
 
 /** One wait of a line, told from its others. */
@@ -149,13 +153,16 @@ export const waitKey = (wait: Wait) =>
  * changed. `arrives`: the line got there. `undefined`: nothing changed, or only what is known of it did.
  */
 export type Moment = { readonly at: StationName; readonly kind: "wait" | "arrives" | "turns" };
-export function momentOf(before: Seen, line: Line): Moment | undefined {
-	const now = seenOf(line);
-	const known = (under: Drawn) => under !== "reading" && under !== "unknown" && under !== "notRead";
-	// A question is told live. All else that waits is only found, not new, where its station was not known before.
-	const fresh = line.waits.find(
-		(wait) => !before.waits.includes(waitKey(wait)) && (wait.kind === "asked" || known(before.under[wait.at])),
-	);
+export function momentOf(before: Seen, now: Seen, line: Line): Moment | undefined {
+	const read = (under: Drawn) => under !== "reading" && under !== "unknown";
+	const known = (under: Drawn) => read(under) && under !== "notRead";
+	const fresh = line.waits.find((wait) => {
+		if (before.waits.includes(waitKey(wait))) return false;
+		// What waited before it could be told is found now, not new: a question while nobody could say who asks, and all
+		// that rests on what git and the forge say while part of that was not known. That an agent stopped is Pi's, live.
+		if (wait.kind === "asked") return before.asks;
+		return wait.kind === "stopped" || STATIONS.every((at) => read(before.under[at]));
+	});
 	if (fresh !== undefined) return { at: leavesAt(line, fresh.at), kind: "wait" };
 	const at = STATIONS.findLast((station) => {
 		const [was, is] = [before.under[station], now.under[station]];

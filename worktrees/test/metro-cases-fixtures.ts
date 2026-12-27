@@ -307,6 +307,7 @@ export const CASES = {
 	first: { kind: "reading" } as MetroMap,
 	partly: mapOf([SHORTCUTS, ...[THEMES, CLEANING, WIKI].map(unread)], { unsure: 2, readAt: null }),
 	asksUnknown: mapOf([as(WIKI, 4, "Panel wiki")], { asks: "unknown" }),
+	bothUnknown: { ...BUSY, asks: "unknown", unsure: 2 },
 	quietUnsure: mapOf([as(WIKI, 4, "Panel wiki"), INSTALLER], { unsure: 1 }),
 } as const satisfies Record<string, MetroMap>;
 

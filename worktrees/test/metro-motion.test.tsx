@@ -139,6 +139,34 @@ describe("Metro's map plays nothing", () => {
 		assert.deepEqual(await begins(tell, BUSY, "13:10"), []);
 	});
 
+	it("of a question that was there before it could be read, nor of a wait found by reading on", async () => {
+		// Whether anybody asks is not known: the question of line B is not told.
+		const quiet = BUSY.lines.map(
+			(line): Line => (line.session === "s2" ? { ...line, waits: [], says: "idle" } : line),
+		);
+		const { tell } = await metro({ ...BUSY, lines: quiet, asks: "unknown" });
+		await drawn(6);
+		assert.deepEqual(await begins(tell, BUSY), []);
+		// The forge's checks of line A could not be read, so that it waits for a merge was not known either.
+		const none = { kind: "unknown", reason: "unclear", detail: "" } as const;
+		const unread = BUSY.lines.map(
+			(line): Line =>
+				line.session === "s1"
+					? {
+							...line,
+							waits: [],
+							stations: { ...line.stations, checks: none },
+							marks: { ...line.marks, checks: "unknown", merged: "notYet" },
+						}
+					: line,
+		);
+		assert.deepEqual(await begins(tell, { ...BUSY, lines: unread }, "13:10"), []);
+		assert.deepEqual(await begins(tell, BUSY, "13:11"), []);
+		// One asked while that is known is new.
+		assert.deepEqual(await begins(tell, { ...BUSY, lines: quiet }, "13:12"), []);
+		assert.deepEqual(await begins(tell, BUSY, "13:13"), [["s2", "commits", "wait"]]);
+	});
+
 	it("but a new wait, at its sign", async () => {
 		const { tell } = await metro(BUSY);
 		await drawn(6);
@@ -161,6 +189,13 @@ describe("Metro at rest", () => {
 		await drawn(6);
 		await waitFor(() => assert.equal(pulses().length, 2));
 		assert.equal(moments().length, 0);
+		// One that is opened says the same twice, and moves once.
+		the("[data-metro-line=s4] [data-metro-open]").click();
+		await waitFor(() => assert.match(the("[data-metro-details=s4]").textContent!, /At work/));
+		assert.deepEqual(
+			pulses().map(({ effect }) => (effect as KeyframeEffect).target!.closest("li")!.dataset.metroLine),
+			["s3", "s4"],
+		);
 		for (const { effect } of pulses()) {
 			const { width, height } = getComputedStyle((effect as KeyframeEffect).target!);
 			assert.ok(Number.parseFloat(width) <= 24 && Number.parseFloat(height) <= 24, `${width} ${height}`);

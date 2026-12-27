@@ -357,6 +357,10 @@
 	letter-spacing: -0.012em;
 }
 
+.quiet > span > span {
+	display: block;
+}
+
 .quiet > svg {
 	inline-size: 1.5rem;
 	block-size: 1.5rem;
@@ -506,6 +510,11 @@
 	position: relative;
 	isolation: isolate;
 	background: var(--zones);
+}
+
+/* What takes the focus never comes to stand under the map's head, which stays. */
+.network :is(button, a) {
+	scroll-margin-block: 6rem 0.5rem;
 }
 
 .row {
@@ -2071,7 +2080,7 @@
 /* What moves: one small ring where an agent works, and a moment of 640 ms where a mark changed, played once. */
 
 @media (prefers-reduced-motion: no-preference) {
-	.pulse::before {
+	.pulse[data-metro-pulse]::before {
 		animation: pulse 14s var(--breathe) infinite;
 	}
 

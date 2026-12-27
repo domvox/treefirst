@@ -93,7 +93,8 @@ export function useMoments(map: MetroMap | undefined): ReadonlyMap<SessionId, Pl
 	const turn = useRef(0);
 	const told = useEffectEvent((read: MetroRead) => {
 		const before = seen.current;
-		seen.current = new Map(read.lines.map((line) => [line.session, seenOf(line)]));
+		const now = new Map(read.lines.map((line) => [line.session, seenOf(line, read.asks === "known")]));
+		seen.current = now;
 		const away = missed.current;
 		if (typeof away === "number") missed.current = "no";
 		if (before === undefined || document.hidden) return;
@@ -101,10 +102,10 @@ export function useMoments(map: MetroMap | undefined): ReadonlyMap<SessionId, Pl
 		const moments = new Map<SessionId, Playing>();
 		for (const line of read.lines) {
 			const was = before.get(line.session);
-			const moment = was === undefined ? undefined : momentOf(was, line);
+			const moment = was === undefined ? undefined : momentOf(was, now.get(line.session)!, line);
 			if (moment !== undefined) moments.set(line.session, { ...moment, turn: ++turn.current });
 		}
-		if (moments.size > 0) setPlaying((now) => new Map([...now, ...moments]));
+		if (moments.size > 0) setPlaying((others) => new Map([...others, ...moments]));
 	});
 	// Before the browser paints: a mark that changed is never seen to stand there first.
 	useLayoutEffect(() => {

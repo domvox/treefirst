@@ -160,17 +160,32 @@ for (const [width, viewport] of WIDTHS)
 			const quiet = CASES.calm;
 			const { tell } = await metro(quiet, { viewport });
 			await waitFor(() => assert.equal(text("[data-metro-notice=none]"), "Nothing waits for you"));
+			// Each thing not known is said, one never for the other.
 			const unsure: readonly (readonly [Partial<MetroRead>, RegExp])[] = [
 				[{ unsure: 1 }, /^\?Not known whether 1 line waits for you$/],
 				[{ unsure: 3 }, /^\?Not known whether 3 lines wait for you$/],
 				[{ asks: "unknown" }, /^\?Not known whether an agent asks you something$/],
-				[{ asks: "unknown", unsure: 2 }, /^\?Not known whether an agent asks you something$/],
+				[
+					{ asks: "unknown", unsure: 2 },
+					/^\?Not known whether an agent asks you somethingNot known whether 2 lines wait for you$/,
+				],
 			];
 			for (const [more, words] of unsure) {
 				tell({ ...quiet, ...more });
 				await waitFor(() => assert.match(text("[data-metro-notice=unsure]"), words));
 				assert.doesNotMatch(text("[data-metro]"), /Nothing waits/);
 			}
+			// Beside what is known to wait as well.
+			tell({ ...BUSY, asks: "unknown", unsure: 2 });
+			await waitFor(() =>
+				assert.deepEqual(
+					[...document.querySelectorAll("[data-metro-notice=waits] [data-metro-unsure]")].map(
+						(each) => each.textContent,
+					),
+					["Not known whether an agent asks you something", "2 more lines: not known"],
+				),
+			);
+			assert.deepEqual(overflows(), []);
 		});
 
 		it("shows names and states without the rights, and no number and no commit", async () => {
@@ -237,6 +252,12 @@ for (const [width, viewport] of WIDTHS)
 					["s6", "s1"],
 				],
 			);
+			// What stands between two that meet leads to the one it names, from the one above it.
+			const between = the("[data-metro-shared]", lineOf("s3"));
+			assert.match(between.getAttribute("aria-label")!, /shared with line C, Panel wiki\. Go there\.$/);
+			await page.user.click(between);
+			await waitFor(() => assert.ok(document.activeElement === button("s4"), "the focus is on the line it names"));
+			assert.ok(document.querySelector("[data-metro-details=s4]") !== null, "which is open");
 			// It leads there.
 			await page.user.click(the("[data-metro-meets=s6]"));
 			await waitFor(() => assert.ok(document.activeElement === button("s6"), "the focus is on the other line"));

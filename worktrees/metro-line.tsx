@@ -307,7 +307,8 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 	const more = whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
 	return (
 		<span className={styles.state}>
-			<span aria-hidden="true" className={styles.pulse} data-metro-pulse="" />
+			{/* Said again in the details, it stands still there: one thing moves for each line. */}
+			<span aria-hidden="true" className={styles.pulse} data-metro-pulse={whole ? undefined : ""} />
 			<b>{t("metroWorks")}</b>
 			{more === "" ? null : <span className={whole ? styles.also : `${styles.also} ${styles.aside}`}>{more}</span>}
 		</span>
@@ -458,7 +459,7 @@ export function LineRow(props: LineRowProps) {
 						)}
 						className={styles.shared}
 						data-metro-shared={next.line.session}
-						onClick={() => onGo(line.session)}
+						onClick={() => onGo(next.line.session)}
 						type="button"
 					>
 						<Drawing of="files" />
