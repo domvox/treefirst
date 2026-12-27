@@ -80,6 +80,7 @@ const WHY = {
 	openingUnclear: "metroWhyUnclear",
 	openingUnseen: "metroWhyUnseen",
 	moved: "metroWhyMoved",
+	severalPulls: "metroWhySeveral",
 	noTool: "metroWhyNoTool",
 	noSignIn: "metroWhyNoSignIn",
 	manySignIns: "metroWhyManySignIns",
@@ -286,10 +287,20 @@ function Branch({ count: many, at, join }: { readonly count: number; readonly at
 	);
 }
 
+/**
+ * The key of a line's one sentence. The server's word is not the whole of it: an open pull request that waits for a review
+ * may have its approval already, and with several of them the forge did say something.
+ */
+function wordOf({ says, stations: { pull, review } }: Line) {
+	if (says === "forgeUnknown" && pull.kind === "unknown" && pull.reason === "severalPulls") return "metroSaySeveral";
+	if (says !== "inReview" || review.kind !== "approved") return SAYS[says];
+	return pull.kind === "open" && pull.draft ? "metroSayApprovedDraft" : "metroSayApproved";
+}
+
 /** What a line's agents do now, and beside it what else is worth a word. */
 export function State({ line, whole = false }: { readonly line: Line; readonly whole?: boolean }) {
 	const { t } = useTexts();
-	const says = t(SAYS[line.says]);
+	const says = t(wordOf(line));
 	const out = line.tree.kind === "read" && line.tree.uncommitted > 0 ? t("metroOut", line.tree.uncommitted) : "";
 	if (line.agent !== "working") return <span className={styles.state}>{says}</span>;
 	const more = whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
@@ -341,7 +352,7 @@ export function LineRow(props: LineRowProps) {
 		const drawn = drawnOf(line, at);
 		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[drawn === "notRead" ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
 	});
-	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : t(SAYS[line.says])];
+	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : t(wordOf(line))];
 	return (
 		<li
 			className={styles.row}
@@ -437,7 +448,11 @@ export function LineRow(props: LineRowProps) {
 							{waits === undefined ? null : <Branch at={at} count={waits.length} join={join} />}
 							<span className={styles.pin}>
 								<Sign at={at} under={under} />
-								{caption === "" ? null : <span className={styles.caption}>{caption}</span>}
+								{caption === "" ? null : (
+									<span className={styles.caption} data-long={caption.length > 10 ? "" : undefined}>
+										{caption}
+									</span>
+								)}
 							</span>
 						</span>
 					);
@@ -596,6 +611,15 @@ export function LineDetails(props: LineDetailsProps) {
 	const pull = pullOf(line);
 	const shared = line.shared.kind === "read" ? line.shared.with.filter(({ session }) => numbers.has(session)) : [];
 	const unread = line.shared.kind === "read" ? line.shared.unread : 0;
+	// What could not be compared is said, never left out: without a word it would pass for "nothing shared".
+	const overlap =
+		line.shared.kind === "unknown"
+			? t("metroSharedUnknown", t(WHY[line.shared.reason]))
+			: line.shared.kind === "reading"
+				? t("metroSharedReading")
+				: unread === 0
+					? ""
+					: t("metroSharedUnread", unread);
 	const said = STATIONS.map((at) => saidOf(t, line, at));
 	const read = [
 		line.gitAt === null ? "" : t("metroDiskAt", timeOf(line.gitAt, locale)),
@@ -712,7 +736,11 @@ export function LineDetails(props: LineDetailsProps) {
 							);
 						})}
 					</dl>
-					{unread === 0 ? null : <p className={styles.times}>{t("metroSharedUnread", unread)}</p>}
+					{overlap === "" ? null : (
+						<p className={styles.times} data-metro-overlap={line.shared.kind}>
+							{overlap}
+						</p>
+					)}
 				</div>
 			</section>
 		</li>

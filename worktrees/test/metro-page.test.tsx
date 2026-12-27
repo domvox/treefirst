@@ -413,6 +413,24 @@ describe("Metro's signs", () => {
 			}
 		});
 
+	it("leave a long word under a station out where it has no room, and no two words meet", async () => {
+		const { page } = await metro(CASES.sixteen, { language: "pl", viewport: NARROW });
+		await drawn(16);
+		for (const width of [380, 660, 700, 740, 760, 1000]) {
+			await page.setViewport({ ...NARROW, width });
+			await page.loaded();
+			for (const line of lines()) {
+				const said = [...line.querySelectorAll("[class*=caption]")].filter((each) => each.checkVisibility());
+				said.map(words).forEach((one, at, all) => {
+					const next = all[at + 1];
+					if (next === undefined || next.top >= one.bottom || next.bottom <= one.top) return;
+					assert.ok(one.right < next.left, `${width} px, ${line.dataset.metroLine}: ${said[at]!.textContent}`);
+				});
+			}
+		}
+		assert.match(text("[data-metro-line=s3] [data-at=checks]"), /nieaktualne/, "said where it has room");
+	});
+
 	it("say how many wait there, and those of an interchange's outer lines stand outside it", async () => {
 		await metro(CASES.waits, { viewport: NARROW });
 		await drawn(7);
@@ -521,6 +539,58 @@ describe("Metro only shows", () => {
 		);
 		tell(of({ more: 0, others: 0 }));
 		await waitFor(() => assert.equal(said(), "Do poprawy: ania, bartekc02d9e1"));
+	});
+
+	it("says of a line whose shared files could not be read that they are not known, never nothing", async () => {
+		const line = LINES[3]!;
+		const of = (shared: Line["shared"]) => mapOf([{ ...line, shared }]);
+		const { page, tell } = await metro(of({ kind: "unknown", reason: "gitSilent", detail: "" }));
+		await drawn(1);
+		await page.user.click(button("s4"));
+		const said = () => text("[data-metro-details] [data-metro-overlap]");
+		await waitFor(() =>
+			assert.equal(said(), "Not known whether other lines change the same files. git gave no answer."),
+		);
+		tell(of({ kind: "reading" }));
+		await waitFor(() => assert.equal(said(), "Files shared with other lines: being read…"));
+		tell(of({ kind: "read", with: [], unread: 2 }));
+		await waitFor(() => assert.equal(said(), "Not compared with 2 more lines."));
+		tell(of({ kind: "read", with: [], unread: 0 }));
+		await waitFor(() =>
+			assert.ok(document.querySelector("[data-metro-overlap]") === null, "all of them were compared"),
+		);
+	});
+
+	it("says that a branch has several pull requests, of which nothing more is known", async () => {
+		const line = LINES[5]!;
+		const none = { kind: "unknown", reason: "severalPulls", detail: "" } as const;
+		const several = mapOf([
+			{ ...line, stations: { ...line.stations, pull: none, checks: none, review: none, merged: none } },
+		]);
+		const { page } = await metro(several, { language: "pl" });
+		await waitFor(() => assert.equal(text("[data-metro-line=s6] [class*=state]"), "Kilka PR-ów tej gałęzi"));
+		await page.user.click(button("s6"));
+		const said = (at: string) => text(`[data-metro-fact=${at}] dd`);
+		await waitFor(() => assert.equal(said("pull"), "Nie wiadomo. Kilka PR-ów tej gałęzi, sprawdź w serwisie."));
+		assert.equal(said("merged"), "Nie wiadomo.");
+		assert.ok(document.querySelector("[data-metro-pull]") === null, "none of them is the one to open");
+	});
+
+	it("says that an approval is there, where the pull request is still a draft", async () => {
+		const [line] = LINES as readonly [Line];
+		const pull = line.stations.pull as Extract<Line["stations"]["pull"], { kind: "open" }>;
+		const of = (draft: boolean): Line => ({
+			...line,
+			stations: { ...line.stations, pull: { ...pull, draft } },
+			waits: [],
+			marks: line.under,
+			says: "inReview",
+		});
+		const { tell } = await metro(mapOf([of(true)]));
+		const state = () => text("[data-metro-line=s1] [class*=state]");
+		await waitFor(() => assert.equal(state(), "Approved, still a draft"));
+		tell(mapOf([of(false)]));
+		await waitFor(() => assert.equal(state(), "Approved"));
 	});
 
 	it("explains a silence once, for every station it is about", async () => {
@@ -690,6 +760,26 @@ describe("Metro's texts", () => {
 				key,
 			);
 		}
+	});
+
+	it("never say which of two commits came first, in any language: only that they differ is known", () => {
+		const catalogs = [...messages.translations, metroPl].map(({ locale, messages: words }) => {
+			const own = Object.entries(words).filter(([key]) => key.startsWith("metro"));
+			return own.map(([key, word]) => {
+				const said = typeof word === "function" ? (word as (...each: number[]) => string)(2, 2, 2) : word;
+				return `${locale} ${key}: ${said}`;
+			});
+		});
+		assert.deepEqual(
+			catalogs.map(({ length }) => length > 100),
+			[true, true, true],
+		);
+		assert.deepEqual(
+			catalogs
+				.flat()
+				.filter((said) => /older|earlier|previous|älter|früher|vorherig|starsz|wcześniej|poprzedni/i.test(said)),
+			[],
+		);
 	});
 
 	it("count in Polish as one does", () => {

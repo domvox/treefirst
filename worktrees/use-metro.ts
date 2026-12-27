@@ -93,7 +93,9 @@ export function useMoments(map: MetroMap | undefined): ReadonlyMap<SessionId, Pl
 	const turn = useRef(0);
 	const told = useEffectEvent((read: MetroRead) => {
 		const before = seen.current;
-		const now = new Map(read.lines.map((line) => [line.session, seenOf(line, read.asks === "known")]));
+		const now = new Map(
+			read.lines.map((line) => [line.session, seenOf(line, read.asks === "known", before?.get(line.session))]),
+		);
 		seen.current = now;
 		const away = missed.current;
 		if (typeof away === "number") missed.current = "no";

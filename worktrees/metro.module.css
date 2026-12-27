@@ -1716,6 +1716,13 @@
 	}
 }
 
+/* A word that is wider than its station: there the sign says it, which the key names. */
+@container metro (inline-size < 45rem) {
+	.caption[data-long] {
+		display: none;
+	}
+}
+
 /* Narrow, as beside a chat: each name above its rails, but the last of an interchange, whose name is below them. The
  * zones' rule is kept to the rails, so it never runs through a name. */
 
