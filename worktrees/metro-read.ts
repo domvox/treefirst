@@ -6,7 +6,7 @@
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
-import { type Address, forgeAt, isOpen } from "./forge.ts";
+import { type Address, isOpen, type Reached } from "./forge.ts";
 import { type Ran, succeeded } from "./git-run.ts";
 import { countOf } from "./git-state.ts";
 import type { PullRequest, Unknown } from "./lifecycle-contract.ts";
@@ -82,9 +82,10 @@ export async function gitOf(
 	looks();
 	const look = await lookOf(env, row, context);
 	if ("reason" in look) return look;
-	if (base === undefined) return { kind: "read", ...look, count: notKnown("noBase") };
-	const count = await countOf(env, row.repository, ["rev-list", "--count", look.commit, `^${base}`], context);
-	return { kind: "read", ...look, count: count ?? notKnown("gitSilent") };
+	const of = look.commit;
+	if (base === undefined) return { kind: "read", ...look, count: { of, said: notKnown("noBase") } };
+	const count = await countOf(env, row.repository, ["rev-list", "--count", of, `^${base}`], context);
+	return { kind: "read", ...look, count: { of, said: count ?? notKnown("gitSilent") } };
 }
 
 /** A look at it, while it still stands as it was made. */
@@ -182,7 +183,7 @@ export const saysNothing = (
 		about: commit,
 		uncommitted,
 		pull: notKnown(why.reason, why.detail),
-		stands: "other",
+		stands: null,
 		checks: null,
 		reviews: null,
 		bound: notKnown(why.reason, why.detail),
@@ -191,16 +192,16 @@ export const saysNothing = (
 	opening: "",
 });
 
+/** What `reached`, a forge, has of the branch of a worktree that stood as `start` says. */
 export async function forgeOf(
 	env: ExecutionEnv,
 	{ repository, branch }: WorktreeRecord,
-	start: Start,
+	reached: Reached,
+	start: Look,
 	openings: Pick<Openings, "of">,
 	context: Context,
 ): Promise<Said> {
-	const { address, commit, uncommitted } = start;
-	const reached = await forgeAt(env, repository, address, context);
-	if ("reason" in reached) return saysNothing(reached, address.host, start);
+	const { commit, uncommitted } = start;
 	let opening = "";
 	const looking = onlyRead(openings, (row) => {
 		opening = stampOf(row);
@@ -210,33 +211,26 @@ export async function forgeOf(
 	const place = placeKey(forge);
 	if (pulls.kind === "unknown") return { ...saysNothing(pulls, forge.host, start), place, opening };
 	const pull = pulls.kind === "sent" ? pulls : (pulls.value[0] ?? null);
-	const facts = { kind: "read", host: forge.host, about: commit, uncommitted, pull, bound: true } as const;
-	if (pull === null || "kind" in pull)
-		return { facts: { ...facts, stands: "other", checks: null, reviews: null }, place, opening };
-	const stands = await standsTo(env, repository, commit, pull.commit, context);
-	if (!isOpen(pull)) return { facts: { ...facts, stands, checks: null, reviews: null }, place, opening };
+	const nothing = { stands: null, checks: null, reviews: null } as const;
+	const facts = { kind: "read", host: forge.host, about: commit, uncommitted, pull, ...nothing, bound: true } as const;
+	if (pull === null || "kind" in pull) return { facts, place, opening };
+	const { commit: of } = pull;
+	const stands = { of: commit, to: of, said: await standsTo(env, repository, commit, of, context) };
+	if (!isOpen(pull)) return { facts: { ...facts, stands }, place, opening };
 	// One after the other, and no more of a forge that keeps one waiting.
-	const checks = await reached.checks(pull.commit, context);
+	const asked = await reached.checks(of, context);
+	const checks = { of, said: asked.kind === "known" ? asked.value : asked };
 	const reviews =
-		checks.kind === "unknown" && isSilence(checks) ? checks : await reached.reviews(pull.number, branch, context);
-	const told = { ...facts, checks: checks.kind === "known" ? checks.value : checks };
+		asked.kind === "unknown" && isSilence(asked) ? asked : await reached.reviews(pull.number, branch, context);
 	// The pull request comes with its reviews once more: only then is it known to have been one and the same all along.
 	if (reviews.kind === "unknown") {
 		const bound = notKnown(reviews.reason, reviews.detail);
-		return { facts: { ...told, stands, reviews, bound }, place, opening };
+		return { facts: { ...facts, stands, checks, reviews: { of, said: reviews }, bound }, place, opening };
 	}
-	const later = reviews.value.pull;
-	return {
-		facts: {
-			...told,
-			pull: later,
-			stands: later.commit === pull.commit ? stands : notKnown("moved"),
-			reviews: { commit: reviews.value.commit, reviews: reviews.value.reviews },
-			bound: isSame(pull, later) ? true : notKnown("moved"),
-		},
-		place,
-		opening,
-	};
+	const { pull: later, commit: at, reviews: said } = reviews.value;
+	const bound = isSame(pull, later) ? true : notKnown("moved");
+	// What was said of the commit it had stays that one's.
+	return { facts: { ...facts, pull: later, stands, checks, reviews: { of: at, said }, bound }, place, opening };
 }
 
 /** Whether a forge said nothing at all, rather than something: the next one would wait as long. */

@@ -49,8 +49,21 @@ export const notKnown = (reason: NotKnown["reason"], detail = ""): NotKnown => (
 });
 
 /**
+ * What was said of commit `of`, or why it is not known. What is said of one commit goes nowhere without it: held against
+ * another one it is not known (`saidOf`), whether it is good or bad.
+ */
+export type Of<T> = { readonly of: string; readonly said: T | NotKnown };
+
+/** What `fact` says of commit `commit`; one of another commit says nothing of it. */
+const saidOf = <T>(fact: Of<T>, commit: string): T | NotKnown => (fact.of === commit ? fact.said : notKnown("moved"));
+
+/** Whether `said` is known. */
+const isKnown = <T>(said: T | NotKnown): said is T =>
+	!(typeof said === "object" && said !== null && "kind" in said && said.kind === "unknown");
+
+/**
  * What git said of a worktree, begun at `at` (`null`: it was not asked). `count`: the commits origin's default branch lacks,
- * of this very commit.
+ * up to the one it is of.
  */
 export type GitFacts =
 	| typeof READING
@@ -60,14 +73,14 @@ export type GitFacts =
 			readonly kind: "read";
 			readonly commit: string;
 			readonly uncommitted: number;
-			readonly count: number | NotKnown | typeof READING;
+			readonly count: Of<number> | typeof READING;
 			readonly at: EpochMs;
 	  };
 
 /**
  * What the forge said of its branch, begun at `at`, while the worktree was at commit `about` with `uncommitted` files.
- * `pull`: `null`: none. `stands`: how `about` stood to it. `checks` and `reviews`: `null` unless it is open. `bound`: all of
- * it belongs together, and what is here is what it was asked about; else why that is not so, until it is asked again.
+ * `pull`: `null`: none. `stands`: how the commit it is of, one here, stands to commit `to`; `null`: not asked. `checks` and
+ * `reviews`: of the pull request's commit as each was asked for; `null` unless it is open. `bound`: all of it belongs together, and what is here is what it was asked about; else why that is not so, until it is asked again.
  */
 export type ForgeFacts =
 	| typeof READING
@@ -78,9 +91,9 @@ export type ForgeFacts =
 			readonly about: string;
 			readonly uncommitted: number;
 			readonly pull: PullRequest | Sent | NotKnown | null;
-			readonly stands: Stands | NotKnown;
-			readonly checks: Checks | NotKnown | null;
-			readonly reviews: { readonly commit: string; readonly reviews: readonly Review[] } | NotKnown | null;
+			readonly stands: (Of<Stands> & { readonly to: string }) | null;
+			readonly checks: Of<Checks> | null;
+			readonly reviews: Of<readonly Review[]> | null;
 			readonly bound: true | NotKnown;
 	  };
 
@@ -144,7 +157,7 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 		return all(notKnown("gitSilent", git.detail), { kind: "broken", detail: git.detail.slice(0, 1000) });
 	const tree: Tree = { kind: "read", commit: git.commit, uncommitted: git.uncommitted };
 	const copy = { kind: "stands" } as const;
-	const { count } = git;
+	const count = countOf(git);
 	/** With `had`: a pull request says that there were some. */
 	const commits = (had: boolean): CommitsFact => {
 		if (typeof count !== "number") return count;
@@ -162,9 +175,8 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 		if (pull.kind === "unknown") return hanging(pull);
 		return hanging(pull.expected === 0 ? notKnown("openingUnclear") : notKnown("openingUnseen", `#${pull.expected}`));
 	}
-	// Read of another commit than the one here now, how that stands to it is not known.
-	const said = forge.about === tree.commit ? forge.stands : "other";
-	const stands: Stands = pull.commit === tree.commit ? "same" : typeof said === "string" ? said : "other";
+	const said = standsOf(forge, pull, tree.commit);
+	const stands: Stands = isKnown(said) ? said : "other";
 	const its = {
 		number: pull.number,
 		title: pull.title.slice(0, 500),
@@ -179,9 +191,8 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 			if (stands === "same" || count === 0) return { kind: "merged", into };
 			if (typeof count !== "number" && count.kind === "reading") return READING;
 			if (stands === "ahead") return { kind: "old", into };
-			if (typeof said !== "string") return said;
 			// Neither: whether what is here went with it can't be told.
-			return forge.about === tree.commit ? notKnown("gitSilent") : notKnown("moved");
+			return isKnown(said) ? notKnown("gitSilent") : said;
 		};
 		const fact: PullFact = { kind: "merged", ...its, into };
 		return { stations: { ...known, pull: fact, checks: NOT_YET, review: NOT_YET, merged: merged() }, tree };
@@ -195,7 +206,7 @@ function stationsOf({ worktree, may, git, forge }: LineFacts): { stations: Stati
 		stations: {
 			...known,
 			pull: { kind: "open", ...its, draft: pull.state === "draft" },
-			checks: checksOf(forge, pull.commit, tree),
+			checks: checksOf(forge, pull, tree),
 			review: reviewOf(forge, pull, tree),
 			merged: NOT_YET,
 		},
@@ -211,11 +222,25 @@ function bindingOf({ bound, about, uncommitted }: ForgeRead, tree: Tree): true |
 	return about === tree.commit && uncommitted === tree.uncommitted ? true : notKnown("moved");
 }
 
-/** The checks of commit `commit`, the pull request's, for what is here. */
-function checksOf(forge: ForgeRead, commit: string, tree: Tree): ChecksFact {
-	const { checks } = forge;
-	if (checks === null) return notKnown("unclear");
-	if ("kind" in checks) return checks;
+/** How many commits there are up to the one here. */
+function countOf({ commit, count }: Extract<GitFacts, { readonly kind: "read" }>) {
+	// Of another commit it is about to be counted anew.
+	return "of" in count && count.of === commit ? count.said : READING;
+}
+
+/** Whether what is counted is of the commit here. */
+export const isCounted = (git: GitFacts): boolean => git.kind !== "read" || countOf(git) !== READING;
+
+/** How commit `commit`, the one here, stands to the pull request's. */
+function standsOf({ stands }: ForgeRead, pull: PullRequest, commit: string): Stands | NotKnown {
+	if (pull.commit === commit) return "same";
+	return stands === null || stands.to !== pull.commit ? notKnown("moved") : saidOf(stands, commit);
+}
+
+/** The checks of open pull request `pull`'s commit, for what is here. */
+function checksOf(forge: ForgeRead, { commit }: PullRequest, tree: Tree): ChecksFact {
+	const checks = forge.checks === null ? notKnown("unclear") : saidOf(forge.checks, commit);
+	if (!isKnown(checks)) return checks;
 	const { passed, failed, pending } = checks;
 	if (passed + failed + pending === 0) return { kind: "none", commit };
 	const said = { commit, passed, failed, pending };
@@ -229,12 +254,11 @@ function checksOf(forge: ForgeRead, commit: string, tree: Tree): ChecksFact {
 
 /** What the reviews of open pull request `pull` come to for what is here. */
 function reviewOf(forge: ForgeRead, pull: PullRequest, tree: Tree): ReviewFact {
-	const { reviews: asked } = forge;
-	if (asked === null) return notKnown("unclear");
-	if ("kind" in asked) return asked;
-	const reviews = [...asked.reviews];
+	const asked = forge.reviews === null ? notKnown("unclear") : saidOf(forge.reviews, pull.commit);
+	if (!isKnown(asked)) return asked;
+	const reviews = [...asked];
 	const { commit: at, uncommitted } = tree;
-	const verdict = verdictOf({ reviews, commit: asked.commit, here: tree }, { pull, commit: at, uncommitted });
+	const verdict = verdictOf({ reviews, commit: pull.commit, here: tree }, { pull, commit: at, uncommitted });
 	if (verdict === undefined) return NOT_YET;
 	if (verdict === "changes") {
 		const wanted = reviews.filter(({ said }) => said === "changes");
@@ -369,8 +393,8 @@ function turnOf(facts: LineFacts, stations: Stations, waits: readonly Wait[]): T
 /** Whether git could not say how what is here stands to the pull request's commit: there may be something to push. */
 function isVague({ may, git, forge }: LineFacts): boolean {
 	if (!may || git.kind !== "read" || forge.kind !== "read") return false;
-	const { pull, stands } = forge;
-	return pull !== null && "number" in pull && pull.commit !== git.commit && typeof stands !== "string";
+	const { pull } = forge;
+	return pull !== null && "number" in pull && !isKnown(standsOf(forge, pull, git.commit));
 }
 
 /** What the facts of one session come to (see the file's head). */
@@ -453,12 +477,34 @@ export function mapOf(facts: readonly LineFacts[], asks: MetroRead["asks"], more
 /** What two worktrees' commits share: `null`: no file; `undefined`: they were not compared. */
 export type Both = Pick<Shared, "files" | "more"> | null | undefined;
 
-/** Which of `others`, lines of the same map, share files with one whose own changes are `own`. */
-export function sharedOf(
-	own: { readonly kind: "read" } | typeof READING | NotKnown,
-	others: readonly { readonly session: SessionId; readonly both: Both }[],
-): SharedFact {
-	if (own.kind !== "read") return own;
+/**
+ * One end of an overlap: a line's worktree, in the repository `place`, what is known of its changes now, and those it was
+ * compared with. `isReadable`: it is where its session works, and the person may read it.
+ */
+export type End = {
+	readonly session: SessionId;
+	readonly worktree: WorktreeId | null;
+	readonly place: string;
+	readonly isReadable: boolean;
+	readonly changes: { readonly kind: "read" } | typeof READING | NotKnown;
+	readonly pairs: readonly { readonly worktree: WorktreeId; readonly both: Both }[];
+};
+
+/**
+ * What `own` shares with the others of `ends`, the lines of the same map: told only when both ends can be read now. In
+ * another repository there is nothing to share; of one the person may not read, not even that is known.
+ */
+export function sharedOf(own: End, ends: readonly End[]): SharedFact {
+	if (!own.isReadable) return READING;
+	if (own.changes.kind !== "read") return own.changes;
+	const others = ends
+		.filter((end) => end.session !== own.session && end.worktree !== null)
+		.filter((end) => end.place === own.place || !end.isReadable)
+		.map((end) => {
+			const isRead = end.isReadable && end.changes.kind === "read";
+			const both = isRead ? own.pairs.find(({ worktree }) => worktree === end.worktree)?.both : undefined;
+			return { session: end.session, both };
+		});
 	return {
 		kind: "read",
 		with: others.flatMap(({ session, both }) =>

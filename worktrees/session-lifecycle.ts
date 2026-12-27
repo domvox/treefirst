@@ -311,7 +311,7 @@ export function serveSessionLifecycle(host: FacetHost<PiRoamPrincipal>, jobs: Jo
 							const row = await answering(rowOf(worktree, env, at, root));
 							if (row.cutOff !== null) return halfGone(row.cutOff);
 							// Metro stops reading there meanwhile: its git would be a process in the way. Nothing else waits for it.
-							return jobs.lock(`inspect\n${row.path}`, () =>
+							return jobs.lock(`inspect\n${row.machine}\n${row.path}`, () =>
 								answering(inspect(env, row, aroundOf(server, env, row), root)),
 							);
 						},

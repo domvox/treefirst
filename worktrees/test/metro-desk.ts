@@ -9,8 +9,9 @@ import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import type { WorktreeId } from "../contract.ts";
 import type { Line, MetroRead } from "../metro-contract.ts";
-import { type LineFacts, mapOf, sharedOf } from "../metro-lines.ts";
+import { type End, type LineFacts, mapOf, READING, sharedOf } from "../metro-lines.ts";
 import { type Mode, Readings } from "../metro-reads.ts";
+import type { Opening } from "../openings.ts";
 import type { WorktreeRecord } from "../store.ts";
 import { claimOf } from "../worktree-git.ts";
 import { pullOf } from "./forge-world.ts";
@@ -80,6 +81,10 @@ export async function desk(count = 1, shared = false) {
 		working: false,
 		touchedAt: 1,
 		busy: (_key: string) => false,
+		/** What was asked for from any of the branches. */
+		opening: null as Opening | null,
+		/** Where its git says origin is: each worktree's own, or the one of all. */
+		origins: [] as string[],
 		/** Called before each command; what it answers (`Ended`) is how that ends, without having run. */
 		before: (_command: Command, _stop: AbortSignal | undefined): unknown => undefined,
 	};
@@ -92,7 +97,11 @@ export async function desk(count = 1, shared = false) {
 				const exec: ExecutionEnv["exec"] = async (argv, options, ctx) => {
 					const command = named(argv as readonly string[], options?.cwd ?? path);
 					ran.push(command);
-					const own = (await its.before(command, ctx.abortSignal)) as Ended | undefined;
+					const origin = command.args.startsWith("remote get-url")
+						? its.origins[rows.findIndex((row) => row.path === command.cwd)]
+						: undefined;
+					const told = origin === undefined ? undefined : { exitCode: 0, stdout: `${origin}\n` };
+					const own = ((await its.before(command, ctx.abortSignal)) ?? told) as Ended | undefined;
 					const end =
 						own ??
 						(command.program === "gh"
@@ -109,8 +118,8 @@ export async function desk(count = 1, shared = false) {
 	};
 	const readings = new Readings({
 		reach,
-		openingOf: async () => null,
-		openings: () => ({ of: async () => null }),
+		openingOf: async () => its.opening,
+		openings: () => ({ of: async () => its.opening }),
 		busy: (key) => its.busy(key),
 		told: () => {},
 		failed: (error) => errors.push(error),
@@ -120,10 +129,14 @@ export async function desk(count = 1, shared = false) {
 	/** The map a person with every right gets of all that is known now. */
 	const map = (): MetroRead => {
 		const known = new Map(readings.known(ids).map((each) => [each.worktree, each]));
+		const endOf = ({ session, worktree }: WorktreeRecord): End => {
+			const said = known.get(worktree);
+			const { changes = READING, pairs = [], gone = true } = said ?? {};
+			return { session, worktree: gone ? null : worktree, place: "shop", isReadable: !gone, changes, pairs };
+		};
 		const facts = rows.flatMap((row, i): LineFacts[] => {
 			const said = known.get(row.worktree);
 			if (said === undefined || said.gone) return [];
-			const others = rows.filter((each) => each !== row && known.get(each.worktree)?.gone === false);
 			return [
 				{
 					session: row.session,
@@ -140,13 +153,7 @@ export async function desk(count = 1, shared = false) {
 					draft: its.drafts[i]!,
 					asks: [],
 					busy: said.busy,
-					shared: sharedOf(
-						said.changes,
-						others.map(({ session, worktree }) => ({
-							session,
-							both: said.pairs.find((pair) => pair.worktree === worktree)?.both,
-						})),
-					),
+					shared: sharedOf(endOf(row), rows.map(endOf)),
 				},
 			];
 		});

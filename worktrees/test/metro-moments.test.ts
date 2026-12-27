@@ -82,6 +82,37 @@ describe("a verdict", () => {
 		d = await desk();
 	});
 
+	it("nor is a failure, or a check that runs: what was asked of one commit is said of no other", async () => {
+		for (const conclusion of ["failure", "success"]) {
+			d = await desk();
+			d.forge.checks = [conclusion];
+			const [first] = d.heads;
+			const [second, third] = ["1".repeat(40), "2".repeat(40)];
+			const asked: string[] = [];
+			d.before = ({ args }) => {
+				const [, of] = /\/commits\/([0-9a-f]+)\/check-runs/.exec(args) ?? [];
+				if (of === undefined) return;
+				asked.push(of);
+				// Pushed to by someone each time its checks are asked for.
+				const next = of === first ? second : third;
+				const was = d.forge.pulls[0]!;
+				d.forge.pulls[0] = { ...was, head: { ...was.head, sha: next } };
+			};
+			await d.read();
+			assert.deepEqual(asked, [first, second]);
+			const { pull, checks } = d.line().stations;
+			assert.equal(pull.kind === "open" && pull.commit, third);
+			assert.deepEqual([checks.kind, d.waits()], ["unknown", []], conclusion);
+			// Asked about the one it has, that one has failed.
+			await d.read("now", 20_000);
+			const { checks: now } = d.line().stations;
+			assert.equal("commit" in now && now.commit, third);
+			assert.equal(now.kind, conclusion === "failure" ? "failed" : "old");
+			await d.close();
+		}
+		d = await desk();
+	});
+
 	it("does not come back when what was not committed is gone, before the forge was asked again", async () => {
 		d = await desk();
 		const file = join(d.rows[0]!.path, "scratch");
@@ -156,6 +187,31 @@ describe("a verdict", () => {
 			assert.deepEqual(d.waits(), moved ? [] : ["send"]);
 			if (!moved) await d.close();
 		}
+	});
+});
+
+describe("a pull request that was asked for", () => {
+	it("is looked for before anything is said to be ready, also when git is read again", async () => {
+		for (const later of [7000, 4000]) {
+			d = await desk();
+			d.forge.pulls.splice(0);
+			d.drafts[0] = "Ready to send";
+			await d.read();
+			assert.deepEqual(d.waits(), ["send"]);
+			// Another session asked for one from this branch, and nobody knows what became of it.
+			const [commit, { worktree, session, branch }] = [d.heads[0]!, d.rows[0]!];
+			const key = { place: "github.com/acme/shop", branch, base: "main", commit, worktree, session };
+			d.opening = { ...key, id: "o1", at: 1 as EpochMs, last: 0, pending: true };
+			const said: (readonly string[])[] = [];
+			d.before = ({ program }) => {
+				if (program === "gh") said.push(d.waits());
+			};
+			await d.read("now", later);
+			assert.deepEqual([d.waits(), d.map().unsure], [["look"], 0], `after ${later} ms`);
+			assert.deepEqual(said, [[]], "nothing is ready while the forge is asked");
+			await d.close();
+		}
+		d = await desk();
 	});
 });
 
@@ -274,6 +330,56 @@ describe("while Pi changes a worktree", () => {
 	});
 });
 
+describe("a reading", () => {
+	it("that has to begin again each time ends, not known, and is taken up at the next look", async () => {
+		d = await desk();
+		let made = 0;
+		d.before = async ({ args }) => {
+			// Another commit whenever the changed files are about to be read, for a long while.
+			if (args === "rev-parse --verify --quiet HEAD^{commit}" && made < 20)
+				await commit(d.rows[0]!.path, `again-${made++}`);
+		};
+		await d.read();
+		assert.ok(made <= 5, `${made} times`);
+		const { copy } = d.line().stations;
+		assert.deepEqual([copy.kind, "reason" in copy && copy.reason], ["unknown", "moved"]);
+		assert.deepEqual([d.waits(), d.map().unsure], [[], 1]);
+		made = 20;
+		await d.read("now", 20_000);
+		assert.equal(d.line().stations.copy.kind, "stands");
+	});
+
+	it("stops while a worktree is looked at for its removal, on its own machine alone", async () => {
+		d = await desk();
+		const { machine, path } = d.rows[0]!;
+		const stopped = async (key: string) => {
+			let [looked, isStopped] = [false, false];
+			let go = () => {};
+			d.before = async ({ args }, stop) => {
+				if (looked || !args.startsWith("status ")) return;
+				looked = true;
+				await new Promise<void>((next) => {
+					go = next;
+					stop?.addEventListener("abort", () => {
+						isStopped = true;
+						next();
+					});
+				});
+			};
+			d.now += 20_000;
+			d.want("now");
+			while (!looked) await wait(5);
+			d.readings.begun(key);
+			await wait(20);
+			go();
+			await d.readings.done();
+			return isStopped;
+		};
+		assert.equal(await stopped(`inspect\nanother machine\n${path}`), false);
+		assert.equal(await stopped(`inspect\n${machine}\n${path}`), true);
+	});
+});
+
 describe("the forge", () => {
 	it("is asked by two commands at once at most, whatever each reading asks for", async () => {
 		d = await desk(3);
@@ -288,6 +394,55 @@ describe("the forge", () => {
 		await d.read();
 		assert.equal(most, 2);
 		assert.deepEqual([d.waits(0), d.waits(1), d.waits(2)], [["merge"], ["merge"], ["merge"]]);
+	});
+
+	it("is one, however git's addresses of it are written", async () => {
+		const SSH = "git@github.com:acme/shop.git";
+		const HTTPS = "https://github.com/acme/shop.git";
+		const [HOME_SSH, HOME] = [
+			"ssh://git@git.example.test:2222/acme/shop.git",
+			"https://git.example.test/acme/shop.git",
+		];
+		const logins = JSON.stringify([
+			{ name: "home", url: "https://git.example.test", ssh_host: "git.example.test:2222" },
+		]);
+		for (const [program, origins] of [
+			["gh", [SSH, HTTPS, SSH, HTTPS]],
+			["tea", [HOME_SSH, HOME, HOME_SSH, HOME]],
+		] as const) {
+			d = await desk(4);
+			d.origins = [...origins];
+			let [there, most, all] = [0, 0, 0];
+			d.before = async (command) => {
+				if (command.args.startsWith("logins ")) return { exitCode: 0, stdout: logins };
+				if (command.program !== program) return;
+				all += 1;
+				there += 1;
+				most = Math.max(most, there);
+				await wait(60);
+				there -= 1;
+				return program === "tea" ? { exitCode: 1 } : undefined;
+			};
+			await d.read();
+			assert.ok(all >= 4, `${program} was asked`);
+			assert.equal(most, 2, program);
+			await d.close();
+		}
+		d = await desk();
+	});
+
+	it("that says nothing over one address is not asked over the other", async () => {
+		d = await desk(4);
+		d.origins = [0, 1, 2, 3].map((i) =>
+			i % 2 === 0 ? "git@github.com:acme/shop.git" : "https://github.com/acme/shop.git",
+		);
+		d.before = async ({ program }) => {
+			if (program !== "gh") return;
+			await wait(300);
+			return "timeout";
+		};
+		await d.read();
+		assert.equal(d.since(0, "gh").length, 2);
 	});
 });
 

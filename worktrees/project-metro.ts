@@ -40,7 +40,16 @@ import { DraftStore } from "./drafts.ts";
 import { mayUse } from "./machine.ts";
 import { messages } from "./messages.ts";
 import { type AgentNow, type MetroMap, type MetroRead, MOST_LINES, ProjectMetro } from "./metro-contract.ts";
-import { type Ask, type GitFacts, type LineFacts, mapOf, notKnown, READING, sharedOf } from "./metro-lines.ts";
+import {
+	type Ask,
+	type End,
+	type GitFacts,
+	type LineFacts,
+	mapOf,
+	notKnown,
+	READING,
+	sharedOf,
+} from "./metro-lines.ts";
 import { type Known, MetroReads, type Mode, serveMetroReads, type ToldJobs } from "./metro-reads.ts";
 import { Turns } from "./metro-turns.ts";
 import { below } from "./names.ts";
@@ -103,6 +112,21 @@ type Told = {
 	readonly rest: readonly SessionId[];
 	readonly asks: MetroRead["asks"];
 };
+
+/** A line as one end of an overlap: one whose place is not known, or that may not be read, has nothing known of it. */
+const endOf = ({
+	session,
+	worktree,
+	repository,
+	known,
+}: Pick<ToldLine, "session" | "worktree" | "repository" | "known">): End => ({
+	session,
+	worktree,
+	place: repository,
+	isReadable: known !== undefined,
+	changes: known?.changes ?? READING,
+	pairs: known?.pairs ?? [],
+});
 
 type Doing = { readonly working: boolean; readonly touchedAt: EpochMs };
 const doingOf = ({ attention, touchedAt }: SelectionRow): Doing => ({ working: attention === "working", touchedAt });
@@ -393,29 +417,16 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					if (now === undefined) return READING;
 					const live = new Map(rows.map((row) => [sessionOf(row.row as WorkspaceId), row]));
 					const lines = now.lines.filter(({ session }) => live.has(session));
+					const ends = lines.map(endOf);
 					const facts = lines.map(({ unstarted, working, touchedAt, known, repository, ...line }): LineFacts => {
 						const row = live.get(line.session)!;
-						// In another repository there is nothing to share; of one the person may not read, that is not known.
-						const others = lines.filter(
-							(each) =>
-								each.session !== line.session &&
-								each.worktree !== null &&
-								(each.repository === repository || !each.may),
-						);
 						return {
 							...line,
 							name: row.name,
 							agent: agentOf(row, unstarted),
 							// It was at work since this was looked up, or then.
 							settled: line.settled && !working && row.touchedAt === touchedAt,
-							shared: sharedOf(
-								known?.changes ?? READING,
-								others.map(({ session, worktree, may: mayRead }) => ({
-									session,
-									// Theirs is told of here as there: only with both rights.
-									both: mayRead ? known?.pairs.find((pair) => pair.worktree === worktree)?.both : undefined,
-								})),
-							),
+							shared: sharedOf(endOf({ ...line, known, repository }), ends),
 						};
 					});
 					return mapOf(facts, now.asks, now.rest.filter((session) => live.has(session)).length);

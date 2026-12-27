@@ -37,12 +37,13 @@ import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { type ExecutionEnv, Things } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { WorktreeId } from "./contract.ts";
-import { isOpen } from "./forge.ts";
+import { forgeAt, isOpen } from "./forge.ts";
 import { firstLine, MachineLost } from "./git-run.ts";
 import { Jobs } from "./jobs.ts";
+import type { Forge } from "./lifecycle-contract.ts";
 import type { NotKnown } from "./metro-contract.ts";
 import { asksForge, Interrupted, onlyReads } from "./metro-env.ts";
-import { type Both, type ForgeFacts, type GitFacts, notKnown, READING } from "./metro-lines.ts";
+import { type Both, type ForgeFacts, type GitFacts, isCounted, notKnown, READING } from "./metro-lines.ts";
 import {
 	bothOf,
 	changesIn,
@@ -83,6 +84,9 @@ const FORGOTTEN_MS = 30 * MINUTE;
 /** How often, and for how long, one waits for Pi to be done with a worktree. */
 const QUIET_MS = 250;
 const PATIENCE_MS = 5 * MINUTE;
+/** How often, and for how long, a reading begins again because something changed under it. */
+const ROUNDS = 5;
+const WHOLE_MS = 2 * MINUTE;
 
 /** How a wish is meant: `new`: only what was never read or no longer holds; `tick`: what is old as well; `now`: all. */
 export const Mode = oneOf("new", "tick", "now");
@@ -195,13 +199,18 @@ export class ToldJobs extends Jobs {
 }
 
 /** The keys under which Pi changes worktree `row`, or looks whether it may go (`Jobs`). */
-const keysOf = ({ session, repository, path }: WorktreeRecord) => [
+const keysOf = ({ session, machine, repository, path }: WorktreeRecord) => [
 	`session\n${session}`,
 	`repository\n${repository}`,
 	`path\n${path}`,
-	`inspect\n${path}`,
+	`inspect\n${machine}\n${path}`,
 ];
 const placeOf = ({ machine, repository }: WorktreeRecord) => `${machine}\n${repository}`;
+/**
+ * The one name of a forge's API as `machine` asks it: its page's host, however git's address is written and whatever port
+ * that names. Each machine asks with a sign-in and a network of its own.
+ */
+const apiOf = (machine: string, { page }: Forge) => `${machine}\n${new URL(page).host}`;
 
 export class Readings {
 	readonly #around: Around;
@@ -318,11 +327,12 @@ export class Readings {
 			if (mode !== "new") entry.repeated = false;
 			for (const other of all) if (other !== row.worktree) entry.peers.add(other);
 			const forge = this.#isForgeDue(entry, mode, now);
+			// What waits may hang on it whatever else is due, and it is one row of the store.
+			this.#track(this.#lookAtOpening(entry, ctx), ctx);
 			if (this.#isGitDue(entry, mode, now)) started = this.#readGit(entry, forge, ctx) || started;
 			// Where git has nothing to say there is no branch to ask about.
-			else if (entry.git?.facts.kind !== "read" || entry.gone) continue;
-			else if (forge) started = this.#readForge(entry, ctx) || started;
-			else if (mode !== "new") this.#track(this.#lookAtOpening(entry, ctx), ctx);
+			else if (forge && entry.git?.facts.kind === "read" && !entry.gone)
+				started = this.#readForge(entry, ctx) || started;
 		}
 		const wanted = all.flatMap((worktree) => this.#entries.get(worktree) ?? []);
 		this.#lookAtChanged(wanted, ctx);
@@ -443,7 +453,7 @@ export class Readings {
 		if (git === undefined || git.stops !== stops) return true;
 		// What is not of its commit and of the base there is now does not wait for a look.
 		const { facts } = this.#currentOf(entry);
-		if (facts.kind === "read" && typeof facts.count !== "number" && facts.count.kind === "reading") return true;
+		if (!isCounted(facts)) return true;
 		if (mode === "new" || facts.kind === "reading" || facts.at === null) return false;
 		const age = now - facts.at;
 		if (mode === "now") return age > FRESH_MS;
@@ -482,18 +492,24 @@ export class Readings {
 		if (git?.facts.kind !== "read" || looked < entry.looked) return;
 		entry.looked = looked;
 		const { commit, uncommitted } = look;
-		const count = git.facts.commit === commit ? git.facts.count : READING;
-		entry.git = { ...git, facts: { ...git.facts, commit, uncommitted, count } };
+		entry.git = { ...git, facts: { ...git.facts, commit, uncommitted } };
 		this.#hold(entry);
 	}
 
 	/** Holds what the forge said against what is here: once they differ, it is not gone by until it is asked again. */
 	#hold(entry: Entry): void {
 		const { git, forge } = entry;
-		if (git?.facts.kind !== "read" || forge?.facts.kind !== "read" || forge.facts.bound !== true) return;
+		if (git?.facts.kind !== "read" || forge?.facts.kind !== "read") return;
 		const { about, uncommitted } = forge.facts;
-		if (about === git.facts.commit && uncommitted === git.facts.uncommitted) return;
+		if (about !== git.facts.commit || uncommitted !== git.facts.uncommitted) this.#unbind(entry);
+	}
+
+	/** What the forge said is of another moment: nothing is ready by it until it is asked again. */
+	#unbind(entry: Entry): void {
+		const { forge } = entry;
+		if (forge?.facts.kind !== "read" || forge.facts.bound !== true) return;
 		entry.forge = { ...forge, facts: { ...forge.facts, bound: notKnown("moved") } };
+		this.#around.told();
 	}
 
 	/** Asks the forge again when an opening was asked for, or its end became known, since it was asked last. */
@@ -501,7 +517,10 @@ export class Readings {
 		const { forge, row } = entry;
 		if (forge === undefined || forge.place === "") return;
 		const now = await this.#around.openingOf({ place: forge.place, branch: row.branch }, ctx);
-		if (stampOf(now) !== forge.opening && entry.forge === forge) this.#readForge(entry, ctx);
+		if (stampOf(now) === forge.opening || entry.forge?.opening !== forge.opening) return;
+		// Until the forge is asked again nothing is ready to be sent: it may have been, whichever session did it.
+		this.#unbind(entry);
+		this.#readForge(entry, ctx);
 	}
 
 	/** Starts a reading of git; whether there was none under way. */
@@ -513,17 +532,22 @@ export class Readings {
 		}
 		const run = { forge, chained, from: this.#around.now() };
 		entry.gitRun = run;
-		const { machine } = entry.row;
 		const reading = async () => {
+			const mayGoOn = rounds();
 			try {
 				let isDone = false;
-				const read = async (leave: Leave) => {
-					isDone = await this.#gitTurn(entry, run.from, leave, ctx);
-				};
-				while ((await this.#inQuiet(entry, this.#git, machine, read, ctx)) !== "never") {
+				const read = (leave: Leave) =>
+					this.#inTurn(this.#git, entry.row.machine, leave, async () => {
+						isDone = await this.#gitTurn(entry, run.from, leave, ctx);
+					});
+				while ((await this.#inQuiet(entry, read, ctx)) !== "never") {
 					if (isDone && entry.git?.stops === entry.stops) break;
-					// Its agent stopped, or another commit was made, while it was read: once more.
+					// Its agent stopped, or another commit was made, while it was read: once more, but not for ever.
 					run.from = this.#around.now();
+					if (mayGoOn()) continue;
+					const at = run.from as EpochMs;
+					entry.git = { facts: { ...notKnown("moved"), at }, stops: entry.stops, base: undefined };
+					break;
 				}
 			} finally {
 				delete entry.gitRun;
@@ -573,7 +597,7 @@ export class Readings {
 		entry.git = { facts, stops, base };
 		this.#hold(entry);
 		this.#around.told();
-		return facts.kind !== "read" || this.#compare(entry, facts.commit, facts.count === 0, base, leave, ctx);
+		return facts.kind !== "read" || this.#compare(entry, facts, base, leave, ctx);
 	}
 
 	/**
@@ -582,14 +606,14 @@ export class Readings {
 	 */
 	async #compare(
 		entry: Entry,
-		commit: string,
-		isNone: boolean,
+		{ commit, count }: Extract<GitFacts, { readonly kind: "read" }>,
 		base: Base,
 		leave: Leave,
 		ctx: Context,
 	): Promise<boolean> {
 		if (base === undefined) return true;
 		const { row } = entry;
+		const isNone = "of" in count && count.of === commit && count.said === 0;
 		const work = async (bound: Context): Promise<boolean> => {
 			const env = await this.#reached(row, bound, leave);
 			let mine = entry.changes;
@@ -633,10 +657,16 @@ export class Readings {
 		if (entry.forgeRun !== undefined) return false;
 		entry.forgeRun = true;
 		const reading = async () => {
+			const mayGoOn = rounds();
 			let isDone = false;
 			try {
 				do isDone = await this.#forgeTurns(entry, ctx);
-				while (isDone && entry.forge?.stops !== entry.stops);
+				while (isDone && entry.forge?.stops !== entry.stops && mayGoOn());
+				if (isDone && entry.forge !== undefined && entry.forge.stops !== entry.stops) {
+					// It stopped again each time: what was said last is of before, and asked for anew at the next look.
+					this.#unbind(entry);
+					entry.forge = { ...entry.forge, stops: entry.stops };
+				}
 			} finally {
 				delete entry.forgeRun;
 				if (isDone && ctx.abortSignal?.aborted !== true) {
@@ -669,19 +699,20 @@ export class Readings {
 			return true;
 		};
 		/** All of it is not known, of the commit git has for it: it is asked again when that is old, not at once. */
-		const lost = (why: NotKnown, host?: string) => {
+		const lost = (why: NotKnown, from?: string) => {
 			const git = entry.git?.facts;
 			if (why.reason === "unreachable") entry.git = { facts: { ...why, at }, stops, base: undefined };
-			return keep(saysNothing(why, host, git?.kind === "read" ? git : undefined));
+			return keep(saysNothing(why, from, git?.kind === "read" ? git : undefined));
 		};
 		/** `work` in a turn of git's: what it says, and whether Pi changed something there before it could. */
 		const inGit = async <T>(work: (env: ExecutionEnv, bound: Context) => Promise<T>) => {
 			let said: T | NotKnown | undefined;
-			const turn = async (leave: Leave) => {
-				const read = async (bound: Context) => work(await this.#reached(row, bound, leave), bound);
-				said = await this.#bounded(GIT_MS, read, (why) => why, ctx, leave.stop);
-			};
-			const when = await this.#inQuiet(entry, this.#git, machine, turn, ctx);
+			const turn = (leave: Leave) =>
+				this.#inTurn(this.#git, machine, leave, async () => {
+					const read = async (bound: Context) => work(await this.#reached(row, bound, leave), bound);
+					said = await this.#bounded(GIT_MS, read, (why) => why, ctx, leave.stop);
+				});
+			const when = await this.#inQuiet(entry, turn, ctx);
 			return when === "never" ? undefined : { said: said as T | NotKnown, isLate: when === "later" };
 		};
 		const looks = () => {
@@ -700,24 +731,37 @@ export class Readings {
 		if ("reason" in before.said) return lost(before.said);
 		const start: Start = before.said;
 		this.#sees(entry, start, looked);
-		const host = `${machine}\n${start.address.host}:${start.address.port}`;
+		const { host } = start.address;
 		let said: Said | undefined;
 		const ask = async (leave: Leave) => {
-			const silent = this.#silent.get(host);
-			if (silent !== undefined && this.#around.now() < silent.until) {
-				said = saysNothing(silent.why, start.address.host, start);
-				return;
-			}
-			const read = async (bound: Context) =>
-				forgeOf(await this.#reached(row, bound, leave, host), row, start, this.#around.openings(bound), bound);
-			const otherwise = (why: NotKnown) =>
-				saysNothing(why.reason === "gitSilent" ? { ...why, reason: "unclear" } : why, start.address.host, start);
-			said = await this.#bounded(FORGE_MS, read, otherwise, ctx, leave.stop);
-			const { pull, checks, reviews } = said.facts;
-			const why = [pull, checks, reviews].map(unknownIn).find((each) => each !== undefined && isSilence(each));
-			if (why !== undefined) this.#silent.set(host, { until: this.#around.now() + SILENT_MS, why });
+			const nothing = (why: NotKnown) =>
+				saysNothing(why.reason === "gitSilent" ? { ...why, reason: "unclear" } : why, host, start);
+			// Which forge that is the machine knows by itself; only then is it known whose turn it is.
+			const asking = { api: "" };
+			const find = async (bound: Context) => {
+				const env = await this.#reached(row, bound, leave, asking);
+				return { env, reached: await forgeAt(env, row.repository, start.address, bound) };
+			};
+			const found = await this.#bounded(GIT_MS, find, nothing, ctx, leave.stop);
+			if (!("env" in found)) said = found;
+			else if ("reason" in found.reached) said = saysNothing(found.reached, host, start);
+			if (!("env" in found) || "reason" in found.reached) return;
+			const { env, reached } = found;
+			asking.api = apiOf(machine, reached.forge);
+			await this.#inTurn(this.#forge, asking.api, leave, async () => {
+				const silent = this.#silent.get(asking.api);
+				if (silent !== undefined && this.#around.now() < silent.until) {
+					said = saysNothing(silent.why, host, start);
+					return;
+				}
+				const read = (bound: Context) => forgeOf(env, row, reached, start, this.#around.openings(bound), bound);
+				said = await this.#bounded(FORGE_MS, read, nothing, ctx, leave.stop);
+				const { pull, checks, reviews } = said.facts;
+				const why = [pull, checks?.said, reviews?.said].map(unknownIn).find((each) => each && isSilence(each));
+				if (why !== undefined) this.#silent.set(asking.api, { until: this.#around.now() + SILENT_MS, why });
+			});
 		};
-		if ((await this.#inQuiet(entry, this.#forge, host, ask, ctx)) === "never" || said === undefined) return false;
+		if ((await this.#inQuiet(entry, ask, ctx)) === "never" || said === undefined) return false;
 		// Nothing was said that could be held against anything.
 		const nothing = unknownIn(said.facts.pull);
 		if (nothing?.reason === "unreachable") return lost(nothing, said.facts.host);
@@ -736,33 +780,36 @@ export class Readings {
 		return keep({ ...said, facts: { ...said.facts, bound } });
 	}
 
+	/** Runs `work` once it is its turn under `key`, unless Pi has begun to change something there by then. */
+	#inTurn(turns: Turns, key: string, leave: Leave, work: () => Promise<void>): Promise<void> {
+		return turns.run(key, () => {
+			leave.ask();
+			return work();
+		});
+	}
+
 	/**
-	 * Runs `work` in its turn while Pi changes nothing there, and from its beginning again once Pi has. `later`: it had to
-	 * wait for Pi; `never`: Pi did not get done with it.
+	 * Runs `work` while Pi changes nothing there, and from its beginning again once Pi has. `later`: it had to wait for Pi;
+	 * `never`: Pi did not get done with it.
 	 */
 	async #inQuiet(
 		entry: Entry,
-		turns: Turns,
-		key: string,
 		work: (leave: Leave) => Promise<void>,
 		ctx: Context,
 	): Promise<"at once" | "later" | "never"> {
 		const isBusy = () => keysOf(entry.row).some((each) => this.#around.busy(each));
-		for (let waited = 0; waited <= PATIENCE_MS; waited += QUIET_MS) {
+		const began = performance.now();
+		for (let isLate = false; performance.now() - began <= PATIENCE_MS; isLate = true) {
 			const stop = new AbortController();
 			const ask = () => {
+				ctx.abortSignal?.throwIfAborted();
 				if (stop.signal.aborted || isBusy()) throw new Interrupted();
 			};
 			entry.under.add(stop);
 			try {
 				ask();
-				await turns.run(key, () => {
-					ctx.abortSignal?.throwIfAborted();
-					// It may have waited long for its turn.
-					ask();
-					return work({ stop: stop.signal, ask });
-				});
-				return waited === 0 ? "at once" : "later";
+				await work({ stop: stop.signal, ask });
+				return isLate ? "later" : "at once";
 			} catch (error) {
 				if (!(error instanceof Interrupted)) throw error;
 			} finally {
@@ -803,10 +850,15 @@ export class Readings {
 	}
 
 	/**
-	 * The machine of `row`, for reading alone: each of its commands waits for its turn, those of a forge under `host`, and
-	 * asks `leave` right before it starts.
+	 * The machine of `row`, for reading alone: each of its commands waits for its turn, those that ask a forge under
+	 * `asking.api` as it is then, and asks `leave` right before it starts.
 	 */
-	async #reached(row: WorktreeRecord, ctx: Context, leave?: Leave, host = ""): Promise<ExecutionEnv> {
+	async #reached(
+		row: WorktreeRecord,
+		ctx: Context,
+		leave?: Leave,
+		asking: { readonly api: string } = { api: "" },
+	): Promise<ExecutionEnv> {
 		let env: ExecutionEnv | undefined;
 		try {
 			env = await this.#around.reach(row, ctx);
@@ -815,12 +867,12 @@ export class Readings {
 			throw new MachineLost(error instanceof Error ? error.message : String(error));
 		}
 		if (env === undefined) throw new MachineLost("it is not there");
-		return onlyReads(env, (program, run) => {
-			const [turns, key] = asksForge(program)
-				? ([this.#forgeCommands, host] as const)
+		return onlyReads(env, (argv, context, run) => {
+			const [turns, key] = asksForge(argv)
+				? ([this.#forgeCommands, asking.api] as const)
 				: ([this.#gitCommands, row.machine] as const);
 			return turns.run(key, async () => {
-				ctx.abortSignal?.throwIfAborted();
+				context.abortSignal?.throwIfAborted();
 				leave?.ask();
 				return run();
 			});
@@ -856,10 +908,20 @@ export class Readings {
 	}
 }
 
+/** Whether a reading that has to begin again still may: `false` once it did so often, or for long. */
+const rounds = (): (() => boolean) => {
+	const began = performance.now();
+	let left = ROUNDS;
+	return () => {
+		left -= 1;
+		return left > 0 && performance.now() - began <= WHOLE_MS;
+	};
+};
+
 const TOO_LONG = "it took too long";
 /** Why `fact` is not known; `undefined`: it is. */
-const unknownIn = (fact: object | null): NotKnown | undefined =>
-	fact !== null && "kind" in fact && fact.kind === "unknown" ? (fact as NotKnown) : undefined;
+const unknownIn = (fact: object | null | undefined): NotKnown | undefined =>
+	fact != null && "kind" in fact && fact.kind === "unknown" ? (fact as NotKnown) : undefined;
 /** The reader as an object of the server's: it lives as long as the server, or until the plugin is loaded again. */
 export const MetroReads = worktreesPlugin.local("metro-reads", {
 	version: 1,

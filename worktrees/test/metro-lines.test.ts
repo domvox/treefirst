@@ -6,9 +6,26 @@ import { describe, it } from "node:test";
 import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import { checkValue } from "@earendil-works/pi-roam/v1";
 import type { WorktreeId } from "../contract.ts";
-import type { PullRequest } from "../lifecycle-contract.ts";
-import { type Line, MetroMap, NOT_KNOWN, type Stations, type Wait } from "../metro-contract.ts";
-import { type ForgeFacts, type GitFacts, type LineFacts, lineOf, mapOf, notKnown, sharedOf } from "../metro-lines.ts";
+import type { Checks, PullRequest } from "../lifecycle-contract.ts";
+import {
+	type Line,
+	MetroMap,
+	NOT_KNOWN,
+	type NotKnown,
+	type Stands,
+	type Stations,
+	type Wait,
+} from "../metro-contract.ts";
+import {
+	type End,
+	type ForgeFacts,
+	type GitFacts,
+	type LineFacts,
+	lineOf,
+	mapOf,
+	notKnown,
+	sharedOf,
+} from "../metro-lines.ts";
 import type { Review } from "../readiness-contract.ts";
 import { AT, BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
 
@@ -17,27 +34,50 @@ const [HERE, OTHER] = [commit("aa"), commit("bb")];
 type GitRead = Extract<GitFacts, { readonly kind: "read" }>;
 type ForgeRead = Extract<ForgeFacts, { readonly kind: "read" }>;
 
-const gitOf = (at: string, more: Partial<GitRead> = {}): GitRead => ({
+/** What git said, its count of the very commit it is at. */
+const gitOf = (
+	at: string,
+	{ count = 0, ...more }: Partial<Omit<GitRead, "count">> & { count?: number | NotKnown } = {},
+): GitRead => ({
 	kind: "read",
 	commit: at,
 	uncommitted: 0,
-	count: 0,
 	at: AT,
 	...more,
+	count: { of: more.commit ?? at, said: count },
 });
-const forgeOf = (about: string, more: Partial<ForgeRead> = {}): ForgeRead => ({
-	kind: "read",
-	at: AT,
-	host: "git.example.test",
-	about,
-	uncommitted: 0,
-	pull: null,
-	stands: "same",
-	checks: null,
-	reviews: null,
-	bound: true,
-	...more,
-});
+/** What the forge said, each part of the commit it is about unless a test says of which. */
+type Says = Partial<Omit<ForgeRead, "stands" | "checks" | "reviews">> & {
+	readonly stands?: Stands | NotKnown;
+	readonly checks?: Checks | NotKnown | null;
+	readonly checked?: string;
+	readonly reviews?: { readonly commit: string; readonly reviews: readonly Review[] } | NotKnown | null;
+};
+function forgeOf(
+	about: string,
+	{ stands = "same", checks = null, checked, reviews = null, ...more }: Says = {},
+): ForgeRead {
+	const { pull = null } = more;
+	const of = pull !== null && "number" in pull ? pull.commit : "";
+	return {
+		kind: "read",
+		at: AT,
+		host: "git.example.test",
+		about,
+		uncommitted: 0,
+		pull,
+		bound: true,
+		...more,
+		stands: of === "" ? null : { of: more.about ?? about, to: of, said: stands },
+		checks: checks === null ? null : { of: checked ?? of, said: checks },
+		reviews:
+			reviews === null
+				? null
+				: "kind" in reviews
+					? { of, said: reviews }
+					: { of: reviews.commit, said: reviews.reviews },
+	};
+}
 const pullOf = (number: number, title: string, at: string, more: Partial<PullRequest> = {}): PullRequest => ({
 	number,
 	title,
@@ -135,7 +175,7 @@ function mockup(): LineFacts[] {
 }
 
 /** A line all of whose conditions for `merge` hold. */
-const ready = (git: Partial<GitRead> = {}, forge: Partial<ForgeRead> = {}, more: Partial<LineFacts> = {}) =>
+const ready = (git: Parameters<typeof gitOf>[1] = {}, forge: Says = {}, more: Partial<LineFacts> = {}) =>
 	factsOf(
 		1,
 		gitOf(HERE, { count: 2, ...git }),
@@ -371,7 +411,7 @@ describe("whether nothing waits", () => {
 });
 
 describe("the other waits", () => {
-	const bare = (more: Partial<LineFacts> = {}, git: Partial<GitRead> = {}, forge: Partial<ForgeRead> = {}) =>
+	const bare = (more: Partial<LineFacts> = {}, git: Parameters<typeof gitOf>[1] = {}, forge: Says = {}) =>
 		factsOf(1, gitOf(HERE, { count: 1, ...git }), forgeOf(HERE, forge), { draft: " New ", ...more });
 	const merged = { pull: pullOf(7, "Merged", HERE, { state: "merged" }) };
 
@@ -432,17 +472,61 @@ describe("the other waits", () => {
 	});
 });
 
-it("shared files count every line that was not compared", () => {
-	const own = { kind: "read" } as const;
-	const [a, b, c] = ["a", "b", "c"] as unknown as SessionId[];
+it("shared files are told of what both ends can be read of now, and every other line is counted", () => {
+	const end = (n: number, more: Partial<End> = {}): End => ({
+		session: `s${n}` as SessionId,
+		worktree: `w${n}` as WorktreeId,
+		place: "shop",
+		isReadable: true,
+		changes: { kind: "read" },
+		pairs: [],
+		...more,
+	});
 	const both = { files: ["x"], more: 2 };
-	assert.deepEqual(
-		sharedOf(own, [
-			{ session: a!, both },
-			{ session: b!, both: null },
-			{ session: c!, both: undefined },
-		]),
-		{ kind: "read", with: [{ session: a, files: ["x"], more: 2 }], unread: 1 },
-	);
-	assert.deepEqual(sharedOf(notKnown("noBase"), [{ session: a!, both }]), notKnown("noBase"));
+	const pairs = [2, 3, 5, 6].map((n) => ({ worktree: `w${n}` as WorktreeId, both: n === 3 ? null : both }));
+	const own = end(1, { pairs });
+	const ends = [
+		own,
+		end(2),
+		end(3),
+		end(4),
+		// Compared once, and out of reach by now: what was shared then is not told.
+		end(5, { isReadable: false, changes: { kind: "reading" } }),
+		end(6, { changes: notKnown("unreachable") }),
+		end(7, { place: "another repository" }),
+		end(8, { worktree: null }),
+	];
+	assert.deepEqual(sharedOf(own, ends), {
+		kind: "read",
+		with: [{ session: "s2", files: ["x"], more: 2 }],
+		unread: 3,
+	});
+	assert.deepEqual(sharedOf(end(1, { changes: notKnown("noBase"), pairs }), ends), notKnown("noBase"));
+});
+
+describe("what was said of one commit", () => {
+	it("is said of no other one, good or bad", () => {
+		const pull = pullOf(7, "Moved", HERE);
+		const checks = { passed: 1, failed: 0, pending: 0 };
+		for (const more of [
+			checks,
+			{ ...checks, failed: 1 },
+			{ ...checks, pending: 1 },
+			{ passed: 0, failed: 0, pending: 0 },
+		]) {
+			const line = lineOf(ready({}, { pull, checks: more, checked: OTHER }));
+			assert.deepEqual(line.stations.checks, notKnown("moved"), JSON.stringify(more));
+		}
+		for (const said of ["approved", "changes"] as const) {
+			const reviews = { commit: OTHER, reviews: [reviewOf(OTHER, { said })] };
+			assert.deepEqual(lineOf(ready({}, { pull, reviews })).stations.review, notKnown("moved"));
+		}
+		const facts = ready();
+		const git = { ...facts.git, count: { of: OTHER, said: 5 } } as GitFacts;
+		assert.deepEqual(lineOf({ ...facts, git }).stations.commits, { kind: "reading" });
+		const forge = forgeOf(HERE, { pull: pullOf(7, "Moved", OTHER), stands: "ahead" });
+		const stands = { of: HERE, to: commit("cc"), said: "ahead" as const };
+		const line = { ...facts, forge: { ...forge, stands } };
+		assert.deepEqual([waitsIn(line), mapOf([line], "known").unsure], [[], 1], "how it stood to an earlier one");
+	});
 });

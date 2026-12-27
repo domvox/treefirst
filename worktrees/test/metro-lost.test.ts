@@ -282,6 +282,30 @@ export function mainLocation(host: Host, session: SessionId, context: Context): 
 		const after = await metro.until((now) => lineOf(now, far)?.stations.copy.kind === "stands", "it says so again");
 		assert.equal(after.lines.length, 2);
 	});
+
+	it("shares nothing any more with one it was compared with: the other counts it as not read", async () => {
+		const at = await w.project("Shared silent", { on: true });
+		const [near, far] = [await working(w, at, "both-silent"), await working(w, at, "both-silent")];
+		await commit(far.folder, "both-silent", "otherwise");
+		const metro = await open(at);
+		const map = await metro.settled();
+		assert.deepEqual(lineOf(map, near)?.shared, {
+			kind: "read",
+			with: [{ session: far.session, files: ["both-silent"], more: 0 }],
+			unread: 0,
+		});
+		silent.add(far.session);
+		await metro.look();
+		const later = await metro.until((now) => lineOf(now, far)?.says === "unreachable", "the silent one");
+		assert.equal(lineOf(later, far)?.shared.kind, "unknown");
+		assert.deepEqual(lineOf(later, near)?.shared, { kind: "read", with: [], unread: 1 });
+		silent.clear();
+		await metro.look();
+		await metro.until((now) => {
+			const shared = lineOf(now, near)?.shared;
+			return shared?.kind === "read" && shared.with.length === 1;
+		}, "told again");
+	});
 });
 
 describe("over SSH", { skip: SSH_SKIP }, () => {
