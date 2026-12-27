@@ -121,6 +121,15 @@ describe("the lines", () => {
 		assert.equal(said.kind, "removed");
 		const left = await metro.until(({ lines }) => lines.length === 1, "the removed one gone");
 		assert.deepEqual([left.lines[0]?.session, left.more], [b.session, 0]);
+		// Without the claim it is nobody's, and with it again it is back.
+		const gitFolder = git(b.folder, "rev-parse", "--absolute-git-dir");
+		const lock = readFileSync(join(gitFolder, "locked"), "utf8").trim();
+		git(w.at.shop, "worktree", "unlock", b.folder);
+		await agentIs(w, b, "none");
+		await metro.until(({ lines }) => lines.length === 0, "one without its claim gone");
+		git(w.at.shop, "worktree", "lock", "--reason", lock, b.folder);
+		await agentIs(w, b, "none");
+		await metro.until(({ lines }) => lines.length === 1, "there again");
 		await rename(b.folder, `${b.folder}.away`);
 		await wait(5100);
 		await metro.look(true);
@@ -333,6 +342,21 @@ describe("a question", () => {
 		});
 	const ask = ({ session }: Made, question: string) =>
 		agentAsks(w.t.host, session, Question, { input: { question }, why: "To go on" }, context);
+
+	it("brings its line onto a map with more than it shows; the last active come next, the rest is counted", async () => {
+		const at = await place("Many");
+		const made: Made[] = [];
+		for (let i = 0; i < 18; i++) made.push(await working(w, at));
+		const metro = await open(at);
+		const shown = (map: MetroRead) => new Set(map.lines.map(({ session }) => session));
+		const last = (count: number) => made.slice(-count).map(({ session }) => session);
+		const map = await metro.settled();
+		assert.deepEqual([shown(map), map.more, map.unsure], [new Set(last(16)), 2, 2]);
+		await ask(made[0]!, "Am I seen?");
+		const now = await metro.until((each) => each.lines.some(({ waits }) => waits.length > 0), "the question");
+		assert.deepEqual([shown(now), now.more], [new Set([made[0]!.session, ...last(15)]), 2]);
+		assert.equal(now.lines[0]?.session, made[0]!.session);
+	});
 
 	it("15: shows with its words to who may answer it, goes when it is answered, and with the role, live", async () => {
 		const at = await place("Asks");

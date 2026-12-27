@@ -171,21 +171,17 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			};
 
 			/** Looks up what is not known any more, and tells the map; then wishes for what is to be read. */
-			const tell = async (ctx: Ctx): Promise<void> => {
+			const tell = async (how: Mode, ctx: Ctx): Promise<void> => {
 				// The list is there only once it is followed.
 				await until(list.list, () => true, ctx);
-				const how = mode;
-				mode = "new";
 				while (list.list.value.moreAfter) await list.more(ctx);
 				const { rows } = list.list.value;
 				const sessions = rows.map(({ row }) => sessionOf(row as WorkspaceId));
 				const there = new Set(sessions);
 				for (const session of owns.keys()) if (!there.has(session)) owns.delete(session);
 				const unknown = sessions.filter((session) => stale.has(session) || !owns.has(session));
-				for (const session of unknown) {
-					stale.delete(session);
-					owns.delete(session);
-				}
+				// What it was stays until it is known what it is: what happens to it meanwhile is noted all the same.
+				for (const session of unknown) stale.delete(session);
 				for (let at = 0; at < unknown.length; at += AT_ONCE) {
 					const some = unknown.slice(at, at + AT_ONCE);
 					const found = await Promise.all(some.map((session) => ownOf(session, ctx)));
@@ -260,8 +256,11 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					rest: wanted.map(({ session }) => session).filter((each) => !isShown.has(each) && !isLeftOut.has(each)),
 					asks: asks === undefined ? "unknown" : "known",
 				});
-				const wishes = shown.flatMap(({ own: { row }, working, touchedAt, may: mayRead }) =>
-					row !== null && mayRead ? [{ row, working, touchedAt }] : [],
+				// Those git has no more, too: it may have one again.
+				const wishes = some.flatMap(({ session, own: { row }, working, touchedAt }, i) =>
+					row !== null && rights[i] && (isShown.has(session) || isLeftOut.has(session))
+						? [{ row, working, touchedAt }]
+						: [],
 				);
 				if (wishes.length > 0) await reads.want({ wishes, mode: how }, ctx);
 			};
@@ -294,13 +293,24 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			self.onLive(async (ctx) => {
 				const stop = jobs.onEnd((key) => {
 					const session = key.startsWith("session\n") ? (key.slice("session\n".length) as SessionId) : undefined;
-					if (session === undefined || !owns.has(session)) return;
+					if (session === undefined || !agents.has(session)) return;
 					stale.add(session);
 					again();
 				});
 				await untilAborted(ctx).finally(stop);
 			});
-			self.on(wake, (_call, ctx) => tell(ctx));
+			self.on(wake, async (_call, ctx) => {
+				const how = mode;
+				mode = "new";
+				try {
+					await tell(how, ctx);
+				} catch (error) {
+					// It is called again in a moment, for all that was asked of it.
+					for (const session of agents.keys()) stale.add(session);
+					if (mode === "new") mode = how;
+					throw error;
+				}
+			});
 
 			return {
 				map: self.derive([list.list, told], ([{ rows }, now]): MetroMap => {
