@@ -23,7 +23,7 @@ import { useRef, useState } from "react";
 import type { WorktreeId } from "./contract.ts";
 import {
 	type BranchNow,
-	type Checks,
+	type ChecksNow,
 	type Draft,
 	type GiveUpAnswer,
 	type OpenAnswer,
@@ -413,17 +413,23 @@ const STATES = {
 
 /**
  * What the checks say, `of` the last commit here with nothing beside it, of that commit but not all there is (`part`), or
- * of an `other` commit: only the first is marked as passed.
+ * of an `other` commit: only the first is marked as passed, and only when one did pass.
  */
 function CheckWords({ checks, of }: { readonly checks: BranchNow["checks"]; readonly of: "here" | "part" | "other" }) {
 	const { t } = useMessages(messages);
 	if (checks === null) return null;
 	if ("reason" in checks) return <span title={t(checks.reason, checks.detail).trim()}>{t("checksUnknown")}</span>;
-	const { passed, failed, pending }: Checks = checks;
-	if (passed + failed + pending === 0) return <span>{t("checksNone")}</span>;
+	const { passed, failed, pending, skipped = 0 }: ChecksNow = checks;
+	if (passed + failed + pending === 0)
+		return skipped === 0 ? (
+			<span>{t("checksNone")}</span>
+		) : (
+			<span data-worktrees-checks="skipped">{t("checksOnlySkipped", skipped)}</span>
+		);
 	const words = [
 		...(passed === 0 ? [] : [t("checksPassed", passed)]),
 		...(pending === 0 ? [] : [t("checksPending", pending)]),
+		...(skipped === 0 ? [] : [t("checksSkipped", skipped)]),
 	];
 	return (
 		<span

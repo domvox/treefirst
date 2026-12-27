@@ -13,6 +13,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	Server,
 	SessionId,
 	type Static,
@@ -45,9 +46,14 @@ export const PullRequest = obj({
 });
 export type PullRequest = Static<typeof PullRequest>;
 
-/** How many checks of a commit passed, failed and are not done; all 0: it has none. */
-export const Checks = obj({ passed: int({ min: 0 }), failed: int({ min: 0 }), pending: int({ min: 0 }) });
+const CHECKS = { passed: int({ min: 0 }), failed: int({ min: 0 }), pending: int({ min: 0 }) };
+/** How many checks of a commit passed, failed and are not done. Recorded so (`resume.ts`): it stays as it is. */
+export const Checks = obj(CHECKS);
 export type Checks = Static<typeof Checks>;
+
+/** The same as the forge has them now. `skipped`: did not run, or ended without a verdict; left out for none. No counts: it has none. */
+export const ChecksNow = obj({ ...CHECKS, skipped: opt(int({ min: 1 })) });
+export type ChecksNow = Static<typeof ChecksNow>;
 
 /**
  * Why a forge says nothing: its command is not installed there, not signed in to that host or in more ways than one, the
@@ -104,7 +110,7 @@ export const BranchLook = union([
 		defaultBranch: Name,
 		forge: union([Forge, Unknown]),
 		pull: union([PullRequest, obj({ kind: lit("noPull") }), Sent, Unknown]),
-		checks: union([Checks, nul(), Unknown]),
+		checks: union([ChecksNow, nul(), Unknown]),
 	}),
 ]);
 export type BranchLook = Static<typeof BranchLook>;

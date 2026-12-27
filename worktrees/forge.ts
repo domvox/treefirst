@@ -90,13 +90,6 @@ export type Reviewed = { readonly pull: PullRequest; readonly commit: string; re
 
 /** Checks as a forge has them: `skipped` ones did not run, or ended without a verdict (neutral), and are none of `passed`. */
 export type Checked = Checks & { readonly skipped: number };
-/** The same for what tells none of the skipped ones apart, and counts them as passed. */
-export const withSkipped = ({ skipped, passed, failed, pending }: Checked): Checks => ({
-	passed: passed + skipped,
-	failed,
-	pending,
-});
-
 /** A forge that can be asked for one repository. */
 export type Reached = {
 	readonly forge: Forge;

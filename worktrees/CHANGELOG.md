@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixed
+
+- Checks a forge skipped, or ended without a verdict (neutral), are no longer told as passed: the pane says how many were
+  skipped, and marks nothing as passed when none passed. A record for going on later counts them as nothing.
+
 ## [0.4.0]
 
 Needs Pi Roam 1.12.0. The first release of this fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT), as

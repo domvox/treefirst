@@ -400,6 +400,20 @@ describe("the record of how a worktree stands", () => {
 		assert.deepEqual([mainState(w.at.shop), git(of.folder, "status", "--porcelain")], [main, status]);
 	});
 
+	it("counts skipped checks as nothing, in the very shape 0.4.0 stores and reads", async () => {
+		const of = await working("skipped");
+		await forge.set({ pulls: [pullOf(4, of.branch, of.made)], frozen: true, checks: ["skipped", "neutral"] });
+		assert.deepEqual(await record(of), { kind: "recorded" });
+		const kept = await recorded(of);
+		assert.deepEqual(kept.checks, { passed: 0, failed: 0, pending: 0 });
+		const answer = await resume(of);
+		assert.ok(answer.kind === "ready", JSON.stringify(answer));
+		assert.match(answer.text, /0 passed, 0 failed, 0 not done\. Skipped ones are not recorded/);
+		// One of 0.4.0 may have counted them, and says so.
+		const old = resumeText("b", { ...kept, checks: { passed: 2, failed: 0, pending: 0 } });
+		assert.match(old, /2 passed, 0 failed, 0 not done\..* version 0\.4\.0 counted them as passed/);
+	});
+
 	it("is out of date after a commit, and with more or fewer files not committed", async () => {
 		const of = await working("moves");
 		await record(of);

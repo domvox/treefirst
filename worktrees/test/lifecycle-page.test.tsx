@@ -420,6 +420,21 @@ describe("the pull request's part", () => {
 	});
 
 	const checks = { passed: 3, failed: 0, pending: 0 };
+	for (const [counts, words, mark] of [
+		[{ passed: 0, failed: 0, pending: 0, skipped: 1 }, /1 check skipped, none passed/, "skipped"],
+		[{ passed: 2, failed: 0, pending: 0, skipped: 3 }, /2 checks passed · 3 skipped/, "passed"],
+		[{ passed: 0, failed: 1, pending: 0, skipped: 2 }, /1 failed · 2 skipped/, "failed"],
+		[{ passed: 0, failed: 0, pending: 1, skipped: 2 }, /1 running · 2 skipped/, "pending"],
+	] as const)
+		it(`tells skipped checks apart from those that passed (${mark})`, async () => {
+			await show({ now: { ...NOW, pull: PULL, onOrigin: "same", checks: counts } }, "pull");
+			await reads(`[data-worktrees-checks=${mark}]`, words);
+			if (counts.passed === 0) {
+				assert.equal(find("[data-worktrees-checks=passed]"), null);
+				assert.doesNotMatch(find("[data-worktrees-checks]")!.textContent!, /\d checks? passed/);
+			}
+		});
+
 	it("says so when the checks are not of the last commit here", async () => {
 		await show({ now: { ...NOW, commit: "f".repeat(40), pull: PULL, onOrigin: "behind", checks } }, "pull");
 		await reads("[data-worktrees-checks-other]", /is at 01234567, not at the last commit here/);
