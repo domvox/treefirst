@@ -71,10 +71,10 @@ export type Made = {
 	readonly head: string;
 };
 
-/** A session in `project` in a worktree of its own, with a commit adding `name` unless it is `undefined`. */
-export async function working(w: World, project: Placed, name?: string): Promise<Made> {
-	const h = await w.session();
-	await w.moveTo(project, h);
+/** A session in `project` in a worktree of its own, with a commit adding `name` if there is one; `there`: one in it. */
+export async function working(w: World, project: Placed, name?: string, there?: TestHarness): Promise<Made> {
+	const h = there ?? (await w.session());
+	if (there === undefined) await w.moveTo(project, h);
 	const made = await create(w, h.session);
 	const folder = madeAt(made);
 	assert.ok(made.kind === "made");

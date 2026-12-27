@@ -169,6 +169,8 @@ export class Readings {
 	readonly #repositories = new Map<string, { readonly at: number; readonly said: Promise<RepositoryNow> }>();
 	/** Until when a forge that kept one waiting is not asked, and what is said meanwhile. */
 	readonly #silent = new Map<string, { readonly until: number; readonly why: NotKnown }>();
+	/** What Pi was done with since it was looked at (`ended`). */
+	readonly #changed = new Set<string>();
 	readonly #git = new Turns(GITS);
 	readonly #forge = new Turns(FORGES);
 	/** All that runs. */
@@ -254,28 +256,39 @@ export class Readings {
 			else if (forge) started = this.#readForge(entry, ctx) || started;
 			else if (mode !== "new") this.#track(this.#lookAtOpening(entry, ctx), ctx);
 		}
+		const wanted = all.flatMap((worktree) => this.#entries.get(worktree) ?? []);
+		this.#lookAtChanged(wanted, ctx);
 		// Only then: who is told wishes again.
 		if (started) this.#around.told();
 	}
 
 	/**
-	 * Something of Pi's has ended under `key` (`Jobs`). In a repository a worktree may have been removed: git is asked whose
-	 * it has now, in the main folder. A session's branch may have been sent: its opening is looked at.
+	 * Something of Pi's has ended under `key` (`Jobs`): in a repository a worktree may have been removed, a session's branch
+	 * may have been sent. Looked at with the next wish, which whoever looks now makes at once: with nobody, nothing is.
 	 */
-	ended(key: string, ctx: Context): void {
-		const [what, which] = key.split("\n");
-		const entries = [...this.#entries.values()];
-		if (what === "session")
-			for (const entry of entries)
-				if (entry.row.session === which) this.#track(this.#lookAtOpening(entry, ctx), ctx);
-		if (what !== "repository") return;
-		const its = entries.filter(({ row }) => row.repository === which);
-		for (const machine of new Set(its.map(({ row }) => row.machine))) {
-			const there = its.filter(({ row }) => row.machine === machine);
-			this.#track(
-				this.#git.run(machine, () => this.#lookAtClaims(there, ctx)),
-				ctx,
-			);
+	ended(key: string): void {
+		const known = [...this.#entries.values()].some(
+			({ row }) => key === `repository\n${row.repository}` || key === `session\n${row.session}`,
+		);
+		if (!known) return;
+		this.#changed.add(key);
+		this.#around.told();
+	}
+
+	/** Looks at what has ended for `entries` since they were wished for last. */
+	#lookAtChanged(entries: readonly Entry[], ctx: Context): void {
+		for (const entry of entries)
+			if (this.#changed.delete(`session\n${entry.row.session}`)) this.#track(this.#lookAtOpening(entry, ctx), ctx);
+		for (const { row } of entries) {
+			if (!this.#changed.delete(`repository\n${row.repository}`)) continue;
+			const its = [...this.#entries.values()].filter((each) => each.row.repository === row.repository);
+			for (const machine of new Set(its.map((each) => each.row.machine))) {
+				const there = its.filter((each) => each.row.machine === machine);
+				this.#track(
+					this.#git.run(machine, () => this.#lookAtClaims(there, ctx)),
+					ctx,
+				);
+			}
 		}
 	}
 
@@ -292,8 +305,8 @@ export class Readings {
 			entry.gone = gone;
 			// There again: it is read anew.
 			if (!gone) delete entry.git;
+			this.#around.told();
 		}
-		this.#around.told();
 	}
 
 	/** Ends once nothing runs any more. */
@@ -675,7 +688,7 @@ export function serveMetroReads(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs
 		let live: Ctx<PiRoamPrincipal> | undefined;
 		self.onLive(async (ctx) => {
 			live = ctx;
-			const stop = jobs.onEnd((key) => readings.ended(key, ctx));
+			const stop = jobs.onEnd((key) => readings.ended(key));
 			try {
 				await untilAborted(ctx);
 			} finally {

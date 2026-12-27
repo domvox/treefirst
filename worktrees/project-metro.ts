@@ -324,9 +324,10 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 							settled: line.settled && !working && row.touchedAt === touchedAt,
 							shared: sharedOf(
 								known?.changes ?? READING,
-								others.map(({ session, worktree }) => ({
+								others.map(({ session, worktree, may: mayRead }) => ({
 									session,
-									both: known?.pairs.find((pair) => pair.worktree === worktree)?.both,
+									// Theirs is told of here as there: only with both rights.
+									both: mayRead ? known?.pairs.find((pair) => pair.worktree === worktree)?.both : undefined,
 								})),
 							),
 						};
