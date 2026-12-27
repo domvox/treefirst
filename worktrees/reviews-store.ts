@@ -1,6 +1,7 @@
 // The store of the Reviewer (`ReviewsStore`), beside the others and without a change to them, so an earlier version of the
 // plugin runs on the same data. Table `reviewers`: one row per orchestrator with one turned on. `review-tasks`: what a
-// worker was asked, its task and each later message, noted only while a reviewer is on. `reviews`: one row per run,
+// worker was asked, its task and each later message, noted only while a reviewer is on; of one sent while it is off only
+// that there was one, so that nobody takes the rest for all of it. `reviews`: one row per run,
 // written before anything of it is made, so it counts whatever becomes of it; its report is one `json` column that no
 // list reads. `review-rulings`: one row per question the owner was asked. All go with the orchestrator's session.
 // `reviewer-sessions`: every session ever made as a reviewer, which goes only with that session itself: its gate holds it
@@ -37,7 +38,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { worktreesFolderOf } from "./names.ts";
+import { parentOf } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import {
 	Check,
@@ -76,22 +77,30 @@ const PRIVATE = {
 	/** When it was last told something: its assignment, or the reminder. 0: it was not. */
 	toldAt: int(),
 	reminded: bool(),
-	/** When its findings were last sent to the worker. 0: they were not. */
+	/** When its findings were first tried to be sent to the worker, the time last asked for. 0: they were not. */
 	sentAt: int(),
+	/** Which sending of them that was, from 1 on; 0: none may be out. */
+	trying: int(),
 };
 
 /** A run as the store has it, its report too. */
 export const ReviewRow = obj({ line: ReviewLine, report: Report, ...PRIVATE });
 export type ReviewRow = Static<typeof ReviewRow>;
 
-/** A part of what a worker was asked. `call`: which call sent it (`""`: its task). `setting`: the reviewer on then. */
-const TaskPart = obj({ call: str(), text: str(), setting: SettingId, whole: bool() });
+/**
+ * A part of what a worker was asked. `call`: which call sent it (`""`: its task). `known` false: it was sent while no
+ * reviewer was on, and what it says is not kept. `whole`: of a task, that nothing it was sent before is unknown.
+ */
+const TaskPart = obj({ call: str(), text: str(), known: bool(), whole: bool() });
 export type TaskPart = Static<typeof TaskPart>;
 
 /** A question the owner was asked after `after`. `say`: `open` until it is known; `none`: it ended without an answer. */
 const Asked = obj({
 	request: str(),
 	worker: WorkerId,
+	/** The turning on it was asked for, and whom: an answer is good for no other. */
+	setting: SettingId,
+	asked: str(),
 	after: ReviewId,
 	reason: OwnerReason,
 	number: int(),
@@ -138,7 +147,8 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 			ofReviewer: obj({ session: str() }),
 		}),
 		setting: method(obj({ session: SessionId }), union([Setting, nul()])),
-		turnOn: method(Setting),
+		/** Turns it on, and ends the runs under way of any other turning on; answers those. */
+		turnOn: method(Setting, arr(ReviewRow)),
 		/**
 		 * Turns the reviewer of `session` off, with `grant` only that of this giving of the role, and ends its runs under way;
 		 * answers those. Safe to repeat.
@@ -190,8 +200,10 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 			}),
 			union([ReviewRow, nul()]),
 		),
-		/** The findings of `review` were sent to the worker, right after `at`. */
-		sent: method(obj({ review: ReviewId, at: int() })),
+		/** Right before the findings of `review` are sent, at `at`: tried again after a lost answer, the first time stays. */
+		sending: method(obj({ review: ReviewId, at: int() })),
+		/** What became of that: the worker has them, or surely not. Of one nobody knows of nothing is said. */
+		sent: method(obj({ review: ReviewId, arrived: bool() })),
 		/** What was made for a run, or became of it: written also once the run is over, as it is there all the same. */
 		made: method(
 			obj({
@@ -235,7 +247,7 @@ const Tasks = worktreesPlugin.table("review-tasks", {
 		orchestrator: SessionId,
 		call: str(),
 		text: str(),
-		setting: str<SettingId>(),
+		known: bool(),
 		whole: bool(),
 	},
 	key: ["worker", "number"],
@@ -283,6 +295,7 @@ const Runs = worktreesPlugin.table("reviews", {
 		toldAt: int(),
 		reminded: bool(),
 		sentAt: int(),
+		trying: int(),
 		report: json(Report, { version: 1 }),
 	},
 	key: ["review"],
@@ -307,6 +320,8 @@ const Rulings = worktreesPlugin.table("review-rulings", {
 		request: str(),
 		orchestrator: SessionId,
 		worker: str<WorkerId>(),
+		setting: str<SettingId>(),
+		asked: str(),
 		after: str<ReviewId>(),
 		reason: str(),
 		number: int(),
@@ -414,6 +429,7 @@ const rowOf = (row: StoredRun & StoredReport & Omit<ReviewRow, "line" | "report"
 	toldAt: row.toldAt,
 	reminded: row.reminded,
 	sentAt: row.sentAt,
+	trying: row.trying,
 });
 
 /** Run `row`, whole, as people see it. */
@@ -475,6 +491,22 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Runs)
 				.where((r) => eq(r.worker, worker))
 				.orderBy((r) => r.startedAt, "asc");
+		/** Ends the runs under way of `orchestrator` that `which` picks, as turned off; answers them. */
+		const endRuns = async (
+			tx: Tx,
+			orchestrator: SessionId,
+			which: (run: { readonly setting: SettingId; readonly grant: GrantId }) => boolean,
+		): Promise<ReviewRow[]> => {
+			const ended: ReviewRow[] = [];
+			const off = { state: "failed", why: "turnedOff", detail: "", endedAt: epochNow() } as const;
+			for await (const each of tx.rows(runs, ofOrchestrator({ orchestrator }))) {
+				if (each.endedAt !== 0 || !which(each)) continue;
+				const next = { ...each, ...off };
+				tx.put(runs, next);
+				ended.push(rowOf(next as Parameters<typeof rowOf>[0]));
+			}
+			return ended;
+		};
 		/** Changes run `review` while it is under way; `null`: it is over. */
 		const change = (
 			review: ReviewId,
@@ -513,21 +545,13 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			turnOn: ({ model, ...rest }, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(reviewers, { ...rest, provider: model.provider, model: model.model, thinking: model.thinking });
-					return null;
+					return endRuns(tx, rest.session, (run) => run.setting !== rest.setting);
 				}, ctx),
 			turnOff: ({ session, grant }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(reviewers, { session });
 					if (row !== undefined && (grant === undefined || row.grant === grant)) tx.delete(reviewers, { session });
-					const ended: ReviewRow[] = [];
-					const off = { state: "failed", why: "turnedOff", detail: "", endedAt: epochNow() } as const;
-					for await (const each of tx.rows(runs, ofOrchestrator({ orchestrator: session }))) {
-						if (each.endedAt !== 0 || (grant !== undefined && each.grant !== grant)) continue;
-						const next = { ...each, ...off };
-						tx.put(runs, next);
-						ended.push(rowOf(next as Parameters<typeof rowOf>[0]));
-					}
-					return ended;
+					return endRuns(tx, session, (run) => grant === undefined || run.grant === grant);
 				}, ctx),
 			note: ({ worker, orchestrator, part }, ctx) =>
 				self.tx(async (tx) => {
@@ -550,8 +574,8 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			task: ({ worker }, ctx) =>
 				self.tx(async (tx) => {
 					const found: TaskPart[] = [];
-					for await (const { call, text, setting, whole } of tx.rows(tasks, taskOf(worker)))
-						found.push({ call, text, setting, whole });
+					for await (const { call, text, known, whole } of tx.rows(tasks, taskOf(worker)))
+						found.push({ call, text, known, whole });
 					return found;
 				}, ctx),
 			runs: ({ worker }, ctx) => self.tx((tx) => all(tx, aboutWorker(worker)), ctx),
@@ -619,6 +643,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						toldAt: 0,
 						reminded: false,
 						sentAt: 0,
+						trying: 0,
 						report: NO_REPORT,
 					};
 					tx.put(runs, row);
@@ -639,10 +664,17 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					},
 					ctx,
 				),
-			sent: ({ review, at }, ctx) =>
+			sending: ({ review, at }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(runs, { review });
-					if (row !== undefined) tx.put(runs, { ...row, sent: row.sent + 1, sentAt: at });
+					if (row !== undefined && row.trying !== row.sent + 1)
+						tx.put(runs, { ...row, trying: row.sent + 1, sentAt: at });
+					return null;
+				}, ctx),
+			sent: ({ review, arrived }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(runs, { review });
+					if (row !== undefined) tx.put(runs, { ...row, trying: 0, sent: row.sent + (arrived ? 1 : 0) });
 					return null;
 				}, ctx),
 			made: ({ review, ...known }, ctx) =>
@@ -656,7 +688,8 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 							session: known.session,
 							review,
 							repository,
-							folder: worktreesFolderOf(repository),
+							// As the disk spells it, which its session stands in.
+							folder: parentOf(path),
 							path,
 							commit,
 						});
@@ -712,8 +745,8 @@ export async function settingOf(
 }
 
 /**
- * Notes what `worker` is asked under `role`, while a reviewer is on there; `whole`: nothing before it is unknown. Whether
- * it was noted now, and not before.
+ * Notes what `worker` is asked under `role`; `whole`: nothing before it is unknown. While no reviewer is on, only that
+ * something was asked, and only of a worker something is noted of already. Whether it was noted now, and not before.
  */
 export async function noteTask(
 	role: Pick<Role, "session" | "grant">,
@@ -721,8 +754,10 @@ export async function noteTask(
 	{ call, text, whole }: { readonly call: string; readonly text: string; readonly whole: boolean },
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<boolean> {
-	const setting = await settingOf(role, root);
-	if (setting === null) return false;
-	const part = { call, text, whole, setting: setting.setting };
-	return (await root.get(ReviewsStore, {})).note({ worker, orchestrator: role.session, part }, root);
+	const store = await root.get(ReviewsStore, {});
+	const on = (await settingOf(role, root)) !== null;
+	// The task itself can be told later: `start` with the same key brings it again.
+	if (!on && (call === "" || (await store.task({ worker }, root)).length === 0)) return false;
+	const part = on ? { call, text, known: true, whole } : { call, text: "", known: false, whole: false };
+	return store.note({ worker, orchestrator: role.session, part }, root);
 }

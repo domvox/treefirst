@@ -19,7 +19,7 @@ import { originDefault } from "./overlap.ts";
 import { processesIn } from "./removal.ts";
 import { RULES_MAX } from "./review-task.ts";
 import type { DiscardAnswer, ReviewId } from "./reviewer-contract.ts";
-import { git, recorded, standing } from "./worktree-git.ts";
+import { git, realPlaceOf, recorded, standing } from "./worktree-git.ts";
 
 /** What git says of a checkout made for review `review`: the reason it is locked for. */
 export const claimOfReview = (review: ReviewId): string => `domko.worktrees review ${review}`;
@@ -50,6 +50,10 @@ export function instructs(path: string): boolean {
 		FILES.has(parts.at(-1)!) || parts.slice(0, -1).some((part) => FOLDERS.has(part)) || FOLDERS.has(parts.at(-1)!)
 	);
 }
+
+/** The folder of `repository`'s worktrees, as its disk spells it: git answers with that, whatever it was asked with. */
+export const folderFor = async (env: ExecutionEnv, repository: string, context: Context): Promise<string> =>
+	parentOf(await realPlaceOf(env, joinPath(worktreesFolderOf(repository), "any"), context));
 
 /** What stands in the folder of `repository`'s worktrees that would instruct a session there; `undefined`: nothing. */
 export async function instructionsAbove(
@@ -148,7 +152,9 @@ export async function makeCheckout(
 	const { review, repository, path, commit } = of;
 	const nothing = (why: string) => ({ ...no(why), left: false });
 	if ((await onDisk(env, path, context)) !== false) return nothing(`${path} is there already`);
-	const place = await beside(env, repository, path, { before: "", made: false }, context);
+	// By the name it has to have beside the repository: a link there leads elsewhere, and is refused.
+	const named = joinPath(worktreesFolderOf(repository), baseName(path));
+	const place = await beside(env, repository, named, { before: "", made: false }, context);
 	if (place.kind === "refused") return nothing(place.detail);
 	const claim = ["--lock", "--reason", claimOfReview(review)];
 	const args = ["git", "worktree", "add", "--quiet", "--detach", ...claim, path, commit];
@@ -158,7 +164,7 @@ export async function makeCheckout(
 		const left = "kind" in after || after.some(({ locked }) => locked === claimOfReview(review));
 		return { ...no("git could not make its checkout"), left };
 	}
-	const still = await beside(env, repository, path, { before: place.seen, made: true }, context);
+	const still = await beside(env, repository, named, { before: place.seen, made: true }, context);
 	return still.kind === "refused" ? { ...no(still.detail), left: true } : { kind: "made" };
 }
 
@@ -256,8 +262,13 @@ export async function fullLook(
 	}
 }
 
-/** Prints how many lines object `$1` has, a last one without its end too. */
-const LINES = `git cat-file blob "$1" | awk 'END { print NR }'`;
+/**
+ * Prints how many lines object `$1` has, a last one without its end too; exits as git did, whose failure the pipe would
+ * hide: an object that isn't there is no empty file.
+ */
+const LINES = `exec 3>&1
+code=$({ { git cat-file blob "$1"; echo $? >&4; } | awk 'END { print NR }' >&3; } 4>&1)
+exit "$code"`;
 
 /**
  * Whether `file` has line `line` in commit `commit` or in `base`: `undefined` when it has, else why not in words. A name
@@ -289,6 +300,22 @@ export async function placed(
 		if (line <= most) return undefined;
 	}
 	return most < 0 ? nowhere : `${JSON.stringify(file.slice(0, 300))} has ${most} lines at most, not ${line}`;
+}
+
+/**
+ * What git has at a checkout's path now: it, with its claim; nothing, and nothing on the disk; or neither for sure, as
+ * after a removal that was cut off, which left it without its lock.
+ */
+export async function foundAt(
+	env: ExecutionEnv,
+	{ repository, path, review }: Checkout,
+	context: Context,
+): Promise<"there" | "gone" | "unclear"> {
+	const records = await recorded(env, repository, context);
+	if ("kind" in records) return "unclear";
+	const record = records.find((each) => each.path === path);
+	if (record !== undefined) return record.locked === claimOfReview(review) ? "there" : "unclear";
+	return (await onDisk(env, path, context)) === false ? "gone" : "unclear";
 }
 
 /** Git's exit code when it refuses: before it deleted anything. */

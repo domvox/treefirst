@@ -759,11 +759,13 @@ async function message(
 	if (!row.started) return no(`the worker of ${key} has not got its task yet: start it again with the same key`);
 	const input = { text, requestId: `message:${call}`, unsure: "read it before you send this again" };
 	const signal = root.abortSignal;
-	const noted = await noteTask(granted.role, row.worker, { call, text, whole: true }, root);
+	// To its end whoever was stopped: what is noted has to be what was sent.
+	const toItsEnd = <T>(act: (own: Root) => Promise<T>) => work.host.root(act, BACKGROUND_CONTEXT);
+	const noted = await toItsEnd((own) => noteTask(granted.role, row.worker, { call, text, whole: true }, own));
 	const sent = await deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root);
 	// Surely not sent, it is no part of the task; where that is not known, it is.
 	if (noted && sent.kind === "refused" && !sent.why.endsWith(input.unsure))
-		await (await root.get(ReviewsStore, {})).unnote({ worker: row.worker, call }, root);
+		await toItsEnd(async (own) => (await own.get(ReviewsStore, {})).unnote({ worker: row.worker, call }, own));
 	return sent;
 }
 

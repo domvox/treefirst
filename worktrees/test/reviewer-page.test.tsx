@@ -359,6 +359,40 @@ describe("a review", () => {
 		assert.equal(all("[data-worktrees-discard]").length, 0, "without the right to");
 	});
 
+	it("shows nothing turned round or hidden of what others wrote", async () => {
+		const evil = "ok\u202e\u2066 evil\u0007\u{e0041}";
+		const line = {
+			...LINE,
+			state: "failed" as const,
+			why: "couldNot" as const,
+			detail: evil,
+			rules: [`AGENTS.md${evil}`],
+		};
+		const said = report.findings.map((each) => ({ ...each, what: evil, file: `f${evil}`, shown: evil }));
+		const dirty: Review = {
+			...report,
+			summary: evil,
+			unverified: evil,
+			findings: said,
+			checks: [{ command: evil, result: "passed", note: evil }],
+			earlier: [{ finding: "R1.1" as never, now: "open", shown: evil, touched: "yes" }],
+		};
+		const { p } = await open({ about: [line], role: null, report: dirty });
+		await waitFor(() => assert.equal(all("[data-worktrees-report]").length, 1));
+		await p.loaded();
+		await p.user.click(button("[data-worktrees-report]"));
+		await waitFor(() => assert.equal(all("[data-worktrees-report-text]").length, 1));
+		const shown = document.body.textContent!;
+		assert.ok(shown.split("ok evil").length > 8, "each of them is there");
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: that none is left is what is tested.
+		assert.doesNotMatch(shown, /[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/u);
+	});
+
+	it("has its checkout removed also when it isn't known whether one was made", async () => {
+		await open({ asked: [{ ...LINE, state: "failed", why: "cutOff", session: "", checkout: "notKnown" }] });
+		await waitFor(() => assert.equal(all("[data-worktrees-discard]").length, 1));
+	});
+
 	it("without a verdict says why", async () => {
 		await open({ asked: [{ ...LINE, state: "void", why: "checkoutChanged", detail: "changed: readme" }] });
 		await waitFor(() =>

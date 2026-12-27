@@ -77,9 +77,9 @@ exec "$real" "$@"
 	assert.deepEqual(
 		KEYS.map((key) => [key, first[key]!.state, first[key]!.checkout, first[key]!.session !== ""]),
 		[
-			["row", "making", "none", false],
-			// Git made it, and Pi did not hear of it.
-			["checkout", "making", "none", false],
+			// Git is at it: until Pi hears how that ended, it may be there.
+			["row", "making", "notKnown", false],
+			["checkout", "making", "notKnown", false],
 			["session", "making", "there", true],
 			["sent", "reviewing", "there", true],
 			["unnoted", "making", "there", true],
@@ -157,6 +157,17 @@ exec "$real" "$@"
 			const [cutOff, again, ...more] = await lines(key);
 			assert.deepEqual([cutOff!.state, cutOff!.why, cutOff!.session, more.length], ["failed", "cutOff", "", 0], key);
 			assert.notEqual(again!.path, cutOff!.path, "nothing goes where something may be left");
+			// What git made and nobody knew of can be removed; where it made nothing that is found out.
+			assert.equal(existsSync(cutOff!.path), key === "checkout");
+			const { review: left } = cutOff!;
+			const owner = await next.client(r.w.owner, context);
+			const removed = await owner.root(
+				async (ctx) =>
+					(await ctx.get(SessionReviews, { session: all[key].h.session })).discard({ review: left }, ctx),
+				context,
+			);
+			assert.deepEqual([removed.kind, existsSync(cutOff!.path)], ["removed", false], key);
+			assert.equal((await lines(key))[0]!.checkout, "removed");
 		}
 		for (const key of ["session", "sent", "verdict"] as const) {
 			assert.equal((await ask(key)).kind, "approved", key);

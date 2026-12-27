@@ -374,7 +374,7 @@ async function make(
 }
 
 /** `path` with the real path of the folder it is in. */
-async function realPlaceOf(env: ExecutionEnv, path: string, context: Context): Promise<string> {
+export async function realPlaceOf(env: ExecutionEnv, path: string, context: Context): Promise<string> {
 	const real = await env.canonicalPath(parentOf(path), context);
 	if (!real.ok && real.error.code === "unknown") throw new MachineLost(real.error.message);
 	return real.ok ? joinPath(real.value, baseName(path)) : path;

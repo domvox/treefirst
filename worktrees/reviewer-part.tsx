@@ -3,7 +3,8 @@
 // stands. "Approved" is only what the server said, having held the commit to the worktree as it is, and it says when. In
 // any session with reviews of its own, a worker's or a reviewer's too: each review, its report when asked for, and its
 // checkout, to remove. A past verdict is named with its commit and never drawn as the state of the work now. Whatever a
-// reviewer wrote is a model's text: it is shown as text, and said to be its words.
+// reviewer wrote is a model's text: it is shown as text, without what nobody sees or what turns it round, and said to be
+// its words.
 
 import { Button } from "@earendil-works/elanor-react";
 import type { Context, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -25,6 +26,7 @@ import {
 import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useEffect, useEffectEvent, useState } from "react";
 import { messages } from "./messages.ts";
+import { clean } from "./review-task.ts";
 import {
 	type DiscardAnswer,
 	type OwnerReason,
@@ -471,13 +473,13 @@ function RunRow({
 					<span className={styles.lines}>
 						<span>{t("runLine", key, round, model.model)}</span>
 						{why === "none" ? null : <span>{t(`why_${why}`)}</span>}
-						{why === "none" || detail === "" ? null : <span className={styles.path}>{detail}</span>}
+						{why === "none" || detail === "" ? null : <span className={styles.path}>{clean(detail)}</span>}
 						{run.rules.length === 0 ? null : (
 							<span className={styles.care} data-worktrees-review-rules="">
 								<span aria-hidden className={styles.icon}>
 									<WarningIcon />
 								</span>
-								<span>{t("reportRules", run.rules.join(", "))}</span>
+								<span>{t("reportRules", clean(run.rules.join(", ")))}</span>
 							</span>
 						)}
 						{session === "" ? null : (
@@ -494,7 +496,7 @@ function RunRow({
 								{said}
 							</output>
 						)}
-						{may && endedAt !== null && checkout === "there" ? (
+						{may && endedAt !== null && (checkout === "there" || checkout === "notKnown") ? (
 							<span className={styles.actions}>
 								<Button
 									aria-label={t("reportOf", t("discardAct"), `${key} ${title}`)}
@@ -541,31 +543,33 @@ function Report({ review }: { readonly review: Review }) {
 			<span>{t("reportWords")}</span>
 			{summary === "" ? null : (
 				<span className={styles.planBody}>
-					{t("reportSummary")}: {summary}
+					{t("reportSummary")}: {clean(summary)}
 				</span>
 			)}
 			{unverified === "" ? null : (
 				<span className={styles.planBody}>
-					{t("reportUnverified")}: {unverified}
+					{t("reportUnverified")}: {clean(unverified)}
 				</span>
 			)}
 			{findings.length === 0 ? null : <span>{t("reportFindings")}</span>}
 			{findings.map(({ finding, kind, file, line, what, consequence, shown }) => (
 				<span className={styles.planBody} data-worktrees-finding={kind} key={finding}>
-					{`${finding} ${t(KINDS[kind])}${file === "" ? "" : ` ${file}:${line}`}\n${what}\n${consequence}\n${shown}`}
+					{clean(
+						`${finding} ${t(KINDS[kind])}${file === "" ? "" : ` ${file}:${line}`}\n${what}\n${consequence}\n${shown}`,
+					)}
 				</span>
 			))}
 			{earlier.length === 0 ? null : <span>{t("reportEarlier")}</span>}
 			{earlier.map(({ finding, now, shown, touched }) => (
 				<span className={styles.planBody} data-worktrees-earlier={now} key={finding}>
-					{`${finding} ${t(EARLIER[now])}${now === "fixed" && touched === "no" ? ` (${t("earlierUntouched")})` : ""}\n${shown}`}
+					{`${finding} ${t(EARLIER[now])}${now === "fixed" && touched === "no" ? ` (${t("earlierUntouched")})` : ""}\n${clean(shown)}`}
 				</span>
 			))}
 			{checks.length === 0 ? null : <span>{t("reportChecks")}</span>}
 			{checks.map(({ command, result, note }, at) => (
 				// biome-ignore lint/suspicious/noArrayIndexKey: two may be the same, and none keeps anything.
 				<span className={styles.planBody} key={at}>
-					{`${t(CHECKS[result])}: ${command}${note === "" ? "" : `\n${note}`}`}
+					{clean(`${t(CHECKS[result])}: ${command}${note === "" ? "" : `\n${note}`}`)}
 				</span>
 			))}
 		</span>

@@ -222,7 +222,7 @@ describe("a review", () => {
 		await r.setReviewer(h);
 		assert.equal(await kind(r.ask(h, "gap")), "approved");
 		assert.equal((await r.lines(h))[0]!.taskWhole, false);
-		assert.equal((await stored(h)).task.length, 1, "nothing was noted while it was off");
+		assert.equal(JSON.stringify((await stored(h)).task).includes("Go on."), false, "nor is what it said kept");
 	});
 });
 

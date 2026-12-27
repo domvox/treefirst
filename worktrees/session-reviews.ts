@@ -55,12 +55,14 @@ import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/ses
 import type { Jobs } from "./jobs.ts";
 import { type Reaching, reachedFor } from "./machine.ts";
 import { messages } from "./messages.ts";
-import { worktreesFolderOf } from "./names.ts";
+import { parentOf } from "./names.ts";
 import { mayMakeIn, sessionNow } from "./places.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import {
 	type Checkout,
 	changedBetween,
+	folderFor,
+	foundAt,
 	fullLook,
 	instructionsAbove,
 	instructs,
@@ -73,7 +75,17 @@ import {
 } from "./review-checkout.ts";
 import { endReviews, stopReviewer } from "./review-end.ts";
 import { judged, knownOf, markOf, next, type Ruled, type Run } from "./review-rules.ts";
-import { type Asked, assignment, fitting, forWorker, isAsked, question, REMINDER, STOP } from "./review-task.ts";
+import {
+	type Asked,
+	assignment,
+	fitting,
+	forWorker,
+	isAsked,
+	question,
+	REMINDER,
+	ruledBy,
+	STOP,
+} from "./review-task.ts";
 import {
 	type AskAnswer,
 	type DiscardAnswer,
@@ -131,6 +143,9 @@ const ENTRIES = 100;
 
 /** How long a list of models may take to come. */
 const MODELS_MS = 30_000;
+
+/** The lock of a reviewer being turned on or off in the store. */
+const writing = (session: SessionId) => `reviewer written\n${session}`;
 
 /** What the calls work with. */
 type Reviewing = Work & { readonly reviews: Reference<typeof ReviewsStore> };
@@ -233,10 +248,11 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 						return awaitWithContext(giving, ctx);
 					}
 					offs.set(session, (offs.get(session) ?? 0) + 1);
-					await awaitWithContext(
+					// Behind one being written at this moment, which else would come after it.
+					const off = jobs.lock(writing(session), () =>
 						toItsEnd((own, root) => endReviews(own.host, session, undefined, root)),
-						ctx,
 					);
+					await awaitWithContext(off, ctx);
 					// Behind what is being sent at this moment: nothing goes out once this answered.
 					await awaitWithContext(
 						jobs.lock(sends(session), async () => undefined),
@@ -340,14 +356,15 @@ async function turnOn(
 		model,
 		runs,
 	};
-	if (overtaken() || (await store.role({ session }, root))?.grant !== role.grant) return refused("overtaken");
-	await reviews.turnOn(setting, root);
-	// Turned off, or the role gone, while that was written: it stays off.
-	if (overtaken() || (await store.role({ session }, root))?.grant !== role.grant) {
+	return work.jobs.lock(writing(session), async () => {
+		if (overtaken() || (await store.role({ session }, root))?.grant !== role.grant) return refused("overtaken");
+		// Those under way of another person are in that person's name: they end as if that one had turned it off.
+		for (const { line } of await reviews.turnOn(setting, root)) stopReviewer(work.host, line.session);
+		if ((await store.role({ session }, root))?.grant === role.grant) return { kind: "on", setting };
+		// The role went while that was written: it stays off.
 		await endReviews(work.host, session, undefined, root);
 		return refused("overtaken");
-	}
-	return { kind: "on", setting };
+	});
 }
 
 /** Whether person `person` may still do all a reviewer in their name needs, beside what the role itself stands on. */
@@ -375,29 +392,42 @@ const goingWith =
 		return (await settingOf(granted.role, root))?.setting === setting ? undefined : no(OFF);
 	};
 
-/** What the worker was asked, as far as it is known; `digest` stands for all of it. */
-type Task = { readonly text: string | undefined; readonly messages: readonly string[]; readonly whole: boolean };
+/** What the worker was asked, as far as it is known. `digest` stands for all of it, for what is missing too. */
+type Task = {
+	readonly text: string | undefined;
+	readonly messages: readonly string[];
+	readonly whole: boolean;
+	readonly digest: string;
+};
 
-const digestOf = (row: WorkerRow, { messages: later }: Task) =>
-	createHash("sha256")
-		.update(JSON.stringify([row.digest, ...later]))
-		.digest("hex");
-
-/** What worker `row` was asked, as it was noted while a reviewer was on; `setting`: the one that is on now, if any. */
-async function taskOf(work: Reviewing, row: WorkerRow, setting: SettingId | undefined, root: Root): Promise<Task> {
+/**
+ * What worker `row` was asked, as it was noted. Whatever makes it another task makes it another digest, and so ends an
+ * approval: one more message, whether what it said is known or not, and that something is missing at all.
+ */
+async function taskOf(work: Reviewing, row: WorkerRow, root: Root): Promise<Task> {
 	const parts = await work.reviews.task({ worker: row.worker }, root);
 	const task = parts.find(({ call }) => call === "");
-	// While it was off, or on as another, messages went unnoted.
-	const whole = task?.whole === true && parts.every((part) => part.setting === setting);
-	return { text: task?.text, messages: parts.filter(({ call }) => call !== "").map(({ text }) => text), whole };
+	const later = parts.filter(({ call }) => call !== "");
+	const whole = task?.whole === true && later.every(({ known }) => known);
+	const all = [row.digest, whole, ...later.map(({ known, text, call }) => (known ? { text } : { unknown: call }))];
+	return {
+		text: task?.text,
+		messages: later.filter(({ known }) => known).map(({ text }) => text),
+		whole,
+		digest: createHash("sha256").update(JSON.stringify(all)).digest("hex"),
+	};
 }
 
 const runOf = ({ line }: ReviewRow): Run => line;
 const roundsOf = (rows: readonly ReviewRow[]) =>
 	rows.map(({ line, report }) => ({ ...report, commit: line.commit, state: line.state }));
 
-/** What the owner ruled, of the questions asked about a worker. */
-const ruledBy = (asked: readonly AskedRow[]): readonly Ruled[] =>
+/** The questions of turning on `setting`: what was asked for another says nothing, and spends nothing, of this one. */
+const askedFor = (asked: readonly AskedRow[], setting: SettingId | undefined) =>
+	asked.filter((each) => each.setting === setting);
+
+/** What the owner ruled, of the questions `asked` about a worker. */
+const rulings = (asked: readonly AskedRow[]): readonly Ruled[] =>
 	asked.flatMap(({ after, reason, say }) => (say === "goOn" || say === "stop" ? [{ after, reason, say }] : []));
 
 /** What `ask` comes to now for the worker of task `key` (see the file's head): one step further at most. */
@@ -422,19 +452,19 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 		if (isLive(now.line)) return { kind: "reviewing", review: now.line };
 		rows = await reviews.runs({ worker }, root);
 	}
-	const asked = await settled(work, worker, root);
+	const asked = askedFor(await settled(work, worker, root), setting.setting);
 	const at = await standsAt(work, granted, row, root);
 	if (at.kind === "no") return no(`the worker of ${key} can't be reviewed now: ${at.why}`);
-	const task = await taskOf(work, row, setting.setting, root);
+	const task = await taskOf(work, row, root);
 	const newest = rows.findLast(({ line }) => line.state === "changes");
 	const facts = {
 		commit: at.commit,
 		tree: at.tree,
 		base: at.base,
-		task: digestOf(row, task),
+		task: task.digest,
 		ended: newest === undefined || newest.sentAt === 0 || (await endedSince(work, row, newest.sentAt, root)),
 	};
-	const then = next(rows.map(runOf), ruledBy(asked), facts);
+	const then = next(rows.map(runOf), rulings(asked), facts);
 	switch (then.kind) {
 		case "running":
 			return { kind: "reviewing", review: rows.at(-1)!.line };
@@ -499,13 +529,18 @@ function answersOf(work: Work, session: string, root: Root) {
 
 /**
  * Whether worker `row` ended a run after `sentAt`, when it was sent the findings. An answer to them says so; one to
- * something else may be of a run that was under way then, so that it still does nothing is asked twice.
+ * something else may be of a run that was under way then, so that it still does nothing is asked twice. A run that failed,
+ * or was stopped, leaves no answer: a worker that does nothing and said nothing for a while is done with them, too.
  */
 async function endedSince(work: Work, row: WorkerRow, sentAt: number, root: Root): Promise<boolean> {
 	for (let look = 0; ; look++) {
 		const { state, answers } = await answersOf(work, row.session, root);
 		const since = answers.filter((each) => each.at >= sentAt);
-		if (state === "working" || since.length === 0) return false;
+		if (state === "working") return false;
+		if (since.length === 0) {
+			const [facts] = await work.reaching.things.factsOf({ rows: [row.session as string as WorkspaceId] }, root);
+			if (facts?.attention !== "failed" && epochNow() - sentAt < QUIET_MS) return false;
+		}
 		const ours = since.some(({ author }) => author?.kind === "plugin" && author.plugin === worktreesPlugin.name);
 		if (ours || look > 0) return true;
 		await pause(POLL_MS, root);
@@ -538,20 +573,22 @@ async function sendFindings(
 		touched: "notKnown" as const,
 	}));
 	const text = forWorker({ round: line.round, commit: line.commit, open, again: line.sent > 0 });
-	// Before it is sent: an answer to it comes later, however fast.
-	const at = epochNow();
+	const { review } = line;
+	// Before it is sent, as an answer comes later, however fast; and the first time, however often it takes: the worker may
+	// have got it then, and be done with it.
+	await work.reviews.sending({ review, at: epochNow() }, root);
 	const input = { text, requestId: `findings:${line.review}:${line.sent}`, unsure: UNSURE, author: AUTHOR };
 	const sent = await deliver(work, granted, row, input, going, signal, root);
-	if (sent.kind === "refused")
-		return sent.why.endsWith(UNSURE) ? { kind: "changes", review: line, sure: false } : sent;
-	await work.reviews.sent({ review: line.review, at }, root);
+	if (sent.kind === "refused" && sent.why.endsWith(UNSURE)) return { kind: "changes", review: line, sure: false };
+	await work.reviews.sent({ review, arrived: sent.kind === "sent" }, root);
+	if (sent.kind === "refused") return sent;
 	return { kind: "changes", review: { ...line, sent: line.sent + 1 }, sure: true };
 }
 
 /** What became of each open question about `worker`, written down; all of them, oldest first. */
 async function settled(work: Reviewing, worker: WorkerId, root: Root): Promise<readonly AskedRow[]> {
 	const { reviews } = work;
-	for (const { request, say } of await reviews.rulings({ worker }, root)) {
+	for (const { request, say, reason, asked } of await reviews.rulings({ worker }, root)) {
 		if (say !== "open") continue;
 		const held = await root.get(RequestOutcomeOf, { request: request as never });
 		const outcome = held.outcome.value;
@@ -561,7 +598,8 @@ async function settled(work: Reviewing, worker: WorkerId, root: Root): Promise<r
 			reviews.rule({ request, say: how, person, at: epochNow() }, root);
 		if (outcome.kind === "resolved") {
 			const { text } = outcome.result as { readonly text?: unknown };
-			await rule(text === STOP ? "stop" : "goOn", outcome.answers[0]?.person ?? "");
+			const by = outcome.answers[0]?.person ?? "";
+			await rule(by === asked ? ruledBy(reason, text) : "stop", by);
 		} else if (outcome.kind === "declined") await rule("stop", outcome.by);
 		// Ran out, or gone with its place: nobody said anything, so it is asked anew.
 		else await rule("none");
@@ -617,12 +655,13 @@ async function askOwner(
 				input: { question: words.question, choices: [words.goOn, STOP] },
 				why: "Worktrees: Reviewer",
 				by: { kind: "plugin", plugin: worktreesPlugin.name } as never,
-				key: `${worktreesPlugin.name} ${review} ${reason} ${same.length}`,
+				key: `${worktreesPlugin.name} ${review} ${reason} ${setting.setting} ${same.length}`,
 				to: [setting.person],
 			},
 			root,
 		);
-		const about = { worker: row.worker, after: review, reason, number: same.length };
+		const of = { setting: setting.setting, asked: setting.person };
+		const about = { worker: row.worker, ...of, after: review, reason, number: same.length };
 		await work.reviews.ask({ request: raised.request, ...about, say: "open", person: "", at: epochNow() }, root);
 		return waits(true);
 	} catch (error) {
@@ -694,8 +733,10 @@ async function startRun(
 		);
 	const { commit, tree, base } = at;
 	let rules: readonly string[];
+	let folder: string;
 	try {
 		const env = await reached(work, role.machine, root);
+		folder = await folderFor(env, role.repository, root);
 		const above = await instructionsAbove(env, role.repository, root);
 		if (above !== undefined) return no(instructing(above));
 		const changed = await changedBetween(env, row.path, base, commit, root);
@@ -718,12 +759,12 @@ async function startRun(
 			project: role.project,
 			machine: role.machine,
 			repository: role.repository,
-			folder: worktreesFolderOf(role.repository),
+			folder,
 			subject: {
 				commit,
 				tree,
 				base,
-				task: digestOf(row, task),
+				task: task.digest,
 				taskWhole: task.whole && fitting(task.messages).whole,
 				previous: judgedBefore?.line.commit ?? "",
 				rules: [...rules],
@@ -781,6 +822,8 @@ async function carriedOn(
 			const env = await reached(work, role.machine, root);
 			const made = await jobs.lock(`repository\n${repository}`, () =>
 				jobs.lock(`path\n${path}`, async () => {
+					// Pi may stop while git makes it: until that is known, it may be there.
+					await reviews.made({ review, checkout: "notKnown" }, root);
 					const answer = await makeCheckout(env, line, root);
 					const checkout = answer.kind === "made" ? "there" : answer.left ? "notKnown" : "none";
 					await reviews.made({ review, checkout }, root);
@@ -795,7 +838,7 @@ async function carriedOn(
 		}
 		const stopped = await allowed(root);
 		if (stopped !== undefined) return over("turnedOff", stopped.why);
-		const location = { machine: role.machine, folder: worktreesFolderOf(repository) } as Location;
+		const location = { machine: role.machine, folder: parentOf(path) } as Location;
 		try {
 			const { workspace } = await makeWorkspace(
 				work.reaching.things,
@@ -846,7 +889,7 @@ async function assigned(
 	const { review } = line;
 	let text: string;
 	try {
-		text = await assignmentOf(work, { row, rows, run, setting }, root);
+		text = await assignmentOf(work, { row, rows, run }, root);
 	} catch (error) {
 		return { why: "machineLost", detail: wordsOf(error) };
 	}
@@ -895,14 +938,14 @@ async function assigned(
 /** The assignment of run `run`, from what is stored and what git has. */
 async function assignmentOf(
 	work: Reviewing,
-	{ row, rows, run, setting }: Pick<Carrying, "row" | "rows" | "run" | "setting">,
+	{ row, rows, run }: Pick<Carrying, "row" | "rows" | "run">,
 	root: Root,
 ): Promise<string> {
 	const { path, commit, base, previous, taskWhole, rules } = run.line;
 	const env = await reached(work, run.machine, root);
 	const projectRules = await rulesAt(env, path, base, root);
 	if (projectRules !== null && "kind" in projectRules) throw new Error(projectRules.why);
-	const task = await taskOf(work, row, setting.setting, root);
+	const task = await taskOf(work, row, root);
 	const before = rows.filter(({ line }) => line.review !== run.line.review);
 	const earlier = [];
 	for (const { finding, commit: foundIn, open } of knownOf(roundsOf(before))) {
@@ -1042,15 +1085,16 @@ async function marks(work: Reviewing, caller: ReturnType<typeof callerOfPrincipa
 	const found: ReviewMark[] = [];
 	for (const row of workers) {
 		const rows = await reviews.runs({ worker: row.worker }, root);
-		const asked = await settled(work, row.worker, root);
 		const last = rows.at(-1);
+		// Off, how it stood under the last one is still how it stands.
+		const asked = askedFor(await settled(work, row.worker, root), setting?.setting ?? last?.line.setting);
 		let now: Parameters<typeof markOf>[3];
 		if (last?.line.state === "approved")
 			try {
 				const env = await reachedFor(reaching, session, row.machine as MachineId, caller, root);
 				const own = (await isOurs(work, row, root)) ? await ownOf(work, row, root) : undefined;
 				const at = own === undefined ? undefined : await workOf(env, own, root);
-				const task = digestOf(row, await taskOf(work, row, setting?.setting, root));
+				const { digest: task } = await taskOf(work, row, root);
 				if (at?.kind === "work")
 					now = { commit: at.commit, base: at.base, task, clean: at.uncommitted === 0 && at.underWay === "" };
 			} catch {
@@ -1060,7 +1104,7 @@ async function marks(work: Reviewing, caller: ReturnType<typeof callerOfPrincipa
 		const open = asked.findLast(({ say, after }) => say === "open" && after === last?.line.review);
 		const waits = open?.reason ?? (usedUp ? "runs" : undefined);
 		const lines = rows.map(({ line }) => line);
-		found.push({ worker: row.worker, session: row.session, ...markOf(lines, ruledBy(asked), waits, now) });
+		found.push({ worker: row.worker, session: row.session, ...markOf(lines, rulings(asked), waits, now) });
 	}
 	return found;
 }
@@ -1076,15 +1120,19 @@ async function discard(work: Reviewing, run: ReviewRow, person: PersonId, root: 
 			const now = (await reviews.one({ review }, root))?.line;
 			if (now === undefined || isLive(now)) return kept("its review is under way");
 			if (now.checkout === "removed") return { kind: "removed" };
-			if (now.checkout === "notKnown")
-				return {
-					kind: "unclear",
-					detail: "how an earlier removal or its making ended is not known: look at it by hand",
-				};
-			if (now.checkout !== "there") return kept("it was never made");
+			if (now.checkout === "none") return kept("it was never made");
 			if ((await sessionNow(session, root)) !== undefined && (await isWorking(host, session as SessionId, root)))
 				return kept("its reviewer is at work");
 			const env = await reachedFor(reaching, at, run.machine as MachineId, { kind: "person", person }, root);
+			if (now.checkout === "notKnown") {
+				const found = await foundAt(env, of, root).catch(() => "unclear" as const);
+				if (found === "unclear")
+					return { kind: "unclear", detail: "how its making or an earlier removal ended is not known" };
+				if (found === "gone") {
+					await reviews.made({ review, checkout: "removed" }, root);
+					return { kind: "removed" };
+				}
+			}
 			const answer = await removeCheckout(
 				env,
 				of,

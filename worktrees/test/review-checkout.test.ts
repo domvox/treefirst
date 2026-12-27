@@ -251,6 +251,23 @@ describe("a finding's place", () => {
 		])
 			assert.match((await why(file, 1))!, /neither in the commit nor in its base/, JSON.stringify(file));
 	});
+
+	it("is not taken for there while git can't read the file: no failure passes for an empty one", async () => {
+		const other = join(at.dir, "partial");
+		git(at.dir, "clone", "--quiet", at.origin, other);
+		await writeFile(join(other, "only"), "one\ntwo\n");
+		git(other, "add", "only");
+		git(other, "commit", "--quiet", "-m", "Only here");
+		const [commit, blob] = [git(other, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD:only")];
+		const of = { review: "p" as ReviewId, repository: other, path: other, commit };
+		const why = () => placed(env, of, commit, { file: "only", line: 1 }, context);
+		assert.equal(await why(), undefined);
+		// As in a clone that lacks the object: named by the commit, and not there.
+		const object = join(other, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+		await chmod(object, 0o644);
+		await rm(object);
+		assert.match((await why())!, /can't be read: call again/);
+	});
 });
 
 describe("what is read for a review", () => {

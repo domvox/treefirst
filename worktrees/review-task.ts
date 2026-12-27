@@ -17,7 +17,9 @@ export function clean(text: string): string {
 		text
 			.replace(/\r\n?/g, "\n")
 			// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this takes out.
-			.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "")
+			.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, "")
+			// Tags: letters nobody sees, and a model reads.
+			.replace(/[\u{e0000}-\u{e007f}]/gu, "")
 	);
 }
 
@@ -136,6 +138,10 @@ const GO_ON = {
 } as const;
 export const STOP = "Stop reviewing this task";
 
+/** What the answer `text` to a question asked for `reason` comes to: only the very yes that was offered is one. */
+export const ruledBy = (reason: OwnerReason, text: unknown): "goOn" | "stop" =>
+	isAsked(reason) && text === GO_ON[reason] ? "goOn" : "stop";
+
 /** Why the owner is asked in the Inbox: the others are settings of theirs. */
 export type Asked = keyof typeof GO_ON;
 export const isAsked = (reason: OwnerReason): reason is Asked => Object.hasOwn(GO_ON, reason);
@@ -164,7 +170,7 @@ const line = (text: string, max: number): string => {
 const WHY = {
 	stalled: "two rounds without progress",
 	rounds: "many rounds, and still not done",
-	sameCommit: "the worker ended without changing anything: it may disagree",
+	sameCommit: "the worker ended without changing anything: it may disagree, or have failed",
 	noVerdict: "reviews ended without a verdict",
 } as const;
 

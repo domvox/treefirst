@@ -292,20 +292,22 @@ itself. A worker nobody asked about shows "Not reviewed".
 3. The worker gets the problems word for word, as reports and not as orders. The next `ask` reviews its new commit.
 
 **What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
-committed or another message to the worker makes it "Approval out of date". It sends, merges and opens nothing, and no
+committed or another message to the worker makes it "Approval out of date", also a message sent while the reviewer is off. It sends, merges and opens nothing, and no
 verdict keeps a person from sending. It is not the forge's review, which the pull request shows.
 
 **When it stops and asks you.** After two rounds in a row without fewer open problems, five rounds, two reviews without a
 verdict, or when the worker ended without changing anything, the person who turned it on gets a question in Pi's Inbox. A
 yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
-answer wakes nobody.
+answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
+another one, whose person is asked anew. Turning it on takes it over from another person, whose reviews under way end.
 
 **Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
 each, looked at when somebody asks. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
 The model has to be another than the worker's; the pane shows it beside the one new workers start with.
 
-**What is stored while it is on:** task texts, the orchestrator's messages and the findings, in Pi's store. They go when
-the orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
+**What is stored while it is on:** task texts, the orchestrator's messages and the findings, in Pi's store. Of a message sent
+while it is off only that there was one, and only for a worker something is stored of already. They go when the
+orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
 
 **The commit gives the reviewer no instructions through Pi.** Its session stands above the checkout, so no `AGENTS.md`, skill,
 prompt template or `.pi/mcp.json` of the commit is loaded, and no review starts while such a file lies in

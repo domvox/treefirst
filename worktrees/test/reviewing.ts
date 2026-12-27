@@ -187,12 +187,12 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 			return (await held.actionablePage({ limit: 100 }, ctx)).rows;
 		}, who);
 	/** Answers question `request` with `text`, or declines it. */
-	const reply = (request: string, text: string | null) =>
+	const reply = (request: string, text: string | null, who?: PagePerson) =>
 		w.as(async (ctx) => {
 			const held = await ctx.get(Request, { request: request as never });
 			const can = held as unknown as Record<"answer" | "decline", (args: unknown, ctx: unknown) => Promise<unknown>>;
 			await (text === null ? can.decline({}, ctx) : can.answer({ answer: { text } }, ctx));
-		});
+		}, who);
 	const reviewSessions = async (h: TestHarness) => (await lines(h)).map(({ session }) => session);
 	const trees = (repository = w.at.shop) => git(repository, "worktree", "list").split("\n").length;
 	let waits = 0;
