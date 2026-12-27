@@ -48,11 +48,14 @@ export async function desk(count = 1, shared = false) {
 	const forge = {
 		pulls: rows.map(({ branch }, i) => pullOf(i + 1, branch, heads[i]!, { user: { login: "ann" } })),
 		checks: ["success"],
+		/** A repository that has none. */
+		unknown: "",
 		reviews: (number: number): unknown[] => [
 			{ state: "APPROVED", commit_id: forge.pulls[number - 1]!.head.sha, user: { login: "bo" } },
 		],
 	};
 	const answered = (args: string): unknown => {
+		if (forge.unknown !== "" && args.includes(`repos/${forge.unknown}`)) return [];
 		const path = args.split(" ").at(-1)!.replace("repos/acme/shop", "").replace(/\?.*$/, "");
 		const [, number = "", reviews] = /^\/pulls\/(\d+)(\/reviews)?$/.exec(path) ?? [];
 		if (path === "/pulls") return forge.pulls.filter(({ head }) => args.includes(`head=acme:${head.ref} `));
@@ -85,6 +88,8 @@ export async function desk(count = 1, shared = false) {
 		opening: null as Opening | null,
 		/** Where its git says origin is: each worktree's own, or the one of all. */
 		origins: [] as string[],
+		/** Called when something is known that was not. */
+		told: () => {},
 		/** Called before each command; what it answers (`Ended`) is how that ends, without having run. */
 		before: (_command: Command, _stop: AbortSignal | undefined): unknown => undefined,
 	};
@@ -121,7 +126,7 @@ export async function desk(count = 1, shared = false) {
 		openingOf: async () => its.opening,
 		openings: () => ({ of: async () => its.opening }),
 		busy: (key) => its.busy(key),
-		told: () => {},
+		told: () => its.told(),
 		failed: (error) => errors.push(error),
 		now: () => its.now as EpochMs,
 	});
@@ -149,6 +154,7 @@ export async function desk(count = 1, shared = false) {
 					may: true,
 					git: said.git,
 					forge: said.forge,
+					parted: said.parted,
 					settled: said.settled,
 					draft: its.drafts[i]!,
 					asks: [],
