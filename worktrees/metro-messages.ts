@@ -107,6 +107,7 @@ export const metroEn = {
 	metroMarkOld: "Out of date",
 	metroMarkUnknown: "Not known",
 	metroMarkReading: "Being read",
+	metroMarkNotRead: "Not read",
 	metroKey: "What the marks mean",
 	metroLine: (letter: string, name: string) => `Line ${letter}, ${name}`,
 	// Two lines that change the same files.
@@ -259,6 +260,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroMarkOld: "Veraltet",
 	metroMarkUnknown: "Unbekannt",
 	metroMarkReading: "Wird gelesen",
+	metroMarkNotRead: "Nicht gelesen",
 	metroKey: "Bedeutung der Zeichen",
 	metroLine: (letter, name) => `Linie ${letter}, ${name}`,
 	metroShared: (count) => de(count, "gemeinsame Datei", "gemeinsame Dateien"),
@@ -410,6 +412,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroMarkOld: "Nieaktualne",
 	metroMarkUnknown: "Nie wiadomo",
 	metroMarkReading: "Czytam",
+	metroMarkNotRead: "Bez odczytu",
 	metroKey: "Co znaczą znaki",
 	metroLine: (letter, name) => `Linia ${letter}, ${name}`,
 	metroShared: (count) => pl(count, "wspólny plik", "wspólne pliki", "wspólnych plików"),

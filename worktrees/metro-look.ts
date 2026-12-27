@@ -96,6 +96,18 @@ export function underOf(line: Line, at: StationName): Under {
 /** Whether something is there at `at`, so a branch can leave from it. */
 const reached = (line: Line, at: StationName) => !["notYet", "reading", "unknown"].includes(line.stations[at].kind);
 
+/**
+ * How a station is drawn and named in the end: as `underOf` has it, but `notRead` where the pull request is merged or
+ * closed. Checks and reviews are read of an open one only, so of another "not yet" would say more than is known.
+ */
+export type Drawn = Under | "notRead";
+export function drawnOf(line: Line, at: StationName): Drawn {
+	const { kind } = line.stations.pull;
+	const over = kind === "merged" || kind === "closed";
+	const read = at !== "checks" && at !== "review";
+	return over && !read && line.stations[at].kind === "notYet" ? "notRead" : underOf(line, at);
+}
+
 /** The last station before `at`, or `at`, that `line` has reached: where the branch of a wait at `at` leaves it. */
 export function leavesAt(line: Line, at: StationName): StationName {
 	for (let index = STATIONS.indexOf(at); index > 0; index--) {
@@ -116,12 +128,12 @@ export function branches(line: Line): ReadonlyMap<StationName, readonly Wait[]> 
 }
 
 /** What a person sees of a line, to tell by it what changed. */
-export type Seen = { readonly under: Readonly<Record<StationName, Under>>; readonly waits: readonly string[] };
+export type Seen = { readonly under: Readonly<Record<StationName, Drawn>>; readonly waits: readonly string[] };
 
 export function seenOf(line: Line): Seen {
-	const under = {} as Record<StationName, Under>;
+	const under = {} as Record<StationName, Drawn>;
 	for (const at of STATIONS) {
-		const now = underOf(line, at);
+		const now = drawnOf(line, at);
 		// An agent that starts or stops changes nothing of the station it stands at.
 		under[at] = now === "working" ? "done" : now;
 	}
@@ -139,7 +151,7 @@ export const waitKey = (wait: Wait) =>
 export type Moment = { readonly at: StationName; readonly kind: "wait" | "arrives" | "turns" };
 export function momentOf(before: Seen, line: Line): Moment | undefined {
 	const now = seenOf(line);
-	const known = (under: Under) => under !== "reading" && under !== "unknown";
+	const known = (under: Drawn) => under !== "reading" && under !== "unknown" && under !== "notRead";
 	// A question is told live. All else that waits is only found, not new, where its station was not known before.
 	const fresh = line.waits.find(
 		(wait) => !before.waits.includes(waitKey(wait)) && (wait.kind === "asked" || known(before.under[wait.at])),

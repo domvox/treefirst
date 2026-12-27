@@ -1,17 +1,18 @@
 /* Metro (metro-map.tsx). Its ground, text, rules and focus are Pi's own tokens, so a person's theme holds here too. Only
  * what a map needs beside them is Metro's: eight line colours, the yellow of what waits, and the red of what is to be
- * fixed, each once, with a light and a dark value (at least 4.5:1 on Pi's canvas in both, and under the letter on it).
+ * fixed, each once, with a light and a dark value (at least 4.5:1 in both on Pi's canvas and on its surface, where a
+ * line's details stand, and under the letter on it: `test/metro-page.test.tsx` computes it).
  * It follows its own width, never the window's: a narrow pane on a wide screen is narrow. Nothing here moves but one
  * small pulse per working line and a moment when a mark changed, both by `transform` and `opacity` alone. */
 
 .metro {
-	--metro-line-1: light-dark(oklch(0.561 0.212 257), oklch(0.719 0.155 254));
-	--metro-line-2: light-dark(oklch(0.545 0.135 157), oklch(0.744 0.155 159));
+	--metro-line-1: light-dark(oklch(0.556 0.212 257), oklch(0.719 0.155 254));
+	--metro-line-2: light-dark(oklch(0.533 0.135 157), oklch(0.744 0.155 159));
 	--metro-line-3: light-dark(oklch(0.56 0.213 302), oklch(0.747 0.16 303));
-	--metro-line-4: light-dark(oklch(0.544 0.112 206), oklch(0.768 0.133 201));
-	--metro-line-5: light-dark(oklch(0.578 0.204 352), oklch(0.736 0.174 351));
+	--metro-line-4: light-dark(oklch(0.532 0.112 206), oklch(0.768 0.133 201));
+	--metro-line-5: light-dark(oklch(0.577 0.204 352), oklch(0.736 0.174 351));
 	--metro-line-6: light-dark(oklch(0.494 0.068 261), oklch(0.729 0.071 261));
-	--metro-line-7: light-dark(oklch(0.575 0.167 48), oklch(0.776 0.149 59));
+	--metro-line-7: light-dark(oklch(0.566 0.167 48), oklch(0.776 0.149 59));
 	--metro-line-8: light-dark(oklch(0.514 0.141 279), oklch(0.744 0.132 277));
 	--sun: oklch(0.872 0.176 91);
 	--night: oklch(0.195 0.012 260);
@@ -815,6 +816,18 @@
 
 .quiet .node {
 	color: var(--muted);
+}
+
+/* Nobody looks here any more: a tick at the rail, no stop still ahead. */
+.node[data-sign="notRead"],
+.key .node[data-sign="notRead"],
+.fact .node[data-sign="notRead"] {
+	inline-size: 0.1875rem;
+	block-size: 0.75rem;
+	border: 0;
+	border-radius: 1px;
+	background: var(--hollow);
+	box-shadow: 0 0 0 0.125rem var(--surface);
 }
 
 /* Rails */
@@ -1972,6 +1985,15 @@
 
 	.row[data-next] .shared {
 		translate: 0 0.0625rem;
+	}
+
+	/* A branch that leaves downwards has its sign clear of the words under it. */
+	.row[data-join="first"]:has(.branch[data-way="down"]) {
+		--track-size: 4.375rem;
+	}
+
+	.row[data-join="first"][data-next]:has(.branch[data-way="down"]) {
+		--track-size: 5.125rem;
 	}
 
 	.row[data-join="middle"]:not([data-next]) {

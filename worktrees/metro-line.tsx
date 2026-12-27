@@ -18,7 +18,7 @@ import {
 	type StationName,
 	type Wait,
 } from "./metro-contract.ts";
-import { branches, COLORS, filesOf, letterOf, type Numbers, type Under, underOf, waitKey } from "./metro-look.ts";
+import { branches, COLORS, type Drawn, drawnOf, filesOf, letterOf, type Numbers, waitKey } from "./metro-look.ts";
 import type { Playing } from "./use-metro.ts";
 
 const useTexts = () => useMessages(messages);
@@ -43,7 +43,8 @@ export const MARK_WORDS = {
 	old: "metroMarkOld",
 	unknown: "metroMarkUnknown",
 	reading: "metroMarkReading",
-} as const satisfies Record<Mark, string>;
+	notRead: "metroMarkNotRead",
+} as const satisfies Record<Mark | "notRead", string>;
 
 const SAYS = {
 	asked: "metroSayAsked",
@@ -161,7 +162,7 @@ export function Drawing({ of, className }: { readonly of: keyof typeof DRAWN; re
 }
 
 /** The inside of a station's sign, by how it is drawn. */
-function glyphOf(under: Under, at: StationName): ReactNode {
+function glyphOf(under: Drawn, at: StationName): ReactNode {
 	switch (under) {
 		case "failed":
 			return <Drawing of="cross" />;
@@ -180,7 +181,7 @@ function glyphOf(under: Under, at: StationName): ReactNode {
 }
 
 /** A station's sign: the same on the map, in the key under it and in a line's details. */
-export function Sign({ under, at }: { readonly under: Under; readonly at: StationName }) {
+export function Sign({ under, at }: { readonly under: Drawn; readonly at: StationName }) {
 	const ticked = under === "done" && (at === "checks" || at === "review" || at === "merged");
 	return (
 		<span className={styles.node} data-sign={at === "copy" && under === "done" ? "start" : ticked ? "ticked" : under}>
@@ -242,10 +243,11 @@ export type Join = "first" | "middle" | "last" | undefined;
 
 /** The rail that leads into a station, by how the station is drawn. A station passed by without a stop breaks no rail. */
 type Rail = "whole" | "dashed" | "doubt" | "bare";
-function railTo(line: Line, index: number, under: Under): Rail {
+function railTo(line: Line, index: number, under: Drawn): Rail {
 	if (under === "going") return "dashed";
 	if (under === "old" || under === "unknown") return "doubt";
-	if (under === "notYet" || under === "reading") return index <= STATIONS.indexOf(line.here) ? "whole" : "bare";
+	if (under === "notYet" || under === "reading" || under === "notRead")
+		return index <= STATIONS.indexOf(line.here) ? "whole" : "bare";
 	return "whole";
 }
 
@@ -339,7 +341,8 @@ export function LineRow(props: LineRowProps) {
 	const from = branches(line);
 	const spoken = STATIONS.map((at) => {
 		const caption = captionOf(t, line, at);
-		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
+		const drawn = drawnOf(line, at);
+		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[drawn === "notRead" ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
 	});
 	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : t(SAYS[line.says])];
 	return (
@@ -414,7 +417,7 @@ export function LineRow(props: LineRowProps) {
 			</span>
 			<span aria-hidden="true" className={styles.route}>
 				{STATIONS.map((at, index) => {
-					const under = underOf(line, at);
+					const under = drawnOf(line, at);
 					const caption = captionOf(t, line, at);
 					const waits = from.get(at);
 					const moment = playing?.at === at ? playing : undefined;
@@ -499,9 +502,7 @@ function saidOf(t: T, line: Line, at: StationName): Said {
 		};
 	const { pull: request } = line.stations;
 	if (fact.kind === "notYet") {
-		// Checks and reviews are read of an open pull request only: of another one "not yet" would be a guess.
-		if ((at === "checks" || at === "review") && (request.kind === "merged" || request.kind === "closed"))
-			return { text: t("metroFactNotRead") };
+		if (drawnOf(line, at) === "notRead") return { text: t("metroFactNotRead") };
 		return { text: t(at === "review" && request.kind === "open" ? "metroFactNoReview" : "metroFactNotYet") };
 	}
 	const { stations, tree } = line;
@@ -682,13 +683,13 @@ export function LineDetails(props: LineDetailsProps) {
 							// The same silence is explained once.
 							const again =
 								line.stations[at].kind === "unknown" && before?.text === text && before.more === more;
-							const under = underOf(line, at);
+							const under = drawnOf(line, at);
 							const next = STATIONS[index + 1];
 							return (
 								<div
 									className={styles.fact}
 									data-metro-fact={at}
-									data-rail={next === undefined ? undefined : railTo(line, index + 1, underOf(line, next))}
+									data-rail={next === undefined ? undefined : railTo(line, index + 1, drawnOf(line, next))}
 									data-under={under}
 									key={at}
 								>

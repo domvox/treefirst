@@ -14,7 +14,7 @@ import { messages } from "../messages.ts";
 import { type Line, MARKS, type MetroMap, type MetroRead, STATIONS } from "../metro-contract.ts";
 import { metroEn, metroPl } from "../metro-messages.ts";
 import { MetroPaneView } from "../metro-pane.tsx";
-import { as, CASES, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
+import { as, CASES, LIST, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
 import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
 import { clock, hide, metro, NARROW, the, WIDE } from "./metro-world.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
@@ -81,6 +81,46 @@ for (const [width, viewport] of WIDTHS)
 				return [style.inlineSize, style.borderStyle, style.borderWidth, inner, sign.innerHTML].join(" ");
 			});
 			assert.equal(new Set(shapes).size, MARKS.length - 1, shapes.join("\n"));
+		});
+
+		it("says of a merged or closed pull request's checks that they are not read, never not yet", async () => {
+			const closed: Line = {
+				...LIST,
+				session: "s9" as SessionId,
+				stations: {
+					...LIST.stations,
+					pull: {
+						...(LIST.stations.pull as Extract<Line["stations"]["pull"], { kind: "merged" }>),
+						kind: "closed",
+					},
+					merged: { kind: "notYet" },
+				},
+				marks: { ...LIST.marks, pull: "failed", merged: "notYet" },
+				here: "pull",
+				says: "closed",
+			};
+			const { page, tell } = await metro(mapOf([LIST, closed]), { viewport });
+			await drawn(2);
+			for (const session of ["s7", "s9"]) {
+				const label = button(session).getAttribute("aria-label")!;
+				assert.match(label, /Tests: Not read\. Review: Not read\. Merged: /);
+				for (const at of ["checks", "review"])
+					assert.equal(the(`[data-at=${at}]`, lineOf(session)).dataset.under, "notRead");
+				await page.user.click(button(session));
+				const details = await waitFor(() => the(`[data-metro-details=${session}]`));
+				for (const at of ["checks", "review"])
+					assert.equal(
+						the(`[data-metro-fact=${at}] dd`, details).textContent,
+						"Not read: the PR is not open any more",
+					);
+			}
+			assert.match(button("s9").getAttribute("aria-label")!, /Merged: Not yet$/);
+			assert.match(text("[class*=key]"), /Not read/);
+			// Of an open one it is known that nothing is there yet.
+			tell(mapOf([LINES[3]!]));
+			await drawn(1);
+			assert.match(button("s4").getAttribute("aria-label")!, /Tests: Not yet\. Review: Not yet/);
+			assert.doesNotMatch(text("[class*=key]"), /Not read/);
 		});
 
 		it("names both waits above the map, with their lines, and of how many it is not known", async () => {
@@ -205,7 +245,73 @@ for (const [width, viewport] of WIDTHS)
 		});
 	});
 
+describe("Metro's colours", () => {
+	/** `colour` as the browser paints it: its share of light. */
+	const light = (colour: string) => {
+		const context = new OffscreenCanvas(1, 1).getContext("2d")!;
+		context.fillStyle = colour;
+		context.fillRect(0, 0, 1, 1);
+		const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+		assert.equal(alpha, 255, `${colour} is a colour, and hides what is under it`);
+		const share = (value: number | undefined) => {
+			const part = value! / 255;
+			return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+		};
+		return 0.2126 * share(red) + 0.7152 * share(green) + 0.0722 * share(blue);
+	};
+	const contrast = (one: string, other: string) => {
+		const [dark, bright] = [light(one), light(other)].sort((a, b) => a - b) as [number, number];
+		return (bright + 0.05) / (dark + 0.05);
+	};
+
+	for (const colorScheme of ["light", "dark"] as const)
+		it(`stand 4.5:1 or more on both grounds and under their letters (${colorScheme})`, async () => {
+			const { page } = await metro(CASES.eight, { colorScheme });
+			await drawn(8);
+			await page.user.click(button("s1"));
+			const details = await waitFor(() => the("[data-metro-details=s1]"));
+			const paints = (element: Element) => getComputedStyle(element);
+			const board = the("[class*=board]");
+			const grounds = [paints(board).backgroundColor, paints(details).backgroundColor];
+			assert.notEqual(grounds[0], grounds[1], "two grounds");
+			assert.equal(light(grounds[0]!) > 0.5, colorScheme === "light", "of the theme asked for");
+			const badges = lines().map((line) => the("[class*=badge]", line));
+			const colours = badges.map((badge) => paints(badge).backgroundColor);
+			assert.equal(new Set(colours).size, 8);
+			const failed = paints(the("[data-sign=failed]")).color;
+			const found = [
+				...badges.map((badge) => contrast(paints(badge).backgroundColor, paints(badge).color)),
+				...[...colours, failed].flatMap((colour) => grounds.map((ground) => contrast(colour, ground))),
+			];
+			assert.deepEqual(
+				found.filter((each) => each < 4.5),
+				[],
+			);
+		});
+});
+
 describe("Metro's lines that share files", () => {
+	for (const width of [320, 380, 400])
+		it(`keep every sign clear of the words between them, in German too (${width} px)`, async () => {
+			await metro(CASES.waits, { language: "de", viewport: { ...NARROW, width } });
+			await waitFor(() => assert.match(text("[data-metro-shared]"), /gemeinsame Datei/));
+			const signs = [...document.querySelectorAll("[class*=signs] > *")].map((each) => each.getBoundingClientRect());
+			assert.ok(signs.length > 5);
+			for (const label of document.querySelectorAll("[data-metro-shared]")) {
+				const range = document.createRange();
+				range.selectNodeContents(label);
+				const words = range.getBoundingClientRect();
+				const met = signs.filter(
+					(sign) =>
+						sign.left < words.right &&
+						sign.right > words.left &&
+						sign.top < words.bottom &&
+						sign.bottom > words.top,
+				);
+				assert.equal(met.length, 0, label.textContent!);
+			}
+		});
+
 	it("meet three at a time only where each shares with each", async () => {
 		const [a, b, c] = [1, 2, 3].map((n) => as(LINES[3]!, n, `Line ${n}`)) as [Line, Line, Line];
 		const { tell } = await metro(mapOf([sharing(a, [2, 3], "x"), sharing(b, [1, 3], "x"), sharing(c, [1, 2], "x")]));

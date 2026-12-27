@@ -22,7 +22,7 @@ import {
 	timeOf,
 	waitWords,
 } from "./metro-line.tsx";
-import { elsewhere, type Numbers, numbered, sharedWith, stretches, waitKey } from "./metro-look.ts";
+import { drawnOf, elsewhere, type Numbers, numbered, sharedWith, stretches, waitKey } from "./metro-look.ts";
 import { useMetro, useMoments, useStill } from "./use-metro.ts";
 
 /** How many waits the band names before it is opened: it must not push the map away. */
@@ -405,23 +405,25 @@ function Board({ read, numbers, here, open, playing, onOpen, onGo, onClose }: Bo
 					{t("metroMore", more)}
 				</p>
 			)}
-			<Key />
+			<Key lines={lines} />
 		</section>
 	);
 }
 
 const SIGNS = ["done", "working", "going", "notYet", "failed", "old", "unknown"] as const;
 
-/** What each sign means. */
-function Key() {
+/** What each sign means; the rare one of checks that are not read only where a line has it. */
+function Key({ lines }: { readonly lines: readonly Line[] }) {
 	const { t } = useMessages(messages);
+	const some = lines.some((line) => drawnOf(line, "checks") === "notRead" || drawnOf(line, "review") === "notRead");
+	const signs = some ? ([...SIGNS, "notRead"] as const) : SIGNS;
 	return (
 		<ul aria-label={t("metroKey")} className={styles.key}>
 			<li>
 				<Bang />
 				{t(MARK_WORDS.you)}
 			</li>
-			{SIGNS.map((under) => (
+			{signs.map((under) => (
 				<li data-under={under} key={under}>
 					<Sign at="commits" under={under} />
 					{t(MARK_WORDS[under])}
