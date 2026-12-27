@@ -399,11 +399,11 @@ function Board({ read, numbers, here, open, playing, onOpen, onGo, onClose }: Bo
 
 const SIGNS = ["done", "working", "going", "notYet", "failed", "old", "unknown"] as const;
 
-/** What each sign means; the rare one of checks that are not read only where a line has it. */
+/** What each sign means; the rare ones of checks that are not read, or not all of a verdict, only where a line has them. */
 function Key({ lines }: { readonly lines: readonly Line[] }) {
 	const { t } = useMessages(messages);
-	const some = lines.some((line) => drawnOf(line, "checks") === "notRead" || drawnOf(line, "review") === "notRead");
-	const signs = some ? ([...SIGNS, "notRead"] as const) : SIGNS;
+	const drawn = new Set(lines.flatMap((line) => [drawnOf(line, "checks"), drawnOf(line, "review")]));
+	const signs = [...SIGNS, ...(["partly", "notRead"] as const).filter((each) => drawn.has(each))];
 	return (
 		<ul aria-label={t("metroKey")} className={styles.key}>
 			<li>

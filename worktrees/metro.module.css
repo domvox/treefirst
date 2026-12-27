@@ -785,6 +785,14 @@
 	color: light-dark(white, var(--night));
 }
 
+/* Half of it: what passed is there, and some of it has no verdict. */
+.node[data-sign="partly"] {
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border-width: 0.1875rem;
+	background: linear-gradient(90deg, var(--route) 50%, var(--surface) 50%);
+}
+
 .node:is([data-sign="failed"], [data-sign="going"], [data-sign="unknown"], [data-sign="old"]) {
 	inline-size: var(--sign);
 	block-size: var(--sign);
@@ -1193,7 +1201,14 @@
 	font-size: 0.6875rem;
 }
 
-.key .node:is([data-sign="working"], [data-sign="failed"], [data-sign="going"], [data-sign="unknown"]) {
+.key
+	.node:is(
+		[data-sign="partly"],
+		[data-sign="working"],
+		[data-sign="failed"],
+		[data-sign="going"],
+		[data-sign="unknown"]
+	) {
 	border-width: 2px;
 }
 
@@ -1433,7 +1448,14 @@
 	font-size: 0.75rem;
 }
 
-.fact .node:is([data-sign="working"], [data-sign="failed"], [data-sign="going"], [data-sign="unknown"]) {
+.fact
+	.node:is(
+		[data-sign="partly"],
+		[data-sign="working"],
+		[data-sign="failed"],
+		[data-sign="going"],
+		[data-sign="unknown"]
+	) {
 	border-width: 2px;
 }
 

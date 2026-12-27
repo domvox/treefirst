@@ -591,7 +591,7 @@ describe("Metro of the server's own lines", () => {
 	for (const [width, viewport] of WIDTHS)
 		it(`names each other target than the default branch, and what did not run, at ${width}`, async () => {
 			const { page } = await metro(mapOf(await targets()), { viewport, language: "pl" });
-			await drawn(7);
+			await drawn(8);
 			assert.match(text("[class*=zones]"), /Cel/);
 			assert.doesNotMatch(text("[class*=zones]"), /Główna/);
 			const caption = (n: number, at: string) =>
@@ -611,19 +611,33 @@ describe("Metro of the server's own lines", () => {
 				assert.ok(box.width > 20 && box.left > review + (merged - review) / 4, `${n}: ${box.left} to ${box.right}`);
 				assert.ok(Math.abs((box.left + box.right) / 2 - merged) < 1.5, `${n} is under its station`);
 			}
-			assert.equal(caption(1, "checks")!.innerText, viewport === WIDE ? "3/3, 1 pominięty" : "3/3");
-			assert.match(button("s1").getAttribute("aria-label")!, /Testy: [^.]*, 3\/3, 1 pominięty\./);
-			assert.equal(caption(2, "checks")!.innerText, "pominięte");
+			const beside = viewport === WIDE ? ", 1 bez wyniku" : "";
+			assert.equal(caption(1, "checks")!.innerText, `3/4${beside}`);
+			assert.equal(caption(8, "checks")!.innerText, `1/2${beside}`);
+			assert.match(button("s8").getAttribute("aria-label")!, /Testy: Część bez wyniku, 1\/2, 1 bez wyniku\./);
+			assert.match(text("[class*=key]"), /Część bez wyniku/);
+			// Its sign is not the one of all that passed, and has a shape of its own, seen without colour.
+			const sign = (n: number) => the("[data-at=checks] [data-sign]", lineOf(`s${n}`));
+			assert.deepEqual(
+				[1, 8, 7].map((n) => sign(n).dataset.sign),
+				["partly", "partly", "ticked"],
+			);
+			assert.match(getComputedStyle(sign(8)).backgroundImage, /linear-gradient/);
+			assert.ok(sign(8).querySelector("svg") === null, "no tick");
+			for (const n of [1, 8]) assert.doesNotMatch(lineOf(`s${n}`).textContent!, /testy są/);
+			assert.match(lineOf("s8").textContent!, /Zgoda jest, testy 1 z 2, 1 bez wyniku/);
+			assert.equal(caption(2, "checks")!.innerText, "bez wyniku");
 			assert.ok(
 				document.querySelector("[data-metro-line=s2] [data-at=checks] [data-sign=ticked]") === null,
 				"no tick",
 			);
 			assert.match(lineOf("s7").textContent!, /Zgoda jest, PR to szkic/);
 			const waits = [...document.querySelectorAll("[data-metro-wait]")].map((each) => each.textContent!);
-			assert.match(waits[0]!, /PR #1 do release: zgoda i testy są/);
-			assert.match(waits[1]!, /PR #2: zgoda jest, wszystkie testy pominięto/);
+			assert.match(waits[0]!, /PR #1 do release: zgoda jest, testy 3 z 4, 1 pominięty lub bez wyniku/);
+			assert.match(waits[1]!, /PR #2: zgoda jest, ale wszystkie testy są pominięte lub bez wyniku/);
+			assert.match(waits[2]!, /PR #8: zgoda jest, testy 1 z 2, 1 pominięty lub bez wyniku/);
 			assert.deepEqual(overflows(), []);
-			for (const session of ["s1", "s3", "s5"]) {
+			for (const session of ["s1", "s3", "s5", "s8"]) {
 				await page.user.click(button(session));
 				await waitFor(() => the(`[data-metro-details=${session}]`));
 				assert.deepEqual(overflows(), [], session);

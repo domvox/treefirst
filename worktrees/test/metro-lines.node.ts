@@ -28,5 +28,6 @@ export async function targets(): Promise<Line[]> {
 		at(5, "Scalone z long", { pull: pullOf(5, "Scalone", HERE, { base: long, state: "merged" }) }),
 		at(6, "Scalone z main", { pull: pullOf(6, "Scalone", HERE, { state: "merged" }) }),
 		at(7, "Szkic", { pull: pullOf(7, "Szkic", HERE, { state: "draft" }), checks: PASSED, reviews: APPROVED }),
+		line(8, "Jeden pominięty", "main", { passed: 1, failed: 0, pending: 0, skipped: 1 }),
 	];
 }

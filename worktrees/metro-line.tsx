@@ -214,7 +214,7 @@ export function LineRow(props: LineRowProps) {
 	const spoken = STATIONS.map((at) => {
 		const caption = `${captionOf(t, line, at)}${besideOf(t, line, at)}`;
 		const drawn = drawnOf(line, at);
-		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[drawn === "notRead" ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
+		return `${t(STATION_NAMES[at])}: ${t(MARK_WORDS[line.marks[at] === line.under[at] ? drawn : line.marks[at]])}${caption === "" ? "" : `, ${caption}`}`;
 	});
 	const said = [line.agent === "working" ? t("metroWorks") : "", line.says === "working" ? "" : sentenceOf(t, line)];
 	return (

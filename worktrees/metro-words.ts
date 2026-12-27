@@ -4,8 +4,8 @@
 
 import type { Messages, Translator } from "@earendil-works/pi-roam/v1";
 import type { messages } from "./messages.ts";
-import type { Line, Mark, NotKnown, Stands, StationName, Wait } from "./metro-contract.ts";
-import { drawnOf } from "./metro-look.ts";
+import type { Line, NotKnown, Stands, StationName, Wait } from "./metro-contract.ts";
+import { type Drawn, drawnOf, partlyOf } from "./metro-look.ts";
 
 /** The plugin's words in the reader's language. */
 export type T = typeof messages extends Messages<infer N, infer M> ? Translator<N, M> : never;
@@ -30,7 +30,8 @@ export const MARK_WORDS = {
 	unknown: "metroMarkUnknown",
 	reading: "metroMarkReading",
 	notRead: "metroMarkNotRead",
-} as const satisfies Record<Mark | "notRead", string>;
+	partly: "metroMarkPartly",
+} as const satisfies Record<Drawn, string>;
 
 const SAYS = {
 	asked: "metroSayAsked",
@@ -99,8 +100,11 @@ export function waitWords(t: T, line: Line, wait: Wait): string {
 	switch (wait.kind) {
 		case "asked":
 			return wait.question ? wait.text : t("metroWaitAsks", wait.text);
-		case "merge":
-			return t("metroWaitMerge", wait.number, elsewhere(wait.into, line));
+		case "merge": {
+			const [partly, target] = [partlyOf(line), elsewhere(wait.into, line)];
+			if (partly === undefined) return t("metroWaitMerge", wait.number, target);
+			return t("metroWaitPartly", wait.number, target, partly.passed, partly.all, partly.skipped);
+		}
 		case "unchecked":
 			return t(
 				line.stations.checks.kind === "skipped" ? "metroWaitSkipped" : "metroWaitUnchecked",
@@ -123,11 +127,10 @@ export function waitWords(t: T, line: Line, wait: Wait): string {
 /** The most a station's caption counts up to. */
 const count = (n: number) => (n > 999 ? "999+" : `${n}`);
 
-/** What `captionOf` leaves for where there is room: how many checks did not run beside those that passed. */
-export function besideOf(t: T, { stations: { checks } }: Line, at: StationName): string {
-	return at === "checks" && checks.kind === "passed" && checks.skipped > 0
-		? `, ${t("metroFactSkipped", checks.skipped)}`
-		: "";
+/** What `captionOf` leaves for where there is room: how many checks have no verdict beside those that passed. */
+export function besideOf(t: T, line: Line, at: StationName): string {
+	const partly = at === "checks" ? partlyOf(line) : undefined;
+	return partly === undefined ? "" : `, ${t("metroCapBeside", partly.skipped)}`;
 }
 
 /** The few letters under a station; `""`: its sign says it all. */
@@ -153,7 +156,7 @@ export function captionOf(t: T, line: Line, at: StationName): string {
 			if (fact.kind === "running") return t("metroCapRunning");
 			if (fact.kind === "failed") return t("metroCapFailed", fact.failed);
 			if (fact.kind === "old") return t("metroCapOld");
-			return fact.kind === "passed" ? `${count(fact.passed)}/${count(fact.passed)}` : "";
+			return fact.kind === "passed" ? `${count(fact.passed)}/${count(fact.passed + fact.skipped)}` : "";
 		}
 		case "review": {
 			const { kind } = stations.review;
@@ -182,7 +185,8 @@ export function sentenceOf(t: T, line: Line): string {
 		return t("metroSaySeveral");
 	const target = targetOf(line);
 	if (target !== "" && says === "merged") return t("metroSayMergedInto", target);
-	const said = t(SAYS[says]);
+	const partly = says === "merge" ? partlyOf(line) : undefined;
+	const said = partly === undefined ? t(SAYS[says]) : t("metroSayPartly", partly.passed, partly.all, partly.skipped);
 	return target !== "" && (says === "merge" || says === "unchecked" || says === "skipped")
 		? t("metroSayInto", said, target)
 		: said;
@@ -266,7 +270,7 @@ export function saidOf(t: T, line: Line, at: StationName): Said {
 			const { passed, skipped, failed, pending } = checks;
 			return {
 				text: together(
-					t("metroFactChecks", passed, passed + failed + pending),
+					t("metroFactChecks", passed, passed + skipped + failed + pending),
 					failed === 0 ? "" : t("metroFactFailed", failed),
 					pending === 0 ? "" : t("metroFactPending", pending),
 					skipped === 0 ? "" : t("metroFactSkipped", skipped),
