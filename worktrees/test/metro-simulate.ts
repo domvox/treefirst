@@ -133,6 +133,8 @@ export async function run(
 		if (!isNew && !isDone) return;
 		isNew = false;
 		if (failure !== undefined) return;
+		// As `project-metro.ts` does it: what the agents did is noted before anything is told.
+		world.onAgents();
 		const map = lie(mapIn(world, readings));
 		if (tells)
 			for (const { session, tree, stations, waits, gitAt, forgeAt } of map.lines)

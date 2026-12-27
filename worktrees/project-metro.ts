@@ -225,6 +225,11 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					...all.filter((each) => each.asks.length === 0),
 				];
 				const ids = wanted.flatMap(({ own: { row } }) => (row === null ? [] : [row.worktree]));
+				// One whose place was not known for a while may have stopped meanwhile: what was read before says nothing then.
+				const doings = all.flatMap(({ own: { row }, working, touchedAt }) =>
+					row === null ? [] : [{ worktree: row.worktree, working, touchedAt }],
+				);
+				if (doings.length > 0) await reads.seen({ agents: doings }, ctx);
 				const known = new Map(
 					((await reads.known({ worktrees: ids }, ctx)) as Known[]).map((each) => [each.worktree, each]),
 				);
