@@ -101,12 +101,29 @@ export function branches(line: Line): ReadonlyMap<StationName, readonly Wait[]> 
 export type Seen = {
 	readonly under: Readonly<Record<StationName, Drawn>>;
 	readonly waits: readonly string[];
+	/** What the server holds back at times (`isHeldBack`) and has shown over these very facts: it comes back, not new. */
+	readonly held: readonly string[];
 	/** Every fact of its stations, to tell whether any changed. */
 	readonly facts: string;
 	readonly asks: boolean;
+	/** The readings that say nothing yet of how its agent left it, as it works or did since; `undefined`: it is at rest. */
+	readonly stale: Stale | undefined;
 };
+type Stale = Pick<Line, "gitAt" | "forgeAt">;
 
-export function seenOf(line: Line, asks: boolean): Seen {
+/** What the server holds back while an agent works, and until both git and the forge were read after it stopped. */
+const isHeldBack = (wait: Wait) => wait.kind !== "asked" && wait.kind !== "stopped";
+
+/** Which readings of `line` are from before its agent stopped, as far as a page can tell that saw `before`. */
+function staleOf(line: Line, before: Seen | undefined): Stale | undefined {
+	const { agent, busy, gitAt, forgeAt } = line;
+	// Of a line seen for the first time as it is read again, it is not known since when its agent rests.
+	if (agent === "working" || (before === undefined && busy)) return { gitAt, forgeAt };
+	const was = before?.stale;
+	return was !== undefined && (was.gitAt === gitAt || was.forgeAt === forgeAt) ? was : undefined;
+}
+
+export function seenOf(line: Line, asks: boolean, before?: Seen): Seen {
 	const under = {} as Record<StationName, Drawn>;
 	for (const at of STATIONS) {
 		const now = drawnOf(line, at);
@@ -115,7 +132,16 @@ export function seenOf(line: Line, asks: boolean): Seen {
 		const { kind } = line.stations[at];
 		under[at] = now === "working" ? (kind === "notYet" || kind === "none" ? "notYet" : "done") : now;
 	}
-	return { under, waits: line.waits.map(waitKey), facts: JSON.stringify(line.stations), asks };
+	const facts = JSON.stringify(line.stations);
+	const held = line.waits.filter(isHeldBack).map(waitKey);
+	return {
+		under,
+		waits: line.waits.map(waitKey),
+		held: before?.facts === facts ? [...new Set([...before.held, ...held])] : held,
+		facts,
+		asks,
+		stale: staleOf(line, before),
+	};
 }
 
 /** One wait of a line, told from its others. */
@@ -132,12 +158,13 @@ export function momentOf(before: Seen, now: Seen, line: Line): Moment | undefine
 	const known = (under: Drawn) => read(under) && under !== "notRead";
 	const fresh = line.waits.find((wait) => {
 		if (before.waits.includes(waitKey(wait))) return false;
-		// A question is Pi's, live, and new unless nobody could say before who asks. So is that an agent stopped with an
-		// error. All else rests on what git and the forge say, and is held back while the agent works: it is new only where
-		// that changed, and all of it was known before. Else it is found now, or shows because the agent stopped.
-		if (wait.kind === "asked") return before.asks;
-		if (wait.kind === "stopped") return true;
-		return before.facts !== now.facts && STATIONS.every((at) => read(before.under[at]));
+		// A question is Pi's, live, and new unless nobody could say before who asks. So is that an agent stopped with an error.
+		if (!isHeldBack(wait)) return wait.kind === "stopped" || before.asks;
+		// All else rests on what git and the forge say: with part of that not known before, it is found now, not new.
+		if (!STATIONS.every((at) => read(before.under[at]))) return false;
+		// Over the same facts it is new as well (a person wrote a draft), but not where it only shows because the agent
+		// stopped: it was held back until then.
+		return before.facts !== now.facts || (before.stale === undefined && !before.held.includes(waitKey(wait)));
 	});
 	if (fresh !== undefined) return { at: leavesAt(line, fresh.at), kind: "wait" };
 	const at = STATIONS.findLast((station) => {
