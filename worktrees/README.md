@@ -295,6 +295,16 @@ itself. A worker nobody asked about shows "Not reviewed".
 committed or another message to the worker makes it "Approval out of date", also a message sent while the reviewer is off. It sends, merges and opens nothing, and no
 verdict keeps a person from sending. It is not the forge's review, which the pull request shows.
 
+**When the reviewer did not get everything**, its problems still go to the worker, but it approves nothing: the review is
+`incomplete`, "Judge the rest yourself", with why. A person has to judge what it did not see. That is so when
+
+- a message went to the worker while the reviewer was off, or before it was first turned on,
+- the orchestrator's messages to that worker are longer than 200,000 characters together: the oldest are left out,
+- the project's rules at the base are longer than 60,000 characters: the end is left out.
+
+**It does not know** what a person writes straight to a worker, and nothing here says so: an approval stays then until the
+worker changes something. Have the orchestrator pass on what the review should count.
+
 **When it stops and asks you.** After two rounds in a row without fewer open problems, five rounds, two reviews without a
 verdict, or when the worker ended without changing anything, the person who turned it on gets a question in Pi's Inbox. A
 yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the

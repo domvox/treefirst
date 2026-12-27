@@ -74,14 +74,15 @@ import {
 	workOf,
 } from "./review-checkout.ts";
 import { endReviews, stopReviewer } from "./review-end.ts";
-import { judged, knownOf, markOf, next, type Ruled, type Run } from "./review-rules.ts";
-import { assignmentOf, type Given, givenOf, type Task, taskFrom } from "./review-subject.ts";
-import { type Asked, forWorker, isAsked, question, REMINDER, ruledBy, STOP } from "./review-task.ts";
+import { isClear, isJudged, judged, knownOf, markOf, next, type Ruled, type Run } from "./review-rules.ts";
+import { assignmentOf, type Given, givenOf, type Task, taskFrom, taskIsWhole } from "./review-subject.ts";
+import { type Asked, forWorker, isAsked, missingWords, question, REMINDER, ruledBy, STOP } from "./review-task.ts";
 import {
 	type AskAnswer,
 	type DiscardAnswer,
 	type Earlier,
 	MAX_AT_ONCE,
+	type Missing,
 	type NoVerdict,
 	ReviewGate,
 	type ReviewId,
@@ -146,6 +147,8 @@ const AUTHOR: InputAuthor = { kind: "plugin", plugin: worktreesPlugin.name, name
 
 const OFF =
 	"no reviewer is turned on for this session. A person turns it on in its Worktree pane; don't work around it";
+/** Why a run under way ends whose row does not say what it was given: nothing could be held to it. */
+const UNGIVEN = "what it was given is not known any more";
 const UNSURE = "ask for the review again: it gets them once";
 
 /** What each run without a verdict says to its person beside the reason. */
@@ -437,9 +440,13 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	switch (then.kind) {
 		case "running":
 			return { kind: "reviewing", review: rows.at(-1)!.line };
-		case "approved": {
+		case "approved":
+		case "incomplete": {
 			const dirty = unfinished(key, at);
-			return dirty ?? { kind: "approved", review: rows.at(-1)!.line };
+			const review = rows.at(-1)!.line;
+			if (dirty !== undefined) return dirty;
+			if (then.kind === "approved") return { kind: "approved", review };
+			return { kind: "incomplete", review, why: missingWords(review.missing) };
 		}
 		case "stopped":
 			return { kind: "stopped" };
@@ -564,8 +571,7 @@ async function settled(work: Reviewing, worker: WorkerId, root: Root): Promise<r
 		const outcome = held.outcome.value;
 		held.release();
 		if (outcome.kind === "open") continue;
-		const rule = (how: "goOn" | "stop" | "none", person = "") =>
-			reviews.rule({ request, say: how, person, at: epochNow() }, root);
+		const rule = (how: "goOn" | "stop" | "none", person = "") => reviews.rule({ request, say: how, person }, root);
 		if (outcome.kind === "resolved") {
 			const { text } = outcome.result as { readonly text?: unknown };
 			const by = outcome.answers[0]?.person ?? "";
@@ -603,7 +609,7 @@ async function askOwner(
 	const same = asked.filter((each) => each.after === review && each.reason === reason);
 	if (same.some(({ say }) => say === "open")) return waits(true);
 	const open = knownOf(roundsOf(rows)).filter((each) => each.open);
-	const lately = rows.slice(rows.findLastIndex(({ line }) => ["approved", "changes"].includes(line.state)) + 1);
+	const lately = rows.slice(rows.findLastIndex(({ line }) => isJudged(line.state)) + 1);
 	const words = question({
 		reason,
 		name: row.name,
@@ -641,10 +647,10 @@ async function askOwner(
 	}
 }
 
-/** How many problems were open after each round since the last approval. */
+/** How many problems were open after each round since the last that left none. */
 const rounds = (rows: readonly ReviewRow[]): readonly number[] =>
 	rows
-		.slice(rows.findLastIndex(({ line }) => line.state === "approved") + 1)
+		.slice(rows.findLastIndex(({ line }) => isClear(line.state)) + 1)
 		.flatMap(({ line }) => (line.state === "changes" ? [line.open] : []));
 
 /** What a start is of. */
@@ -705,7 +711,7 @@ async function startRun(
 	let rules: readonly string[];
 	let folder: string;
 	let given: Given;
-	const told = givenOf(task);
+	let missing: Missing[];
 	try {
 		const env = await reached(work, role.machine, root);
 		folder = await folderFor(env, role.repository, root);
@@ -721,12 +727,14 @@ async function startRun(
 			const touched = await touchedSince(env, row.path, foundIn, commit, finding.file, root);
 			earlier.push({ finding, commit: foundIn, open, touched });
 		}
-		given = { task: told.task, messages: told.messages, projectRules, earlier, opens: [...rounds(rows)] };
+		const told = givenOf(task, projectRules);
+		missing = told.missing;
+		given = { ...told.given, earlier, opens: [...rounds(rows)] };
 	} catch {
 		root.abortSignal?.throwIfAborted();
 		return no("the machine can't be used now");
 	}
-	const judgedBefore = rows.findLast(({ line }) => line.state === "approved" || line.state === "changes");
+	const judgedBefore = rows.findLast(({ line }) => isJudged(line.state));
 	const stopped = await going(root);
 	if (stopped !== undefined) return stopped;
 	const run = await reviews.begin(
@@ -745,7 +753,8 @@ async function startRun(
 				tree,
 				base,
 				task: task.digest,
-				taskWhole: told.whole,
+				taskWhole: taskIsWhole(missing),
+				missing,
 				previous: judgedBefore?.line.commit ?? "",
 				rules: [...rules],
 			},
@@ -869,7 +878,7 @@ async function assigned(
 	const { line } = run;
 	const { review } = line;
 	// From its row alone, also after a restart: what it is told is what its verdict will count for.
-	if (run.given === null) return { why: "cutOff", detail: "what it was to be given is not known any more" };
+	if (run.given === null) return { why: "cutOff", detail: UNGIVEN };
 	const text = assignmentOf(line, run.given);
 	const allowed = goingWith(work, granted, setting, undefined);
 	/** Why it is not told now, for good. */
@@ -950,6 +959,7 @@ async function followed(
 	// Nothing makes it at this moment: whoever does holds the lock this is asked behind.
 	if (session === "") return over("cutOff", "Pi stopped while it was being made");
 	if ((await sessionNow(session, root)) === undefined) return ended(work, run, "sessionGone", "", root);
+	if (run.given === null) return over("cutOff", UNGIVEN);
 	if (epochNow() - line.startedAt > RUN_MINUTES * 60_000) return over("tooLong", `${RUN_MINUTES} minutes`);
 	if (line.state === "making") {
 		const now = await carriedOn(work, { granted, setting, row, run }, going, undefined, root);
@@ -993,7 +1003,11 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 	const { line } = run;
 	const { review, base } = line;
 	const over = no("this review is over: nothing more is taken for it");
-	if (!isLive(line) || run.given === null) return over;
+	if (!isLive(line)) return over;
+	if (run.given === null) {
+		await ended(work, run, "cutOff", UNGIVEN, root);
+		return { kind: "void", why: `${UNGIVEN}. This review is over` };
+	}
 	// Held to what it was given, and to nothing that came since.
 	const { earlier: known, opens } = run.given;
 	const answer = judged(verdict, line.round, known, opens);
@@ -1022,7 +1036,7 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 		const report = { summary, unverified, checks, earlier, findings: [...answer.findings] };
 		const { state, open, fewer } = answer;
 		const now = await reviews.judge({ review, state, open, fewer, left, report }, root);
-		return now === null ? over : { kind: "recorded", state, open };
+		return now === null ? over : { kind: "recorded", state: now.line.state, open };
 	} catch {
 		return unread("the checkout can't be read now");
 	}
@@ -1044,7 +1058,7 @@ async function marks(work: Reviewing, caller: ReturnType<typeof callerOfPrincipa
 		const off = latest !== undefined && latest.at > (last?.line.startedAt ?? 0) ? latest.setting : last?.line.setting;
 		const asked = askedFor(all, setting?.setting ?? off);
 		let now: Parameters<typeof markOf>[3];
-		if (last?.line.state === "approved")
+		if (last !== undefined && isClear(last.line.state))
 			try {
 				const env = await reachedFor(reaching, session, row.machine as MachineId, caller, root);
 				const own = (await isOurs(work, row, root)) ? await ownOf(work, row, root) : undefined;

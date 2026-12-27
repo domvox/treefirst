@@ -72,6 +72,7 @@ const LINE: ReviewLine = {
 	base: COMMIT as ReviewLine["base"],
 	task: "0".repeat(64) as ReviewLine["task"],
 	taskWhole: true,
+	missing: [],
 	previous: "" as ReviewLine["previous"],
 	rules: [],
 	state: "approved",
@@ -90,6 +91,7 @@ const mark = (state: ReviewMark["state"], over: Partial<ReviewMark> = {}): Revie
 	session: "",
 	state,
 	commit: (state === "none" ? "" : COMMIT) as ReviewMark["commit"],
+	missing: state === "incomplete" ? ["unknown"] : [],
 	round: state === "none" ? 0 : 2,
 	open: 0,
 	asks: null,
@@ -266,6 +268,7 @@ describe("how a worker's review stands", () => {
 		"none",
 		"reviewing",
 		"approved",
+		"incomplete",
 		"outOfDate",
 		"changes",
 		"noVerdict",
@@ -294,6 +297,11 @@ describe("how a worker's review stands", () => {
 		};
 		for (const state of states) if (state !== "approved") assert.notEqual(look(state), look("approved"), state);
 		assert.match(rows.approved!.textContent!, /Reviewer approved/);
+		assert.doesNotMatch(rows.incomplete!.textContent!, /approved/i);
+		assert.match(
+			rows.incomplete!.textContent!,
+			/did not know every message.*no approval: a person has to judge the rest/,
+		);
 		assert.match(rows.outOfDate!.textContent!, /changed something since/);
 		assert.match(rows.owner!.textContent!, /2 problems open.*question in their Inbox/);
 		assert.match(text('[data-worktrees-marks="read"]'), /As of .*may have committed since/);
@@ -318,6 +326,7 @@ describe("a review", () => {
 		...LINE,
 		state: "changes",
 		taskWhole: false,
+		missing: ["messagesCut", "rulesCut"],
 		left: 3,
 		summary: HTML,
 		unverified: "The payment page",
@@ -354,7 +363,6 @@ describe("a review", () => {
 		assert.match(text('[data-worktrees-earlier="fixed"]'), /R1\.1 fixed \(its file did not change since\)/);
 		assert.match(shown, /not run: npm test/);
 		assert.match(shown, /Not checked: The payment page/);
-		assert.match(shown, /Not everything the worker was asked is known/);
 		assert.match(shown, /3 new files/);
 		assert.equal(all("[data-worktrees-discard]").length, 0, "without the right to");
 	});
@@ -391,6 +399,15 @@ describe("a review", () => {
 	it("has its checkout removed also when it isn't known whether one was made", async () => {
 		await open({ asked: [{ ...LINE, state: "failed", why: "cutOff", session: "", checkout: "notKnown" }] });
 		await waitFor(() => assert.equal(all("[data-worktrees-discard]").length, 1));
+	});
+
+	it("that did not judge all says so in its row, unopened, with why", async () => {
+		await open({ asked: [{ ...LINE, state: "incomplete", taskWhole: false, missing: ["messagesCut", "rulesCut"] }] });
+		await waitFor(() => assert.equal(all('[data-worktrees-review="incomplete"]').length, 1));
+		const row = text('[data-worktrees-review="incomplete"]');
+		assert.match(row, /No problem found in commit 01234567, but not all was judged/);
+		assert.match(row, /oldest messages were too long.*rules were too long.*no approval: a person has to judge/);
+		assert.doesNotMatch(row, /approved/i);
 	});
 
 	it("without a verdict says why", async () => {

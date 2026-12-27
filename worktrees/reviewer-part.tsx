@@ -283,6 +283,7 @@ const STATES = {
 	none: ["markNone", "plain"],
 	reviewing: ["markReviewing", "plain"],
 	approved: ["markApproved", "good"],
+	incomplete: ["markIncomplete", "care"],
 	outOfDate: ["markOutOfDate", "care"],
 	changes: ["markChanges", "care"],
 	noVerdict: ["markNoVerdict", "care"],
@@ -346,7 +347,10 @@ function Marks({
 				{workers.map(({ worker, name }) => {
 					const mark = marks.find((each) => each.worker === worker);
 					const state = mark?.state ?? "notKnown";
-					const [word, weight] = STATES[state];
+					const missing = mark?.missing ?? [];
+					const [says, weight] = STATES[state];
+					// What was no approval is no old one either.
+					const word = state === "outOfDate" && missing.length > 0 ? "markOldIncomplete" : says;
 					const why =
 						state === "outOfDate" ? "markWhyOutOfDate" : state === "notKnown" ? "markWhyNotKnown" : undefined;
 					return (
@@ -359,6 +363,7 @@ function Marks({
 									)}
 									{mark === undefined || mark.open === 0 ? null : <span>{t("markOpen", mark.open)}</span>}
 									{mark === undefined || mark.asks === null ? null : <span>{t(ASKS[mark.asks])}</span>}
+									{state === "incomplete" ? <Missed missing={missing} /> : null}
 									{why === undefined || mark === undefined ? null : <span>{t(why)}</span>}
 									<StatusChip weight={weight} word={t(word)} />
 								</span>
@@ -374,10 +379,24 @@ function Marks({
 	);
 }
 
+/** What the reviewer did not get, a line each, and who has to judge that. */
+function Missed({ missing }: { readonly missing: ReviewLine["missing"] }) {
+	const { t } = useMessages(messages);
+	return (
+		<span className={styles.lines} data-worktrees-missing={missing.join(" ")}>
+			{missing.map((each) => (
+				<span key={each}>{t(`missing_${each}`)}</span>
+			))}
+			<span>{t("missingJudge")}</span>
+		</span>
+	);
+}
+
 const RUNS = {
 	making: "runMaking",
 	reviewing: "runReviewing",
 	approved: "runApproved",
+	incomplete: "runIncomplete",
 	changes: "runChanges",
 	void: "runVoid",
 	failed: "runFailed",
@@ -474,6 +493,7 @@ function RunRow({
 						<span>{t("runLine", key, round, model.model)}</span>
 						{why === "none" ? null : <span>{t(`why_${why}`)}</span>}
 						{why === "none" || detail === "" ? null : <span className={styles.path}>{clean(detail)}</span>}
+						{run.missing.length === 0 ? null : <Missed missing={run.missing} />}
 						{run.rules.length === 0 ? null : (
 							<span className={styles.care} data-worktrees-review-rules="">
 								<span aria-hidden className={styles.icon}>
@@ -535,10 +555,9 @@ const EARLIER = { fixed: "earlierFixed", open: "earlierOpen", notKnown: "earlier
 /** What the reviewer wrote, as text, under a line that says whose words these are. */
 function Report({ review }: { readonly review: Review }) {
 	const { t } = useMessages(messages);
-	const { summary, unverified, checks, earlier, findings, taskWhole, left } = review;
+	const { summary, unverified, checks, earlier, findings, left } = review;
 	return (
 		<span className={styles.lines} data-worktrees-report-text="">
-			{taskWhole ? null : <span>{t("reportTask")}</span>}
 			{left === null || left === 0 ? null : <span>{t("reportLeft", left)}</span>}
 			<span>{t("reportWords")}</span>
 			{summary === "" ? null : (

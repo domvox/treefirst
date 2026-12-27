@@ -80,14 +80,14 @@ describe("an approval", () => {
 		assert.equal(await r.mark(h), "outOfDate", "while it is off");
 		await r.setReviewer(h);
 		assert.equal(await r.mark(h), "outOfDate", "on again");
-		assert.equal(await kind(r.ask(h, "off")), "approved");
+		assert.equal(await kind(r.ask(h, "off")), "incomplete");
 		const lines = await r.lines(h);
 		assert.deepEqual(
 			lines.map(({ taskWhole }) => taskWhole),
 			[true, false],
 			"it was looked at anew, and the reviewer knew that something is missing",
 		);
-		assert.equal(await r.mark(h), "approved");
+		assert.equal(await r.mark(h), "incomplete", "nobody but a person knows what that said");
 		assert.equal(JSON.stringify(await noted(h)).includes("Go on."), false, "what it said is not kept");
 		// And once more: that something is missing already does not hide that more is.
 		await r.setReviewer(h, null);
@@ -264,6 +264,25 @@ describe("another person's reviewer", () => {
 		assert.equal(await r.mark(h), "stopped");
 	});
 
+	it("stands by the newest one, whatever is answered to an older question later", async () => {
+		const { h } = await r.orchestrator("Late answer");
+		r.reviewers.set("lateanswer", (_given, at) => (at === 0 ? submit({ verdict: "cannot", summary: "No." }) : "ok"));
+		await r.worked(h, "lateanswer");
+		assert.equal(await kind(r.ask(h, "lateanswer")), "owner");
+		const [old] = await about("lateanswer");
+		await r.setReviewer(h, null);
+		await r.setReviewer(h);
+		await r.ask(h, "lateanswer", 0);
+		const [own] = (await about("lateanswer")).filter(({ request }) => request !== old!.request);
+		await r.reply(own!.request, "Try once more");
+		r.reviewers.set("lateanswer", approves);
+		assert.equal(await kind(r.ask(h, "lateanswer")), "approved");
+		await r.setReviewer(h, null);
+		assert.equal(await r.mark(h), "approved");
+		await r.reply(old!.request, null);
+		assert.equal(await r.mark(h), "approved");
+	});
+
 	it("ends the reviews under way of the one before: no verdict of theirs is taken, and their agent stops", async () => {
 		const { h } = await ofBo("live");
 		const { command, go } = r.waiting();
@@ -412,6 +431,74 @@ describe("findings", () => {
 		const answer = await later(2 * 60_000, () => r.ask(h, "broken", 0));
 		assert.deepEqual(answer.kind === "owner" && answer.reason, "sameCommit", JSON.stringify(answer));
 	});
+});
+
+describe("a run under way whose row does not say what it was given", () => {
+	/** The store answers so of every run under way, until `end`. */
+	const forgetting = () => {
+		const { host } = r.w.t;
+		const { root } = host;
+		type Work = Parameters<typeof root>[0];
+		const without = (row: unknown) =>
+			(row as { given?: unknown } | null)?.given === undefined ? row : { ...(row as object), given: null };
+		host.root = ((work: Work, ctx: never) =>
+			root.call(
+				host,
+				(async (own: Ctx<PiRoamPrincipal>) => {
+					const { get } = own;
+					Object.defineProperty(own, "get", {
+						configurable: true,
+						value: async (contract: { readonly name: string }, params: never) => {
+							const held = await (get as (...args: unknown[]) => Promise<unknown>).call(own, contract, params);
+							if (contract.name !== ReviewsStore.name) return held;
+							return new Proxy(held as object, {
+								get: (of, name) => {
+									const value = Reflect.get(of, name);
+									if (name !== "runs" && name !== "doneBy") return value;
+									return async (...args: unknown[]) => {
+										const answer = await value.apply(of, args);
+										return Array.isArray(answer) ? answer.map(without) : without(answer);
+									};
+								},
+							});
+						},
+					});
+					return work(own as never);
+				}) as never,
+				ctx,
+			)) as never;
+		return () => {
+			host.root = root;
+		};
+	};
+	const VERDICT = { verdict: "approve", summary: "x", unverified: "", checks: [], earlier: [], findings: [] } as const;
+
+	for (const by of ["submit", "ask"] as const)
+		it(`is over at the next ${by}, and is not refused for good`, async () => {
+			const { h } = await r.orchestrator(`Ungiven ${by}`, {}, 1);
+			const { command, go } = r.waiting();
+			r.reviewers.set(`ungiven-${by}`, (_given, at) => (at === 0 ? bash(command) : "ok"));
+			await r.worked(h, `ungiven-${by}`);
+			const begun = await r.ask(h, `ungiven-${by}`, 0);
+			const session = (begun.kind === "reviewing" ? begun.review.session : "") as never;
+			const end = forgetting();
+			try {
+				if (by === "ask") await r.ask(h, "ungiven-ask", 0);
+				else {
+					const link = await r.w.t.client({ kind: "worker", session }, context);
+					const answer = await link.root(
+						async (ctx) => (await ctx.get(SessionReviews, { session })).submit(VERDICT as never, ctx),
+						context,
+					);
+					assert.equal(answer.kind, "void", JSON.stringify(answer));
+				}
+			} finally {
+				end();
+			}
+			const [run] = await r.lines(h);
+			assert.deepEqual([run!.state, run!.why], ["failed", "cutOff"]);
+			await go();
+		});
 });
 
 describe("a checkout whose session was never made", () => {

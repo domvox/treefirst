@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+	heldTo,
 	judged,
 	type Known,
 	knownOf,
@@ -42,6 +43,11 @@ describe("what comes next", () => {
 		for (const state of ["making", "reviewing"] as const)
 			assert.deepEqual(next([run(state, 0, "c")], [], now("c")), { kind: "running" });
 		assert.deepEqual(next([run("approved", 0, "c")], [], now("c")), { kind: "approved" });
+	});
+
+	it("starts nothing anew for what a person has to judge, and counts anew after it, as after an approval", () => {
+		assert.deepEqual(next([run("incomplete", 0, "c")], [], now("c")), { kind: "incomplete" });
+		assert.deepEqual(next([...rounds(3, 3), run("incomplete")], [], now("new")), { kind: "start", round: 1 });
 	});
 
 	it("counts an approval for no other commit, base or task", () => {
@@ -260,7 +266,7 @@ it("knows the problems of this piece of work: closed only by `fixed`, open again
 });
 
 describe("the mark a view shows", () => {
-	const line = (each: Run) => ({ ...each, round: 1, startedAt: 1 as never, endedAt: 2 as never });
+	const line = (each: Run) => ({ ...each, missing: [], round: 1, startedAt: 1 as never, endedAt: 2 as never });
 	const at = { commit: "c", base: BASE, task: TASK, clean: true };
 	const state = (runs: readonly Run[], stands: Parameters<typeof markOf>[3] = at, ruled: readonly Ruled[] = []) =>
 		markOf(runs.map(line), ruled, undefined, stands).state;
@@ -271,6 +277,21 @@ describe("the mark a view shows", () => {
 		for (const other of [{ commit: "d" }, { base: "x" }, { task: "x" }, { clean: false }])
 			assert.equal(state(runs, { ...at, ...other }), "outOfDate", JSON.stringify(other));
 		assert.equal(markOf(runs.map(line), [], undefined, undefined).state, "notKnown");
+	});
+
+	it("is incomplete, and never approved, where the reviewer did not get everything", () => {
+		for (const missing of [["unknown"], ["messagesCut"], ["rulesCut"], ["unknown", "rulesCut"]] as const) {
+			assert.equal(heldTo("approved", missing), "incomplete");
+			// Whichever of both the run says: what is missing decides.
+			for (const said of ["incomplete", "approved"] as const) {
+				const runs = [{ ...line(run(said, 0, "c")), missing: [...missing] }];
+				const now = markOf(runs, [], undefined, at);
+				assert.deepEqual([now.state, now.missing], ["incomplete", missing]);
+				assert.equal(markOf(runs, [], undefined, { ...at, commit: "d" }).state, "outOfDate");
+				assert.equal(markOf(runs, [], undefined, undefined).state, "notKnown");
+			}
+		}
+		assert.deepEqual([heldTo("approved", []), heldTo("changes", ["unknown"])], ["approved", "changes"]);
 	});
 
 	it("says each other state as it is, and never approved", () => {

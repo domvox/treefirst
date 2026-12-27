@@ -40,12 +40,14 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { parentOf } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
+import { heldTo } from "./review-rules.ts";
 import { Given, TaskPart } from "./review-subject.ts";
 import {
 	Check,
 	Earlier,
 	Finding,
 	Held,
+	Missing,
 	NoVerdict,
 	OwnerReason,
 	type Review,
@@ -123,6 +125,7 @@ const NewRun = obj({
 		base: str(),
 		task: str(),
 		taskWhole: bool(),
+		missing: arr(Missing),
 		previous: str(),
 		rules: arr(str()),
 	}),
@@ -185,7 +188,7 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 			obj({ review: ReviewId, state: oneOf("void", "failed"), why: NoVerdict, detail: str() }),
 			union([ReviewRow, nul()]),
 		),
-		/** Writes the verdict of a run under way; `null`: it was over before, and nothing is kept. */
+		/** Writes the verdict of a run under way, `approved` as `incomplete` where the reviewer did not get everything; `null`: it was over before, and nothing is kept. */
 		judge: method(
 			obj({
 				review: ReviewId,
@@ -215,8 +218,8 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		/** The questions asked about `worker`, oldest first. */
 		rulings: method(obj({ worker: WorkerId }), arr(Asked)),
 		ask: method(Asked),
-		/** What became of question `request`. */
-		rule: method(obj({ request: str(), say: oneOf("goOn", "stop", "none"), person: str(), at: EpochMs })),
+		/** What became of question `request`; when it was asked stays, and with it which is the newest. */
+		rule: method(obj({ request: str(), say: oneOf("goOn", "stop", "none"), person: str() })),
 		/** Forgets session `session`, removed for good, as an orchestrator and as a reviewer. Safe to repeat. */
 		forget: method(obj({ session: SessionId })),
 	},
@@ -275,6 +278,7 @@ const Runs = worktreesPlugin.table("reviews", {
 		base: str(),
 		task: str(),
 		taskWhole: bool(),
+		missing: json(arr(Missing), { version: 1 }),
 		previous: str(),
 		rules: json(arr(str()), { version: 1 }),
 		state: str(),
@@ -373,6 +377,7 @@ function lineOf(row: StoredRun): ReviewLine {
 		base: row.base,
 		task: row.task,
 		taskWhole: row.taskWhole,
+		missing: row.missing,
 		previous: row.previous,
 		rules: row.rules,
 		state: row.state as ReviewState,
@@ -406,6 +411,7 @@ const LINE_READS = [
 	"base",
 	"task",
 	"taskWhole",
+	"missing",
 	"previous",
 	"rules",
 	"state",
@@ -518,7 +524,9 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			self.tx(async (tx) => {
 				const row = await tx.get(runs, { review });
 				if (row === undefined || row.endedAt !== 0) return null;
-				const next = { ...row, ...by };
+				// Whoever says it is approved: not where the reviewer did not get everything.
+				const state = heldTo((by.state ?? row.state) as ReviewState, row.missing);
+				const next = { ...row, ...by, state };
 				tx.put(runs, next as typeof row);
 				return rowOf(next as Parameters<typeof rowOf>[0]);
 			}, ctx);

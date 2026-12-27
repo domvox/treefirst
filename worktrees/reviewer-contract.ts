@@ -84,9 +84,17 @@ export const Setting = obj({
 export type Setting = Static<typeof Setting>;
 
 /**
+ * What a reviewer did not get of what its commit has to hold to: messages sent while no reviewer was on, whose words nobody
+ * kept (`unknown`); the oldest messages (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length.
+ */
+export const Missing = oneOf("unknown", "messagesCut", "rulesCut");
+export type Missing = Static<typeof Missing>;
+
+/**
  * What a review is of, all of it read by the server before the reviewer is made. `tree`: the commit's files, whatever its
  * message. `base`: where it left origin's default branch, as the repository remembers that. `task`: stands for the
- * task's text and every message the orchestrator sent after it; `taskWhole` false: some of those are not known here.
+ * task's text and every message the orchestrator sent after it; `taskWhole` false: some of those did not reach the reviewer.
+ * `missing`: what it did not get, of the task and of the project's rules; with any of it nothing is ever `approved`.
  * `previous`: the commit judged before it, `""` for none. `rules`: which files of instructions for agents it changes.
  */
 const SUBJECT = {
@@ -95,6 +103,7 @@ const SUBJECT = {
 	base: Commit,
 	task: Digest,
 	taskWhole: bool(),
+	missing: arr(Missing, { max: 3 }),
 	previous: CommitOrNone,
 	rules: arr(Path, { max: 100 }),
 };
@@ -142,10 +151,11 @@ export type Check = Static<typeof Check>;
 
 /**
  * How a run stands. `making`: its checkout or session is being made; `reviewing`: it has its assignment. Judged:
- * `approved`, no blocker is open; `changes`, some are. No verdict: `void`, its checkout was not the commit any more;
+ * `approved`, no blocker is open, and the reviewer had all there is; `incomplete`, none is, but it had not (`missing`): a
+ * person has to judge the rest; `changes`, some are. No verdict: `void`, its checkout was not the commit any more;
  * `failed`, it ended otherwise.
  */
-export const ReviewState = oneOf("making", "reviewing", "approved", "changes", "void", "failed");
+export const ReviewState = oneOf("making", "reviewing", "approved", "incomplete", "changes", "void", "failed");
 export type ReviewState = Static<typeof ReviewState>;
 
 /** Why a run has no verdict; `none`: it has one, or is under way. */
@@ -230,13 +240,15 @@ const No = obj({ kind: lit("refused"), why: Why });
 
 /**
  * What `ask` answered. `reviewing`: one is under way, ask again. `approved`: for the very commit, base and task as they
- * are now. `changes`: the worker has the findings (`sure` false: whether it got them is not known) and has not ended its
+ * are now. `incomplete`: the same, but the reviewer did not get all of it (`why`), so it is not approved and a person has
+ * to judge the rest. `changes`: the worker has the findings (`sure` false: whether it got them is not known) and has not ended its
  * work since. `owner`: nothing goes on until the owner decided; `asked`: a question of it is in their Inbox. `stopped`:
  * the owner ended the reviews of this worker.
  */
 export const AskAnswer = union([
 	obj({ kind: lit("reviewing"), review: ReviewLine }),
 	obj({ kind: lit("approved"), review: ReviewLine }),
+	obj({ kind: lit("incomplete"), review: ReviewLine, why: Why }),
 	obj({ kind: lit("changes"), review: ReviewLine, sure: bool() }),
 	obj({ kind: lit("owner"), reason: OwnerReason, asked: bool(), why: Why }),
 	obj({ kind: lit("stopped") }),
@@ -300,13 +312,26 @@ export type DiscardAnswer = Static<typeof DiscardAnswer>;
 /**
  * One worker's review in short, for a view that only shows (Metro). `commit`: the one judged, or being judged (`""`:
  * none). `approved` is said only while the worker's worktree is read to be at that very commit with nothing uncommitted,
- * for the same task; `outOfDate`: it was approved, and that is no longer so; `notKnown`: it was approved, and how the
- * worktree is now can't be read. `noVerdict`: the newest run ended without one. `owner`: the owner has to decide (`asks`).
+ * for the same task, of which the reviewer had all. `incomplete`: just so, but it had not (`missing`): this is no approval,
+ * a person has to judge the rest. `outOfDate`: it was one of both, and that is no longer so; `notKnown`: it was one of
+ * both, and how the worktree is now can't be read. `noVerdict`: the newest run ended without one. `owner`: the owner has to decide (`asks`).
  */
 export const ReviewMark = obj({
 	worker: WorkerId,
 	session: str({ max: 200 }),
-	state: oneOf("none", "reviewing", "approved", "outOfDate", "changes", "noVerdict", "owner", "stopped", "notKnown"),
+	state: oneOf(
+		"none",
+		"reviewing",
+		"approved",
+		"incomplete",
+		"outOfDate",
+		"changes",
+		"noVerdict",
+		"owner",
+		"stopped",
+		"notKnown",
+	),
+	missing: arr(Missing, { max: 3 }),
 	commit: CommitOrNone,
 	round: int({ min: 0 }),
 	open: int({ min: 0 }),

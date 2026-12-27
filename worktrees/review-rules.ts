@@ -10,6 +10,7 @@ import {
 	MAX_FAILED,
 	MAX_ROUNDS,
 	MAX_STALLED,
+	type Missing,
 	type OwnerReason,
 	type Review,
 	type ReviewLine,
@@ -35,7 +36,7 @@ export type Ruled = Pick<Ruling, "reason" | "say"> & { readonly after: string };
 /** The worker's work now; `ended`: it ended a run after the newest findings were sent. */
 export type Now = Pick<Run, "commit" | "tree" | "base" | "task"> & { readonly ended: boolean };
 export type Next =
-	| { readonly kind: "running" | "approved" | "send" | "fixing" | "stopped" }
+	| { readonly kind: "running" | "approved" | "incomplete" | "send" | "fixing" | "stopped" }
 	| { readonly kind: "start"; readonly round: number }
 	| { readonly kind: "owner"; readonly reason: OwnerReason };
 
@@ -57,11 +58,11 @@ export function next(runs: readonly Run[], ruled: readonly Ruled[], now: Now): N
 	if (last.state === "making" || last.state === "reviewing") return { kind: "running" };
 	if (ruled.at(-1)?.say === "stop") return { kind: "stopped" };
 	const same = (["commit", "base", "task"] as const).every((name) => last[name] === now[name]);
-	if (last.state === "approved" && same) return { kind: "approved" };
+	if ((last.state === "approved" || last.state === "incomplete") && same) return { kind: last.state };
 	/** How often the owner said to go on after `review`, asked for one of `reasons`. */
 	const yes = (review: string, ...reasons: readonly OwnerReason[]) =>
 		ruled.filter((each) => each.after === review && each.say === "goOn" && reasons.includes(each.reason)).length;
-	const judged = runs.findLastIndex(({ state }) => state === "approved" || state === "changes");
+	const judged = runs.findLastIndex(({ state }) => isJudged(state));
 	if (runs.length - 1 - judged >= MAX_FAILED && yes(last.review, "noVerdict") === 0)
 		return { kind: "owner", reason: "noVerdict" };
 	// An approval ends a piece of work: what comes after it is counted anew.
@@ -78,9 +79,18 @@ export function next(runs: readonly Run[], ruled: readonly Ruled[], now: Now): N
 	return { kind: "start", round: rounds.length + 1 };
 }
 
-/** The runs since the last approval: one piece of work. */
+/** Whether a run in `state` left nothing open: approved, or incomplete, which is none but ends its rounds as well. */
+export const isClear = (state: ReviewState): boolean => state === "approved" || state === "incomplete";
+/** Whether a run in `state` has a verdict. */
+export const isJudged = (state: ReviewState): boolean => isClear(state) || state === "changes";
+
+/** What a verdict that says `state` comes to where the reviewer did not get what is `missing`: never an approval. */
+export const heldTo = <S extends ReviewState>(state: S, missing: readonly Missing[]): S | "incomplete" =>
+	state === "approved" && missing.length > 0 ? "incomplete" : state;
+
+/** The runs since the last that left nothing open: one piece of work. */
 export function since<R extends { readonly state: ReviewState }>(runs: readonly R[]): readonly R[] {
-	return runs.slice(runs.findLastIndex(({ state }) => state === "approved") + 1);
+	return runs.slice(runs.findLastIndex(({ state }) => isClear(state)) + 1);
 }
 
 /** What a judged round found and said of what was found before it. */
@@ -166,17 +176,18 @@ export type Stands = Pick<Run, "commit" | "base" | "task"> & { readonly clean: b
  * of their setting is used up. `now` undefined: how the worktree is can't be read. Approved is said only of what is read.
  */
 export function markOf(
-	runs: readonly (Run & Pick<ReviewLine, "round" | "startedAt" | "endedAt">)[],
+	runs: readonly (Run & Pick<ReviewLine, "round" | "startedAt" | "endedAt" | "missing">)[],
 	ruled: readonly Ruled[],
 	waits: OwnerReason | undefined,
 	now: Stands | undefined,
-): Pick<ReviewMark, "state" | "commit" | "round" | "open" | "asks" | "at"> {
+): Pick<ReviewMark, "state" | "missing" | "commit" | "round" | "open" | "asks" | "at"> {
 	const last = runs.at(-1);
 	const none = { state: "none", commit: "", round: 0, open: 0, asks: null, at: null } as const;
-	if (last === undefined) return none;
+	if (last === undefined) return { ...none, missing: [] };
 	const { commit, round, open, startedAt, endedAt } = last;
 	const mark = (state: ReviewMark["state"], asks: OwnerReason | null = null) => ({
 		state,
+		missing: [...last.missing],
 		commit: commit as ReviewMark["commit"],
 		round,
 		open,
@@ -185,10 +196,10 @@ export function markOf(
 	});
 	if (last.state === "making" || last.state === "reviewing") return mark("reviewing");
 	if (ruled.at(-1)?.say === "stop") return mark("stopped");
-	if (last.state === "approved") {
+	if (isClear(last.state)) {
 		if (now === undefined) return mark("notKnown");
 		const same = last.commit === now.commit && last.base === now.base && last.task === now.task;
-		return mark(same && now.clean ? "approved" : "outOfDate");
+		return mark(same && now.clean ? heldTo("approved", last.missing) : "outOfDate");
 	}
 	// Whether the worker is done with what it was sent only its own process can say: without that nothing else is asked.
 	const asks = next(runs, ruled, { commit, tree: last.tree, base: last.base, task: last.task, ended: false });

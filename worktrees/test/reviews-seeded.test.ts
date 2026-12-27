@@ -1,4 +1,5 @@
-// Whatever order things happen in, "approved" is said only where the reviewer was given exactly this commit, base and task.
+// Whatever order things happen in, "approved" is said only where the reviewer was given exactly this commit, this base, the
+// whole rules and the whole task.
 // Hundreds of histories from a seed each: messages noted, sent, taken back, sent again by the same or another call; the
 // steps of a review with anything between them; its verdict; the reviewer turned off and on; the worker's commits, there
 // and back; and Pi stopped, so that only what is stored is left. The real store and the very functions the server uses,
@@ -14,7 +15,8 @@ import {
 	type Reference,
 } from "@earendil-works/pi-roam/v1";
 import { markOf, next } from "../review-rules.ts";
-import { assignmentOf, givenOf, type Task, taskFrom } from "../review-subject.ts";
+import { assignmentOf, givenOf, type Task, taskFrom, taskIsWhole } from "../review-subject.ts";
+import { MESSAGES_MAX, RULES_MAX } from "../review-task.ts";
 import type { ReviewId, Setting } from "../reviewer-contract.ts";
 import { isLive, noteTask, ReviewsStore } from "../reviews-store.ts";
 import { type World, world } from "./world.ts";
@@ -41,6 +43,9 @@ function random(seed: number): () => number {
 
 const hex = (of: string, count: number) => `${of}${count.toString(16)}`.padStart(40, "0");
 const FIRST = "first words";
+/** Two of these are more than a reviewer is handed. */
+const LONG = "x".repeat(MESSAGES_MAX / 2 + 1);
+const LONG_RULES = `${"y".repeat(RULES_MAX)} and more`;
 const TASK = "Do it.";
 
 /** What the reviewer of a run was given, read from the text it got; `missing`: what was unknown as it began. */
@@ -50,6 +55,7 @@ type Told = {
 	readonly task: string;
 	readonly messages: readonly string[];
 	readonly taskWhole: boolean;
+	readonly projectRules: { readonly text: string } | null;
 	readonly missing: readonly string[];
 };
 
@@ -72,6 +78,8 @@ async function history(
 	// What is true.
 	let commit = hex("c", 0);
 	let base = hex("b", 0);
+	/** The rules the base has: now and then more than a reviewer is handed. */
+	const rulesOf = (of: string) => (Number.parseInt(of.slice(-1), 16) % 3 === 2 ? LONG_RULES : "Test it.");
 	let on = false;
 	/** What the worker was asked or is about to be, in order; `seen`: while a reviewer was on. */
 	let asked: { readonly call: string; readonly text: string; readonly seen: boolean }[] = [];
@@ -104,13 +112,13 @@ async function history(
 			// Said again after it was taken back, by the same call (a tool run again) or by another; or something else.
 			const again = back !== undefined && chance() < 0.7 ? back : undefined;
 			const call = again !== undefined && chance() < 0.5 ? again.call : `call-${++count}`;
-			const text = again?.text ?? pick(["Round down.", "Round up.", `Say ${count}.`]);
+			const text = again?.text ?? (chance() < 0.12 ? LONG : pick(["Round down.", "Round up.", `Say ${count}.`]));
 			back = undefined;
 			const seen = on;
 			const noted = await noteTask(role, worker, { call, text, whole: true }, ctx);
 			out.push({ call, text, noted });
 			asked.push({ call, text, seen });
-			return `${call} ${text}`;
+			return `${call} ${text.slice(0, 20)}`;
 		},
 		sent: async () => {
 			out.shift();
@@ -140,7 +148,9 @@ async function history(
 				{ commit: at, tree: at, base: from, task: task.digest, ended: true },
 			);
 			if (then.kind !== "start") return then.kind;
-			const { whole, ...given } = givenOf(task);
+			const rules = rulesOf(from);
+			const cut = rules.length > RULES_MAX;
+			const { given, missing: lacks } = givenOf(task, { file: "AGENTS.md", text: rules.slice(0, RULES_MAX), cut });
 			const run = await store.begin(
 				{
 					setting,
@@ -157,11 +167,12 @@ async function history(
 						tree: at,
 						base: from,
 						task: task.digest,
-						taskWhole: whole,
+						taskWhole: taskIsWhole(lacks),
+						missing: lacks,
 						previous: "",
 						rules: [],
 					},
-					given: { ...given, projectRules: null, earlier: [], opens: [] },
+					given: { ...given, earlier: [], opens: [] },
 					open: 0,
 				},
 				ctx,
@@ -212,12 +223,15 @@ async function history(
 				commit,
 				base,
 				task: TASK,
-				messages: asked.filter(({ seen }) => seen).map(({ text }) => text),
-				taskWhole: unseen().length === 0,
-				missing: unseen(),
+				// All of them, of which none was sent while nobody noted it, and none left out for its length.
+				messages: asked.map(({ text }) => text),
+				taskWhole: true,
+				missing: [],
+				projectRules: { file: "AGENTS.md", text: rulesOf(base), cut: false },
 			},
 			`seed ${seed}: approved, and the reviewer was given something else, after\n${log.join("\n")}`,
 		);
+		assert.equal(unseen().length, 0);
 		return true;
 	};
 
@@ -252,6 +266,13 @@ async function history(
 		}
 		if ((await runs()).at(-1)!.line.state === "approved")
 			assert.equal(await check(), true, `seed ${seed}: never approved\n${log.join("\n")}`);
+		// What is no approval has a reason, by what is true; one that ended without a verdict says nothing.
+		else if ((await runs()).at(-1)!.line.state !== "failed") {
+			const { line } = (await runs()).at(-1)!;
+			const long = asked.reduce((all, { text }) => all + text.length, 0) > MESSAGES_MAX;
+			const lacks = unseen().length > 0 || long || rulesOf(base) === LONG_RULES;
+			assert.deepEqual([line.state, lacks], ["incomplete", true], `seed ${seed}: ${line.state}\n${log.join("\n")}`);
+		}
 	}
 	return approvals;
 }

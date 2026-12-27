@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { arr, bool, int, nul, obj, oneOf, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { assignment, fitting } from "./review-task.ts";
-import { Finding, type ReviewLine } from "./reviewer-contract.ts";
+import { Finding, type Missing, type ReviewLine } from "./reviewer-contract.ts";
 
 /**
  * A part of what a worker was asked. `call`: which call sent it (`""`: its task). `known` false: it was sent while no
@@ -54,11 +54,22 @@ export function taskFrom(first: string, parts: readonly TaskPart[]): Task {
 	};
 }
 
-/** What of `task` a run is given, and whether that is all of it. */
-export function givenOf(task: Task): { readonly task: string; readonly messages: string[]; readonly whole: boolean } {
+/** What of `task` and of the project's rules a run is given, and what is `missing` of them. */
+export function givenOf(
+	task: Task,
+	projectRules: Given["projectRules"],
+): { readonly given: Pick<Given, "task" | "messages" | "projectRules">; readonly missing: Missing[] } {
 	const { messages, whole } = fitting(task.messages);
-	return { task: task.text ?? "", messages: [...messages], whole: task.whole && whole };
+	const missing: Missing[] = [];
+	if (!task.whole) missing.push("unknown");
+	if (!whole) missing.push("messagesCut");
+	if (projectRules?.cut === true) missing.push("rulesCut");
+	return { given: { task: task.text ?? "", messages: [...messages], projectRules }, missing };
 }
+
+/** Whether nothing of the task is `missing`. */
+export const taskIsWhole = (missing: readonly Missing[]): boolean =>
+	!missing.includes("unknown") && !missing.includes("messagesCut");
 
 /** The assignment of the run whose row has `line` and `given`. */
 export function assignmentOf(line: ReviewLine, given: Given): string {

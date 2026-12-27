@@ -28,12 +28,14 @@ import {
 	eventually,
 	finding,
 	finds,
+	type Given,
 	later,
 	type R,
 	reviewing,
 	submit,
 } from "./reviewing.ts";
 import { helper } from "./rights.ts";
+import { call } from "./world.ts";
 
 let r: R;
 let main: readonly string[];
@@ -200,7 +202,7 @@ describe("a review", () => {
 		await r.setReviewer(h);
 		refused(await r.ask(h, "notyet"), /what the worker of notyet was asked is not known here: call `start` again/);
 		started(await r.o.start(h, "notyet"));
-		assert.equal(await kind(r.ask(h, "notyet")), "approved");
+		assert.equal(await kind(r.ask(h, "notyet")), "incomplete");
 		assert.equal((await r.lines(h))[0]!.taskWhole, false, "messages from before are not known");
 		git(worker.path, "reset", "--quiet", "--hard", "origin/main");
 		refused(await r.ask(h, "notyet"), /has no commit yet/);
@@ -220,9 +222,76 @@ describe("a review", () => {
 		await r.o.message(h, "gap", "unseen");
 		await r.done(h, "gap");
 		await r.setReviewer(h);
-		assert.equal(await kind(r.ask(h, "gap")), "approved");
+		const answer = await r.ask(h, "gap");
+		assert.match(
+			answer.kind === "incomplete" ? answer.why : answer.kind,
+			/some messages the worker got are not known/,
+		);
+		assert.equal(await r.mark(h), "incomplete");
+		assert.equal(await kind(r.ask(h, "gap")), "incomplete", "asked again nothing starts");
+		assert.equal((await r.lines(h)).length, 1);
 		assert.equal((await r.lines(h))[0]!.taskWhole, false);
 		assert.equal(JSON.stringify((await stored(h)).task).includes("Go on."), false, "nor is what it said kept");
+	});
+});
+
+describe("a reviewer that can't be given everything", () => {
+	it("judges what it gets: its findings go to the worker, but nothing it lets pass is approved", async () => {
+		const { h } = await r.orchestrator("Too long");
+		await r.worked(h, "toolong");
+		r.workers.set("toolong", (at, asked) =>
+			asked.said.at(-1)!.text.includes("A reviewer looked at commit") || asked.said.at(-1)!.role === "tool"
+				? commitsOnce(at, asked)
+				: "Noted.",
+		);
+		// Five messages, each as long as one may be nearly: more than a reviewer is handed.
+		for (let each = 0; each < 5; each++) {
+			const message = `Message ${each}. ${"x".repeat(45_000)}`;
+			const sent = await r.o.agents(h, (workers, ctx) =>
+				workers.message({ key: "toolong", message, call: `m${each}` }, ctx),
+			);
+			assert.equal(sent.kind, "sent");
+			await r.done(h, "toolong");
+		}
+		let given: Given | undefined;
+		r.reviewers.set("toolong", (its, at, asked) => {
+			given = its;
+			return (its.earlier.length === 0 ? finds(1) : approves)(its, at, asked);
+		});
+		assert.equal(await kind(r.ask(h, "toolong")), "changes");
+		assert.deepEqual(
+			[given!.messages.length, given!.taskWhole],
+			[4, false],
+			"the oldest is left out, and it is told so",
+		);
+		await r.done(h, "toolong");
+		const ran = await call(h, "codemode", {
+			code: 'return JSON.stringify(await tools.domko__worktrees__reviews__ask({ key: "toolong", waitSeconds: 60 }));',
+		});
+		assert.match(ran.text, /"state":"incomplete"/);
+		assert.match(
+			ran.text,
+			/NOT approved: .*oldest messages were too long to hand on\. A person has to judge the rest/,
+		);
+		const [, last] = await r.lines(h);
+		assert.deepEqual([last!.state, last!.missing, last!.open], ["incomplete", ["messagesCut"], 0]);
+		assert.equal(await r.mark(h), "incomplete");
+	});
+
+	it("nor is it where the project's rules were cut", async () => {
+		const shop = join(r.w.at.dir, "longrules");
+		const origin = join(r.w.at.dir, "longrules.git");
+		git(r.w.at.dir, "clone", "--quiet", "--bare", r.w.at.origin, origin);
+		git(r.w.at.dir, "clone", "--quiet", origin, shop);
+		await writeFile(join(shop, "AGENTS.md"), `${"Be careful.\n".repeat(6000)}Never push.\n`);
+		git(shop, "add", "AGENTS.md");
+		git(shop, "commit", "--quiet", "-m", "Rules");
+		git(shop, "push", "--quiet", "origin", "main");
+		const { h } = await r.orchestrator("Long rules", { folder: shop });
+		await r.worked(h, "longrules");
+		const answer = await r.ask(h, "longrules");
+		assert.match(answer.kind === "incomplete" ? answer.why : answer.kind, /^the project's rules were too long/);
+		assert.deepEqual([(await r.lines(h))[0]!.taskWhole, await r.mark(h)], [true, "incomplete"]);
 	});
 });
 
@@ -468,8 +537,8 @@ it("what two calls at once must not both do is refused where it is written, what
 		assert.deepEqual((await store.one({ review }, ctx))!.line, line);
 		const setting = (await store.setting({ session: h.session }, ctx))!;
 		const run = { setting, worker, about, key: "transactions", round: 1, project, machine, repository, open: 0 };
-		const { commit, tree, base, task, taskWhole, previous, rules } = line;
-		const subject = { commit, tree, base, task, taskWhole, previous, rules };
+		const { commit, tree, base, task, taskWhole, missing, previous, rules } = line;
+		const subject = { commit, tree, base, task, taskWhole, missing, previous, rules };
 		const given = { task: "Do it.", messages: [], projectRules: null, earlier: [], opens: [] };
 		const begin = (over = {}) => store.begin({ ...run, folder: "/nowhere", subject, given, ...over }, ctx);
 		const both = await Promise.all([begin(), begin()]);

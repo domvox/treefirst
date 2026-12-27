@@ -28,6 +28,10 @@ function said(answer: Exclude<AskAnswer, { readonly kind: "refused" }>) {
 	const at = { round, commit, open };
 	if (answer.kind === "reviewing") return { state: answer.kind, ...at, note: "under way: ask again to wait on" };
 	if (answer.kind === "approved") return { state: answer.kind, ...at, note: "for this very commit and task" };
+	if (answer.kind === "incomplete") {
+		const note = `NOT approved: the reviewer found nothing that blocks, but ${answer.why}. A person has to judge the rest: tell them, and don't ask again for this commit`;
+		return { state: answer.kind, ...at, note };
+	}
 	const note = answer.sure
 		? "the worker has the problems: read it with `waitSeconds`, and ask again once it ended its turn"
 		: "whether the worker got the problems is not known: ask again, it gets them once";
@@ -43,13 +47,14 @@ export function reviewTools(session: SessionId): readonly CodeModeTool[] {
 				"Asks for the review of one of your workers, by its `key`, once it committed and ended its turn: a fresh " +
 				"session on another model judges the commit against the task. Asked again it goes on from where it is: it " +
 				"waits for the review under way, sends the worker the problems found, or starts the next round after its " +
-				'fix. `{ state, round, commit, open, note }`: `state` "reviewing", "approved", "changes" (`open` problems, ' +
+				'fix. `{ state, round, commit, open, note }`: `state` "reviewing", "approved", "incomplete" (not approved: the ' +
+				'reviewer did not get everything, and a person has to judge the rest), "changes" (`open` problems, ' +
 				'which the worker has), "owner" (a person has to decide: stop asking) or "stopped". With `waitSeconds` it ' +
 				`waits that long, ${MAX_WAIT_SECONDS} at most: call it again to wait on. Each review costs its person what its ` +
 				"model costs.",
 			parameters: obj({ key: Key, waitSeconds: opt(int({ min: 0, max: MAX_WAIT_SECONDS })) }),
 			structuredOutputSchema: obj({
-				state: oneOf("reviewing", "approved", "changes", "owner", "stopped"),
+				state: oneOf("reviewing", "approved", "incomplete", "changes", "owner", "stopped"),
 				round: int(),
 				commit: str(),
 				open: int(),

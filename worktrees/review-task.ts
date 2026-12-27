@@ -3,7 +3,7 @@
 // What others wrote (a task, a message, the project's rules, a model's finding) is only ever in that JSON: a quote or a
 // line end can't close it, `<` is written as an escape so that it fakes no tag, and control characters are gone.
 
-import type { Finding, OwnerReason } from "./reviewer-contract.ts";
+import type { Finding, Missing, OwnerReason } from "./reviewer-contract.ts";
 
 /** The most characters of the orchestrator's later messages a reviewer is given: the newest are kept. */
 export const MESSAGES_MAX = 200_000;
@@ -43,6 +43,15 @@ export function fitting(messages: readonly string[]): {
 	}
 	return { messages: kept, whole: kept.length === messages.length };
 }
+
+const MISSING = {
+	unknown: "some messages the worker got are not known",
+	messagesCut: "its oldest messages were too long to hand on",
+	rulesCut: "the project's rules were too long to hand on whole",
+} as const satisfies Record<Missing, string>;
+
+/** What the reviewer did not get, in words for an agent. */
+export const missingWords = (missing: readonly Missing[]): string => missing.map((each) => MISSING[each]).join("; ");
 
 /** A problem of an earlier round, as the reviewer has to answer for it. */
 type Before = Pick<Finding, "finding" | "kind" | "file" | "line" | "what" | "consequence" | "shown"> & {
