@@ -118,7 +118,7 @@ async function open(says: Says = {}) {
 	const calls: unknown[] = [];
 	const some = <T,>(row: T | undefined): T[] => (row === undefined ? [] : [row]);
 	const list = <T,>(rows: readonly T[]) => ({ rows: [...rows], moreAfter: false });
-	const p = await pageWith({
+	const standIns: Parameters<typeof pageWith>[0] = {
 		names: [SessionReviews, SessionWorkers],
 		serve: (host) => {
 			host.serve(
@@ -165,7 +165,10 @@ async function open(says: Says = {}) {
 				{ admit: () => constant(allow({})) },
 			);
 		},
-	});
+	};
+	// The model picker beside what every page of this plugin's has.
+	const builtIns = ["things", "transcript", "preferences", "mentions", "providers"];
+	const p = await pageWith(standIns, { builtIns });
 	p.render(<ReviewerPart again={0} may={says.may ?? true} session={session} />);
 	return { p, calls };
 }

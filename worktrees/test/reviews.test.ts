@@ -204,9 +204,11 @@ describe("a review", () => {
 		assert.equal((await r.lines(h))[0]!.taskWhole, false, "messages from before are not known");
 		git(worker.path, "reset", "--quiet", "--hard", "origin/main");
 		refused(await r.ask(h, "notyet"), /has no commit yet/);
-		r.workers.set("slow", (at) => (at === 0 ? bash("sleep 3") : "Done."));
+		const { command, go } = r.waiting();
+		r.workers.set("slow", (at) => (at === 0 ? bash(command) : "Done."));
 		started(await r.o.start(h, "slow"));
 		refused(await r.ask(h, "slow", 0), /is at work: read it/);
+		await go();
 		refused(await r.ask(h, "other"), /started no worker for other/);
 		assert.equal((await r.lines(h)).length, 1);
 	});
@@ -274,10 +276,11 @@ describe("a reviewer that gives no verdict", () => {
 
 	it(`that takes over ${RUN_MINUTES} minutes is over when it is asked for next, and its agent is stopped`, async () => {
 		const { h } = await r.orchestrator("Long", {}, 1);
+		const { command, go } = r.waiting();
 		let turns = 0;
 		r.reviewers.set("long", (_given, at) => {
 			turns = at;
-			return at === 0 ? bash("sleep 8") : "ok";
+			return at === 0 ? bash(command) : "ok";
 		});
 		await r.worked(h, "long");
 		assert.equal(await kind(r.ask(h, "long", 0)), "reviewing");
@@ -288,13 +291,16 @@ describe("a reviewer that gives no verdict", () => {
 			(await r.lines(h)).map(({ state, why }) => [state, why]),
 			[["failed", "tooLong"]],
 		);
-		await new Promise((next) => setTimeout(next, 9000));
+		// Let go only after it was stopped: one that was not would go on to its next turn.
+		await new Promise((next) => setTimeout(next, 3000));
+		await go();
+		await new Promise((next) => setTimeout(next, 3000));
 		assert.equal(turns, 0, "it was stopped in its command");
 	});
 
 	it("whose session a person archived is over", async () => {
 		const { h, place } = await r.orchestrator("Archived", {}, 1);
-		r.reviewers.set("archived", (_given, at) => (at === 0 ? bash("sleep 20") : "ok"));
+		r.reviewers.set("archived", (_given, at) => (at === 0 ? bash(r.waiting().command) : "ok"));
 		await r.worked(h, "archived");
 		const [begun] = [await r.ask(h, "archived", 0)];
 		assert.equal(begun.kind, "reviewing");
@@ -413,12 +419,14 @@ describe("the limits", () => {
 	it(`on how many run at once: ${MAX_AT_ONCE}`, async () => {
 		const { h } = await r.orchestrator("At once");
 		const keys = ["one", "two", "three"].map((each) => `at-${each}`);
+		const { command, go } = r.waiting();
 		for (const key of keys)
-			r.reviewers.set(key, (given, at, asked) => (at === 0 ? bash("sleep 6") : approves(given, at - 1, asked)));
+			r.reviewers.set(key, (given, at, asked) => (at === 0 ? bash(command) : approves(given, at - 1, asked)));
 		await Promise.all(keys.map((key) => r.worked(h, key)));
 		assert.equal(await kind(r.ask(h, keys[0]!, 0)), "reviewing");
 		assert.equal(await kind(r.ask(h, keys[1]!, 0)), "reviewing");
 		refused(await r.ask(h, keys[2]!, 0), /2 reviews are under way already/);
+		await go();
 		assert.deepEqual([await kind(r.ask(h, keys[0]!)), await kind(r.ask(h, keys[1]!))], ["approved", "approved"]);
 		assert.equal(await kind(r.ask(h, keys[2]!)), "approved");
 	});
@@ -477,10 +485,11 @@ it("what two calls at once must not both do is refused where it is written, what
 describe("turned off", () => {
 	it("while a review is under way: it is over at once, its verdict is taken no more, and no run starts", async () => {
 		const { h } = await r.orchestrator("Off");
+		const { command, go } = r.waiting();
 		let late: readonly string[] = [];
 		r.reviewers.set("off", (_given, at, asked) => {
 			late = asked.said.filter(({ role }) => role === "tool").map(({ text }) => text);
-			return at === 0 ? bash("sleep 2") : at === 1 ? submit() : "ok";
+			return at === 0 ? bash(command) : at === 1 ? submit() : "ok";
 		});
 		await r.worked(h, "off");
 		const begun = await r.ask(h, "off", 0);
@@ -502,6 +511,7 @@ describe("turned off", () => {
 			);
 		}, context);
 		refused(answer, /this review is over/);
+		await go();
 		await new Promise((next) => setTimeout(next, 4000));
 		assert.equal(
 			late.some((text) => text.includes("Recorded")),
@@ -595,8 +605,9 @@ it("says which model new workers start with, and nothing where that can't be tol
 
 it("a checkout is removed by a person once its review is over, never with a file of its own in it", async () => {
 	const { h } = await r.orchestrator("Discard");
+	const { command, go } = r.waiting();
 	r.reviewers.set("discard", (given, at, asked) =>
-		at === 0 ? bash("sleep 3; echo x > report") : approves(given, at - 1, asked),
+		at === 0 ? bash(`${command}; echo x > report`) : approves(given, at - 1, asked),
 	);
 	await r.worked(h, "discard");
 	const begun = await r.ask(h, "discard", 0);
@@ -608,6 +619,7 @@ it("a checkout is removed by a person once its review is over, never with a file
 		r.agents(h, (reviews, ctx) => reviews.discard({ review }, ctx)),
 		/a person does this/,
 	);
+	await go();
 	const approved = await r.ask(h, "discard");
 	assert.deepEqual(approved.kind === "approved" && approved.review.left, 1);
 	const { path } = (await r.lines(h))[0]!;

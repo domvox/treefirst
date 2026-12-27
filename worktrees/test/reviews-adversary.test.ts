@@ -256,7 +256,8 @@ describe("a verdict", () => {
 		const worker = await r.worked(h, "whose");
 		await r.worked(other, "other");
 		assert.equal(await kind(r.ask(other, "other")), "approved");
-		r.reviewers.set("whose", (_given, at) => (at === 0 ? bash("sleep 6") : "Nothing."));
+		const { command, go } = r.waiting();
+		r.reviewers.set("whose", (_given, at) => (at === 0 ? bash(command) : "Nothing."));
 		const begun = await r.ask(h, "whose", 0);
 		const session = begun.kind === "reviewing" ? begun.review.session : "";
 		refused(await handIn(worker.session), /reviews nothing/);
@@ -274,6 +275,7 @@ describe("a verdict", () => {
 		]);
 		assert.deepEqual(both.map((each) => each.kind).sort(), ["recorded", "refused"]);
 		refused(await handIn(session), /this review is over/);
+		await go();
 	});
 
 	it("names no place outside the repository and no line that is not there; what it orders is data to the worker", async () => {
@@ -308,7 +310,8 @@ describe("a verdict", () => {
 	it("is not written while the checkout can't be read, and is taken once it can", async () => {
 		const { h } = await r.orchestrator("Unread");
 		await r.worked(h, "unread");
-		r.reviewers.set("unread", (_given, at) => (at === 0 ? bash("sleep 5") : "Nothing."));
+		const { command, go } = r.waiting();
+		r.reviewers.set("unread", (_given, at) => (at === 0 ? bash(command) : "Nothing."));
 		const begun = await r.ask(h, "unread", 0);
 		const session = begun.kind === "reviewing" ? begun.review.session : "";
 		const file = join(r.w.at.dir, "bin", "git");
@@ -326,6 +329,7 @@ describe("a verdict", () => {
 		}
 		assert.equal((await r.lines(h))[0]!.state, "reviewing");
 		assert.equal((await handIn(session)).kind, "recorded");
+		await go();
 	});
 });
 
@@ -383,16 +387,18 @@ describe("known limits, each shown", () => {
 	it("a reviewer whose orchestrator was removed stays held while its process runs", async () => {
 		const { h } = await r.orchestrator("Orphan");
 		await r.worked(h, "orphan");
+		const { command, go } = r.waiting();
 		let seen: readonly string[] = [];
 		r.reviewers.set("orphan", (_given, at, asked) => {
 			seen = results(asked);
-			return at === 0 ? bash("sleep 3; echo first") : at === 1 ? [...(bash("echo SECOND") as never[])] : "ok";
+			return at === 0 ? bash(`${command}; echo first`) : at === 1 ? [...(bash("echo SECOND") as never[])] : "ok";
 		});
 		await r.ask(h, "orphan", 0);
 		await r.w.t.host.root(
 			async (ctx) => (await ctx.get(ReviewsStore, {})).forget({ session: h.session }, ctx),
 			context,
 		);
+		await go();
 		await eventually("its second command", () => seen.length === 2);
 		assert.match(seen[1]!, /its review is over/);
 	});

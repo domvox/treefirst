@@ -30,7 +30,7 @@ export type StandIns = {
 };
 
 /** This plugin's page beside what it draws in. */
-const BUILT_INS = ["things", "transcript", "preferences", "mentions", "providers"];
+const BUILT_INS = ["things", "transcript", "preferences"];
 const SERVER = { kind: "server" } as PiRoamPrincipal;
 const BY = { kind: "plugin", plugin: "pi.testing" } as never;
 

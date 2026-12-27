@@ -2,6 +2,8 @@
 // own, on models of two providers that play what a case says (`models.ts`), and the calls of its agents and its person.
 
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
@@ -193,6 +195,13 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		});
 	const reviewSessions = async (h: TestHarness) => (await lines(h)).map(({ session }) => session);
 	const trees = (repository = w.at.shop) => git(repository, "worktree", "list").split("\n").length;
+	let waits = 0;
+	/** A command that runs until the case says `go`, so that nothing depends on how fast the machine is. */
+	const waiting = () => {
+		const file = join(w.at.dir, `go-${++waits}`);
+		const command = `while [ ! -e '${file}' ]; do sleep 0.1; done`;
+		return { command, go: () => writeFile(file, "") };
+	};
 	const close = async () => {
 		await w.close();
 		models.close();
@@ -220,6 +229,7 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		reply,
 		reviewSessions,
 		trees,
+		waiting,
 		close,
 	};
 }

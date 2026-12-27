@@ -61,7 +61,9 @@ exec "$real" "$@"
 		{ mode: 0o755 },
 	);
 	process.env.PATH = `${bin}:${PATH}`;
-	r.reviewers.set("sent", (given, at, asked) => (at === 0 ? bash("sleep 4") : approves(given, at - 1, asked)));
+	r.reviewers.set("sent", (given, at, asked) =>
+		at === 0 ? bash(`while [ ! -e '${dir}/over' ]; do sleep 0.1; done`) : approves(given, at - 1, asked),
+	);
 	assert.equal((await r.ask(all.verdict.h, "verdict")).kind, "approved");
 	assert.equal((await r.ask(all.sent.h, "sent", 0)).kind, "reviewing");
 	const cut = (["row", "checkout", "session", "unnoted"] as const).map((key) => {
