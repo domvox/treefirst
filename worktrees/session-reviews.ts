@@ -5,7 +5,8 @@
 // `ask` decides by what is stored and what git says, never by what an agent claims (`review-rules.ts`), one decision of an
 // orchestrator after the other. A start goes in this order, each step only after the one before is written down:
 //   1. everything it stands on, and the worker's commit, its files, its base and its task as they are now;
-//   2. the run's row: from here on it counts against the person's limit, whatever becomes of it;
+//   2. the run's row, with all it is of and is given (`review-subject.ts`), which nothing after it reads anew: from here
+//      on it counts against the person's limit, whatever becomes of it;
 //   3. the checkout, looked at whole once git made it;
 //   4. the session, in the name of the person who turned the reviewer on, in the folder above the checkout, where nothing
 //      the commit brings reaches its prompt;
@@ -17,7 +18,6 @@
 // A verdict (`submit`) is held to itself, to the files and lines git has, and last of all to the checkout: not the commit
 // any more, it is void. Nothing here merges, pushes or opens anything, and no verdict keeps a person from doing so.
 
-import { createHash } from "node:crypto";
 import {
 	awaitWithContext,
 	BACKGROUND_CONTEXT,
@@ -75,17 +75,8 @@ import {
 } from "./review-checkout.ts";
 import { endReviews, stopReviewer } from "./review-end.ts";
 import { judged, knownOf, markOf, next, type Ruled, type Run } from "./review-rules.ts";
-import {
-	type Asked,
-	assignment,
-	fitting,
-	forWorker,
-	isAsked,
-	question,
-	REMINDER,
-	ruledBy,
-	STOP,
-} from "./review-task.ts";
+import { assignmentOf, type Given, givenOf, type Task, taskFrom } from "./review-subject.ts";
+import { type Asked, forWorker, isAsked, question, REMINDER, ruledBy, STOP } from "./review-task.ts";
 import {
 	type AskAnswer,
 	type DiscardAnswer,
@@ -392,31 +383,9 @@ const goingWith =
 		return (await settingOf(granted.role, root))?.setting === setting ? undefined : no(OFF);
 	};
 
-/** What the worker was asked, as far as it is known. `digest` stands for all of it, for what is missing too. */
-type Task = {
-	readonly text: string | undefined;
-	readonly messages: readonly string[];
-	readonly whole: boolean;
-	readonly digest: string;
-};
-
-/**
- * What worker `row` was asked, as it was noted. Whatever makes it another task makes it another digest, and so ends an
- * approval: one more message, whether what it said is known or not, and that something is missing at all.
- */
-async function taskOf(work: Reviewing, row: WorkerRow, root: Root): Promise<Task> {
-	const parts = await work.reviews.task({ worker: row.worker }, root);
-	const task = parts.find(({ call }) => call === "");
-	const later = parts.filter(({ call }) => call !== "");
-	const whole = task?.whole === true && later.every(({ known }) => known);
-	const all = [row.digest, whole, ...later.map(({ known, text, call }) => (known ? { text } : { unknown: call }))];
-	return {
-		text: task?.text,
-		messages: later.filter(({ known }) => known).map(({ text }) => text),
-		whole,
-		digest: createHash("sha256").update(JSON.stringify(all)).digest("hex"),
-	};
-}
+/** What worker `row` is asked now, as it was noted: for a new run, and to hold a finished one against. No run reads it. */
+const taskOf = async (work: Reviewing, row: WorkerRow, root: Root): Promise<Task> =>
+	taskFrom(row.digest, await work.reviews.task({ worker: row.worker }, root));
 
 const runOf = ({ line }: ReviewRow): Run => line;
 const roundsOf = (rows: readonly ReviewRow[]) =>
@@ -576,11 +545,12 @@ async function sendFindings(
 	const { review } = line;
 	// Before it is sent, as an answer comes later, however fast; and the first time, however often it takes: the worker may
 	// have got it then, and be done with it.
-	await work.reviews.sending({ review, at: epochNow() }, root);
+	const first = await work.reviews.sending({ review, at: epochNow() }, root);
 	const input = { text, requestId: `findings:${line.review}:${line.sent}`, unsure: UNSURE, author: AUTHOR };
 	const sent = await deliver(work, granted, row, input, going, signal, root);
 	if (sent.kind === "refused" && sent.why.endsWith(UNSURE)) return { kind: "changes", review: line, sure: false };
-	await work.reviews.sent({ review, arrived: sent.kind === "sent" }, root);
+	// Refused for sure, this time: an earlier try may have arrived all the same, and its time stays.
+	if (sent.kind === "sent" || first) await work.reviews.sent({ review, arrived: sent.kind === "sent" }, root);
 	if (sent.kind === "refused") return sent;
 	return { kind: "changes", review: { ...line, sent: line.sent + 1 }, sure: true };
 }
@@ -734,6 +704,8 @@ async function startRun(
 	const { commit, tree, base } = at;
 	let rules: readonly string[];
 	let folder: string;
+	let given: Given;
+	const told = givenOf(task);
 	try {
 		const env = await reached(work, role.machine, root);
 		folder = await folderFor(env, role.repository, root);
@@ -742,6 +714,14 @@ async function startRun(
 		const changed = await changedBetween(env, row.path, base, commit, root);
 		if (changed === undefined) return no(`what the worker of ${key} changed can't be read now`);
 		rules = changed.filter(instructs).slice(0, 100);
+		const projectRules = await rulesAt(env, row.path, base, root);
+		if (projectRules !== null && "kind" in projectRules) return no(`${projectRules.why} now: ask again`);
+		const earlier: Given["earlier"] = [];
+		for (const { finding, commit: foundIn, open } of knownOf(roundsOf(rows))) {
+			const touched = await touchedSince(env, row.path, foundIn, commit, finding.file, root);
+			earlier.push({ finding, commit: foundIn, open, touched });
+		}
+		given = { task: told.task, messages: told.messages, projectRules, earlier, opens: [...rounds(rows)] };
 	} catch {
 		root.abortSignal?.throwIfAborted();
 		return no("the machine can't be used now");
@@ -765,16 +745,17 @@ async function startRun(
 				tree,
 				base,
 				task: task.digest,
-				taskWhole: task.whole && fitting(task.messages).whole,
+				taskWhole: told.whole,
 				previous: judgedBefore?.line.commit ?? "",
 				rules: [...rules],
 			},
+			given,
 			open: judgedBefore?.line.state === "changes" ? judgedBefore.line.open : 0,
 		},
 		root,
 	);
 	if (run === null) return no("the reviewer was turned off, or its reviews used up, meanwhile: ask again");
-	const now = await carriedOn(work, { granted, setting, row, rows, run }, going, signal, root);
+	const now = await carriedOn(work, { granted, setting, row, run }, going, signal, root);
 	return "why" in now ? now : { kind: "reviewing", review: now.line };
 }
 
@@ -782,7 +763,7 @@ const instructing = (path: string) =>
 	`${path} would instruct the reviewer. A person has to look at it and take it away: nothing belongs there but worktrees`;
 
 /** What a run that began goes on with. */
-type Carrying = Pick<Starting, "granted" | "setting" | "row" | "rows"> & { readonly run: ReviewRow };
+type Carrying = Pick<Starting, "granted" | "setting" | "row"> & { readonly run: ReviewRow };
 
 /** Ends run `run` as `why`; how it is then. */
 async function ended(
@@ -880,19 +861,16 @@ async function carriedOn(
  */
 async function assigned(
 	work: Reviewing,
-	{ granted, setting, row, rows, run }: Carrying,
+	{ granted, setting, run }: Carrying,
 	session: string,
 	going: Going,
 	root: Root,
 ): Promise<"sent" | "stopped" | "unsure" | { readonly why: NoVerdict; readonly detail: string }> {
 	const { line } = run;
 	const { review } = line;
-	let text: string;
-	try {
-		text = await assignmentOf(work, { row, rows, run }, root);
-	} catch (error) {
-		return { why: "machineLost", detail: wordsOf(error) };
-	}
+	// From its row alone, also after a restart: what it is told is what its verdict will count for.
+	if (run.given === null) return { why: "cutOff", detail: "what it was to be given is not known any more" };
+	const text = assignmentOf(line, run.given);
 	const allowed = goingWith(work, granted, setting, undefined);
 	/** Why it is not told now, for good. */
 	const against = async (ctx: Root) => {
@@ -935,29 +913,6 @@ async function assigned(
 	}
 }
 
-/** The assignment of run `run`, from what is stored and what git has. */
-async function assignmentOf(
-	work: Reviewing,
-	{ row, rows, run }: Pick<Carrying, "row" | "rows" | "run">,
-	root: Root,
-): Promise<string> {
-	const { path, commit, base, previous, taskWhole, rules } = run.line;
-	const env = await reached(work, run.machine, root);
-	const projectRules = await rulesAt(env, path, base, root);
-	if (projectRules !== null && "kind" in projectRules) throw new Error(projectRules.why);
-	const task = await taskOf(work, row, root);
-	const before = rows.filter(({ line }) => line.review !== run.line.review);
-	const earlier = [];
-	for (const { finding, commit: foundIn, open } of knownOf(roundsOf(before))) {
-		const { finding: name, kind, file, line, what, consequence, shown } = finding;
-		const touched = await touchedSince(env, path, foundIn, commit, file, root);
-		earlier.push({ finding: name, kind, file, line, what, consequence, shown, commit: foundIn, open, touched });
-	}
-	const { messages: later } = fitting(task.messages);
-	const known = { path, commit, base, previous, taskWhole, projectRules, rulesChanged: rules, earlier };
-	return assignment({ ...known, task: task.text ?? "", messages: later });
-}
-
 /** Whether git has `file` changed between commits `from` and `to`. */
 async function touchedSince(
 	env: ExecutionEnv,
@@ -997,8 +952,7 @@ async function followed(
 	if ((await sessionNow(session, root)) === undefined) return ended(work, run, "sessionGone", "", root);
 	if (epochNow() - line.startedAt > RUN_MINUTES * 60_000) return over("tooLong", `${RUN_MINUTES} minutes`);
 	if (line.state === "making") {
-		const rows = await reviews.runs({ worker: line.worker }, root);
-		const now = await carriedOn(work, { granted, setting, row, rows, run }, going, undefined, root);
+		const now = await carriedOn(work, { granted, setting, row, run }, going, undefined, root);
 		return "why" in now ? run : now;
 	}
 	try {
@@ -1037,12 +991,12 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 	const run = await reviews.doneBy({ session }, root);
 	if (run === null) return no("this session reviews nothing");
 	const { line } = run;
-	const { review, commit, base, path } = line;
+	const { review, base } = line;
 	const over = no("this review is over: nothing more is taken for it");
-	if (!isLive(line)) return over;
-	const before = (await reviews.runs({ worker: line.worker }, root)).filter((each) => each.line.review !== review);
-	const known = knownOf(roundsOf(before));
-	const answer = judged(verdict, line.round, known, rounds(before));
+	if (!isLive(line) || run.given === null) return over;
+	// Held to what it was given, and to nothing that came since.
+	const { earlier: known, opens } = run.given;
+	const answer = judged(verdict, line.round, known, opens);
 	if (typeof answer === "string") return no(`${answer}. Nothing was kept: call it again`);
 	const unread = (why: string) => no(`${why}, so nothing was kept: call it again in a moment`);
 	try {
@@ -1053,12 +1007,10 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 			const why = await placed(env, line, base, { file: each.file, line: Math.max(each.line, 1) }, root);
 			if (why !== undefined) return no(`${each.finding}: ${why}. Nothing was kept: call it again`);
 		}
-		const earlier: Earlier[] = [];
-		for (const each of verdict.earlier) {
-			const found = known.find(({ finding }) => finding.finding === each.finding)!;
-			const touched = await touchedSince(env, path, found.commit, commit, found.finding.file, root);
-			earlier.push({ ...each, touched });
-		}
+		const earlier = verdict.earlier.map((each): Earlier => {
+			const { touched } = known.find(({ finding }) => finding.finding === each.finding)!;
+			return { ...each, touched };
+		});
 		const { look, left } = await fullLook(env, line, root);
 		if (look.kind === "unread") return unread(look.detail);
 		if (look.kind === "changed") {
@@ -1086,8 +1038,11 @@ async function marks(work: Reviewing, caller: ReturnType<typeof callerOfPrincipa
 	for (const row of workers) {
 		const rows = await reviews.runs({ worker: row.worker }, root);
 		const last = rows.at(-1);
-		// Off, how it stood under the last one is still how it stands.
-		const asked = askedFor(await settled(work, row.worker, root), setting?.setting ?? last?.line.setting);
+		const all = await settled(work, row.worker, root);
+		// Off, how it stood under the last one is still how it stands: the last to start a run, or to ask a question.
+		const latest = all.at(-1);
+		const off = latest !== undefined && latest.at > (last?.line.startedAt ?? 0) ? latest.setting : last?.line.setting;
+		const asked = askedFor(all, setting?.setting ?? off);
 		let now: Parameters<typeof markOf>[3];
 		if (last?.line.state === "approved")
 			try {
@@ -1121,8 +1076,8 @@ async function discard(work: Reviewing, run: ReviewRow, person: PersonId, root: 
 			if (now === undefined || isLive(now)) return kept("its review is under way");
 			if (now.checkout === "removed") return { kind: "removed" };
 			if (now.checkout === "none") return kept("it was never made");
-			if ((await sessionNow(session, root)) !== undefined && (await isWorking(host, session as SessionId, root)))
-				return kept("its reviewer is at work");
+			const there = session !== "" && (await sessionNow(session, root)) !== undefined;
+			if (there && (await isWorking(host, session as SessionId, root))) return kept("its reviewer is at work");
 			const env = await reachedFor(reaching, at, run.machine as MachineId, { kind: "person", person }, root);
 			if (now.checkout === "notKnown") {
 				const found = await foundAt(env, of, root).catch(() => "unclear" as const);

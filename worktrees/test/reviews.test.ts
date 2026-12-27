@@ -470,7 +470,8 @@ it("what two calls at once must not both do is refused where it is written, what
 		const run = { setting, worker, about, key: "transactions", round: 1, project, machine, repository, open: 0 };
 		const { commit, tree, base, task, taskWhole, previous, rules } = line;
 		const subject = { commit, tree, base, task, taskWhole, previous, rules };
-		const begin = (over = {}) => store.begin({ ...run, folder: "/nowhere", subject, ...over }, ctx);
+		const given = { task: "Do it.", messages: [], projectRules: null, earlier: [], opens: [] };
+		const begin = (over = {}) => store.begin({ ...run, folder: "/nowhere", subject, given, ...over }, ctx);
 		const both = await Promise.all([begin(), begin()]);
 		assert.deepEqual(both.map((each) => each === null).sort(), [false, true], "one under way at most");
 		const begun = both.find((each) => each !== null)!.line.review;

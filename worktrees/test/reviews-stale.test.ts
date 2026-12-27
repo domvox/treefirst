@@ -20,7 +20,18 @@ import { ReviewsStore } from "../reviews-store.ts";
 import { SessionWorkers } from "../workers-contract.ts";
 import { amid } from "./between.ts";
 import { git, mainState } from "./repositories.ts";
-import { approves, bash, commitsOnce, eventually, finds, later, type R, reviewing, submit } from "./reviewing.ts";
+import {
+	approves,
+	bash,
+	commitsOnce,
+	eventually,
+	finds,
+	type Given,
+	later,
+	type R,
+	reviewing,
+	submit,
+} from "./reviewing.ts";
 import { helper } from "./rights.ts";
 
 const PATH = process.env.PATH;
@@ -126,6 +137,79 @@ describe("an approval", () => {
 	});
 });
 
+describe("what is judged", () => {
+	it("is what the reviewer was given: a message taken back while its review is made, and sent again after, is another task", async () => {
+		const { h } = await r.orchestrator("Snapshot");
+		await r.worked(h, "snapshot");
+		r.workers.set("snapshot", () => "Nothing to do.");
+		const MESSAGE = "Round down, never up.";
+		const stop = new AbortController();
+		const say = (call: string, signal?: AbortSignal) =>
+			h.host.root(
+				async (ctx) =>
+					(await ctx.get(SessionWorkers, { session: h.session })).message(
+						{ key: "snapshot", message: MESSAGE, call },
+						ctx,
+					),
+				signal === undefined ? context : withAbortSignal(signal, context),
+			);
+		let given: Given | undefined;
+		r.reviewers.set("snapshot", (its, at, asked) => {
+			given = its;
+			return approves(its, at, asked);
+		});
+		// The message is noted and waits at the worker's gate; a review starts meanwhile, and while its checkout is made the
+		// message is stopped. Git holds both, each at its moment.
+		const { dir } = r.w.at;
+		const [atGate, go, atMaking, made] = ["at-gate", "go-gate", "at-making", "go-making"].map((name) =>
+			join(dir, name),
+		);
+		const real = join(git(dir, "--exec-path"), "git");
+		const wait = (at: string, until: string) =>
+			`[ -e '${at}' ] || { : > '${at}'; while [ ! -e '${until}' ]; do sleep 0.05; done; }`;
+		const script = `#!/bin/sh
+case "$*" in
+"rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir") [ -e '${atGate}' ] || { ${wait(atGate!, go!)}; };;
+"worktree add --quiet --detach"*) ${wait(atMaking!, made!)};;
+esac
+exec '${real}' "$@"
+`;
+		const file = join(dir, "bin", "git");
+		await writeFile(file, script, { mode: 0o755 });
+		let asked: Promise<unknown>;
+		try {
+			const saying = say("first", stop.signal).catch(() => undefined);
+			await eventually("the message at the gate", () => existsSync(atGate!));
+			asked = r.ask(h, "snapshot", 0);
+			await eventually("the checkout being made", () => existsSync(atMaking!));
+			stop.abort(new Error("stopped"));
+			await saying;
+			await writeFile(go!, "");
+			await eventually("the message taken back", async () => (await noted(h)).length === 1);
+			await writeFile(made!, "");
+			await asked;
+		} finally {
+			await writeFile(go!, "");
+			await writeFile(made!, "");
+			await rm(file);
+		}
+		await eventually("a verdict", async () => (await r.lines(h))[0]!.endedAt !== null);
+		assert.equal((await r.lines(h))[0]!.state, "approved");
+		assert.notEqual(await r.mark(h), "approved", "the worker was asked for less than what was judged");
+		assert.equal((await say("second")).kind, "sent");
+		await r.done(h, "snapshot");
+		const mark = await r.mark(h);
+		assert.ok(
+			mark !== "approved" || given!.messages.includes(MESSAGE),
+			`approved, and the reviewer was given ${JSON.stringify(given!.messages)}`,
+		);
+		assert.deepEqual(given!.messages, [MESSAGE], "what its run is of is what it was given");
+		assert.equal(mark, "outOfDate", "sent by another call it is another message");
+		assert.equal(await kind(r.ask(h, "snapshot")), "approved");
+		assert.deepEqual([(await r.lines(h)).length, given!.messages], [2, [MESSAGE]]);
+	});
+});
+
 describe("another person's reviewer", () => {
 	/** An orchestrator with the reviewer turned on by Bo, whose reviews of `key` end without a verdict. */
 	const ofBo = async (key: string) => {
@@ -160,6 +244,24 @@ describe("another person's reviewer", () => {
 		const lines = await r.lines(h);
 		assert.equal(lines.length, 3);
 		assert.notEqual(lines[2]!.setting, lines[1]!.setting);
+	});
+
+	it("still says that it was stopped once it is off, though that one started nothing", async () => {
+		const { h } = await r.orchestrator("Stopped anew");
+		r.reviewers.set("anew", (_given, at) =>
+			at === 0 ? submit({ verdict: "cannot", summary: "No compiler." }) : "ok",
+		);
+		await r.worked(h, "anew");
+		assert.equal(await kind(r.ask(h, "anew")), "owner");
+		await r.setReviewer(h, null);
+		await r.setReviewer(h);
+		assert.equal(await kind(r.ask(h, "anew")), "owner", "turned on anew it asks anew");
+		const [asked] = (await about("anew")).filter(({ request }) => request !== undefined);
+		await r.reply(asked!.request, null);
+		assert.equal(await kind(r.ask(h, "anew")), "stopped");
+		assert.equal((await r.lines(h)).length, 2);
+		await r.setReviewer(h, null);
+		assert.equal(await r.mark(h), "stopped");
 	});
 
 	it("ends the reviews under way of the one before: no verdict of theirs is taken, and their agent stops", async () => {
@@ -258,6 +360,39 @@ describe("findings", () => {
 		assert.deepEqual(again.kind === "changes" && again.sure, true, JSON.stringify(again));
 		assert.equal(await r.o.answersOf(row!.session), 2, "it got them once");
 		assert.equal(await kind(r.ask(h, "unsure")), "approved", "its fix is looked at");
+	});
+
+	it("whose sending had no answer keep its time, also when they are refused for sure in between", async () => {
+		const { h } = await r.orchestrator("Unsure twice");
+		r.reviewers.set("twice", (given, at, asked) =>
+			(given.earlier.length === 0 ? finds(1) : approves)(given, at, asked),
+		);
+		const worker = await r.worked(h, "twice");
+		await r.ask(h, "twice", 0);
+		await eventually("the findings", async () => (await r.lines(h))[0]!.endedAt !== null);
+		const wire = losing();
+		try {
+			await r.ask(h, "twice", 0);
+		} finally {
+			wire.end();
+		}
+		await eventually("the worker's fix", async () => (await r.o.answersOf(worker.session)) === 2);
+		// The switch of the place is off for a moment: then nothing is sent, and that is sure.
+		const branch = git(worker.path, "branch", "--show-current");
+		const held = amid(
+			r.w.at.dir,
+			"before",
+			"rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir",
+			() => git(worker.path, "switch", "--quiet", "-c", "elsewhere"),
+			() => r.ask(h, "twice", 0),
+			"merge-base",
+		);
+		const refusal = (await held).answer;
+		assert.equal(refusal.kind, "refused", JSON.stringify(refusal));
+		git(worker.path, "switch", "--quiet", branch);
+		const again = await r.ask(h, "twice", 0);
+		assert.deepEqual(again.kind === "changes" && again.sure, true, JSON.stringify(again));
+		assert.equal(await kind(r.ask(h, "twice")), "approved", "its fix is looked at, and at once");
 	});
 
 	it("that the worker's model failed at end in a question, not in waiting for good", async () => {

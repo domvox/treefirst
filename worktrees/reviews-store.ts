@@ -40,6 +40,7 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { parentOf } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
+import { Given, TaskPart } from "./review-subject.ts";
 import {
 	Check,
 	Earlier,
@@ -81,18 +82,13 @@ const PRIVATE = {
 	sentAt: int(),
 	/** Which sending of them that was, from 1 on; 0: none may be out. */
 	trying: int(),
+	/** What it was given (`review-subject.ts`), while it is under way; `null`: it is over, and nobody needs it any more. */
+	given: union([Given, nul()]),
 };
 
 /** A run as the store has it, its report too. */
 export const ReviewRow = obj({ line: ReviewLine, report: Report, ...PRIVATE });
 export type ReviewRow = Static<typeof ReviewRow>;
-
-/**
- * A part of what a worker was asked. `call`: which call sent it (`""`: its task). `known` false: it was sent while no
- * reviewer was on, and what it says is not kept. `whole`: of a task, that nothing it was sent before is unknown.
- */
-const TaskPart = obj({ call: str(), text: str(), known: bool(), whole: bool() });
-export type TaskPart = Static<typeof TaskPart>;
 
 /** A question the owner was asked after `after`. `say`: `open` until it is known; `none`: it ended without an answer. */
 const Asked = obj({
@@ -130,6 +126,7 @@ const NewRun = obj({
 		previous: str(),
 		rules: arr(str()),
 	}),
+	given: Given,
 	open: int(),
 });
 export type NewRun = Static<typeof NewRun>;
@@ -200,8 +197,11 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 			}),
 			union([ReviewRow, nul()]),
 		),
-		/** Right before the findings of `review` are sent, at `at`: tried again after a lost answer, the first time stays. */
-		sending: method(obj({ review: ReviewId, at: int() })),
+		/**
+		 * Right before the findings of `review` are sent, at `at`: tried again after a lost answer, the first time stays.
+		 * Whether this is the first try: of an earlier one nobody knows whether it arrived, whatever becomes of this.
+		 */
+		sending: method(obj({ review: ReviewId, at: int() }), bool()),
 		/** What became of that: the worker has them, or surely not. Of one nobody knows of nothing is said. */
 		sent: method(obj({ review: ReviewId, arrived: bool() })),
 		/** What was made for a run, or became of it: written also once the run is over, as it is there all the same. */
@@ -296,6 +296,7 @@ const Runs = worktreesPlugin.table("reviews", {
 		reminded: bool(),
 		sentAt: int(),
 		trying: int(),
+		given: json(union([Given, nul()]), { version: 1 }),
 		report: json(Report, { version: 1 }),
 	},
 	key: ["review"],
@@ -430,6 +431,7 @@ const rowOf = (row: StoredRun & StoredReport & Omit<ReviewRow, "line" | "report"
 	reminded: row.reminded,
 	sentAt: row.sentAt,
 	trying: row.trying,
+	given: row.given,
 });
 
 /** Run `row`, whole, as people see it. */
@@ -498,7 +500,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			which: (run: { readonly setting: SettingId; readonly grant: GrantId }) => boolean,
 		): Promise<ReviewRow[]> => {
 			const ended: ReviewRow[] = [];
-			const off = { state: "failed", why: "turnedOff", detail: "", endedAt: epochNow() } as const;
+			const off = { state: "failed", why: "turnedOff", detail: "", given: null, endedAt: epochNow() } as const;
 			for await (const each of tx.rows(runs, ofOrchestrator({ orchestrator }))) {
 				if (each.endedAt !== 0 || !which(each)) continue;
 				const next = { ...each, ...off };
@@ -651,7 +653,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			advance: ({ review, ...known }, ctx) => change(review, known, ctx),
 			end: ({ review, state, why, detail }, ctx) =>
-				change(review, { state, why, detail: detail.slice(0, 1000), endedAt: epochNow() }, ctx),
+				change(review, { state, why, detail: detail.slice(0, 1000), given: null, endedAt: epochNow() }, ctx),
 			judge: ({ review, state, left, ...rest }, ctx) =>
 				change(
 					review,
@@ -659,6 +661,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						...rest,
 						state,
 						left: left ?? -1,
+						given: null,
 						endedAt: epochNow(),
 						...(state === "failed" ? { why: "couldNot", detail: rest.report.summary.slice(0, 1000) } : {}),
 					},
@@ -667,9 +670,9 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			sending: ({ review, at }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(runs, { review });
-					if (row !== undefined && row.trying !== row.sent + 1)
-						tx.put(runs, { ...row, trying: row.sent + 1, sentAt: at });
-					return null;
+					if (row === undefined || row.trying === row.sent + 1) return false;
+					tx.put(runs, { ...row, trying: row.sent + 1, sentAt: at });
+					return true;
 				}, ctx),
 			sent: ({ review, arrived }, ctx) =>
 				self.tx(async (tx) => {

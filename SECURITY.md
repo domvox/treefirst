@@ -46,5 +46,5 @@ On this repository’s GitHub page, open **Security → Report a vulnerability**
 
 - The plugin keeps no token. `gh` and `tea` use their own sign-ins on the session’s machine.
 - It talks to the git remote (fetch, and push after confirmation) and, for pull requests, to the forge.
-- **With a reviewer on**, Pi also stores the workers’ task texts, the orchestrator’s messages and the reviewer’s findings, until the orchestrator’s session is removed. The code, the task and the messages go to the provider of the reviewer’s model: a second one, if it is another than the workers’.
+- **With a reviewer on**, Pi also stores the workers’ task texts, the orchestrator’s messages and the reviewer’s findings, until the orchestrator’s session is removed, and the project’s rules while a review is under way. The code, the task and the messages go to the provider of the reviewer’s model: a second one, if it is another than the workers’.
 - Pi stores folder names, branches, drafts and notes. Keep passwords out of notes. **Go on later** stores a checksum of uncommitted changes, not copies of the files.

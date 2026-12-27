@@ -306,8 +306,8 @@ each, looked at when somebody asks. **Tokens and money are not limited**, neithe
 The model has to be another than the worker's; the pane shows it beside the one new workers start with.
 
 **What is stored while it is on:** task texts, the orchestrator's messages and the findings, in Pi's store. Of a message sent
-while it is off only that there was one, and only for a worker something is stored of already. They go when the
-orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
+while it is off only that there was one, and only for a worker something is stored of already. While a review is under way,
+also all it was given, the project's rules among it. They go when the orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
 
 **The commit gives the reviewer no instructions through Pi.** Its session stands above the checkout, so no `AGENTS.md`, skill,
 prompt template or `.pi/mcp.json` of the commit is loaded, and no review starts while such a file lies in
