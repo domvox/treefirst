@@ -1718,6 +1718,15 @@
 		font-size: 0.78125rem;
 	}
 
+	/* Clear of the words of the stations beside it. */
+	.beside {
+		display: none;
+	}
+
+	.stop[data-at="merged"] .caption {
+		max-inline-size: 5.5rem;
+	}
+
 	.identity {
 		gap: 0.625rem;
 	}
@@ -1735,8 +1744,7 @@
 
 /* A word that is wider than its station: there the sign says it, which the key names. */
 @container metro (inline-size < 45rem) {
-	.caption[data-long],
-	.beside {
+	.caption[data-long] {
 		display: none;
 	}
 

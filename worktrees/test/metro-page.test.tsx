@@ -588,6 +588,21 @@ describe("Metro only shows", () => {
 });
 
 describe("Metro of the server's own lines", () => {
+	for (const width of [380, 660, 730, 760, 860, 900, 1280])
+		it(`keeps the words of two stations apart at ${width} px`, async () => {
+			await metro(mapOf(await targets()), { viewport: { ...WIDE, width }, language: "pl" });
+			await drawn(8);
+			for (const line of lines()) {
+				const boxes = [...line.querySelectorAll("[data-at] [class*=caption]")]
+					.map((caption) => caption.getBoundingClientRect())
+					.filter((box) => box.width > 0);
+				for (const [at, box] of boxes.entries()) {
+					const gap = at === 0 ? undefined : box.left - boxes[at - 1]!.right;
+					assert.ok(gap === undefined || gap >= 8, `${line.dataset.metroLine}, word ${at}: ${gap} px`);
+				}
+			}
+		});
+
 	for (const [width, viewport] of WIDTHS)
 		it(`names each other target than the default branch, and what did not run, at ${width}`, async () => {
 			const { page } = await metro(mapOf(await targets()), { viewport, language: "pl" });
