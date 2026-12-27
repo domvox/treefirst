@@ -3,7 +3,7 @@
 // who may configure the session's agents, making one or attaching an existing branch. Of a worktree git no longer has as
 // it was made (gone from disk, say) it says what is wrong, and offers both again. Under them the branch's pull request
 // (`pull-request-part.tsx`), the other open worktrees that change the same files (`overlap-part.tsx`), the record to
-// go on from (`resume-part.tsx`), the session as its project's orchestrator, or as a worker (`workers-part.tsx`), and the
+// go on from (`resume-part.tsx`), the session as its project's orchestrator, or as a worker (`workers-part.tsx`), its reviews (`reviewer-part.tsx`), and the
 // repository's worktrees, to remove one (`removal-part.tsx`).
 
 import { Button } from "@earendil-works/elanor-react";
@@ -31,6 +31,7 @@ import { OverlapPart } from "./overlap-part.tsx";
 import { PullRequestPart, useUnsent } from "./pull-request-part.tsx";
 import { RemovalPart } from "./removal-part.tsx";
 import { ResumePart } from "./resume-part.tsx";
+import { ReviewerPart } from "./reviewer-part.tsx";
 import { useSessionWorktree } from "./use-session-worktree.ts";
 import { useLeads, WorkersList, WorkersPart } from "./workers-part.tsx";
 import styles from "./worktrees.module.css";
@@ -100,6 +101,7 @@ export function SessionWorktreePane({ session }: { readonly session: SessionId }
 				<ResumePart again={again} amiss={amiss !== ""} key={`resume ${current.worktree}`} session={session} />
 			) : null}
 			<WorkersPart may={may} session={session} />
+			<ReviewerPart again={again} may={may} session={session} />
 			{may ? <RemovalPart onRemoved={askAgain} session={session} /> : null}
 			<RowNote>{t("keepNote")}</RowNote>
 		</div>

@@ -16,13 +16,15 @@ import {
 	RequestInbox,
 	ThingsList,
 	until,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { CompatibleKind } from "@earendil-works/pi-roam/v1/providers";
 import { type ExecutionEnv, Things } from "@earendil-works/pi-roam/v1/server";
 import { type TestHarness, within } from "@earendil-works/pi-roam/v1/testing";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
-import { FREE, guarded, nearestOf, neededBy, placedIn } from "../gate.ts";
+import { FREE, guarded, nearestOf, neededBy, placedIn, reviewerOf } from "../gate.ts";
+import type { Held } from "../reviewer-contract.ts";
 import { orchestration, started } from "./orchestration.ts";
 import { git, mainState, type Repositories, repositories } from "./repositories.ts";
 import { standIn } from "./stand-in.ts";
@@ -39,6 +41,80 @@ beforeEach(async () => {
 	git(at.shop, "worktree", "add", "--quiet", "-b", "own", tree);
 });
 afterEach(() => at.remove());
+
+describe("whether the session is a reviewer", () => {
+	const HELD = {
+		review: "r1",
+		repository: "/r",
+		folder: "/f",
+		path: "/f/p",
+		commit: "c",
+		over: false,
+	} as unknown as Held;
+	/** Answers in turn; one that is `undefined` never comes, and heeds no bound. */
+	const server = (...answers: readonly (Held | null | undefined)[]) => {
+		let asked = 0;
+		const ask = () => {
+			const answer = answers[Math.min(asked, answers.length - 1)];
+			asked += 1;
+			return answer === undefined ? new Promise<never>(() => {}) : Promise.resolve(answer);
+		};
+		return { ask, asked: () => asked };
+	};
+
+	it("holds up a call for a bounded time, and is no `no` when it isn't known by then", async () => {
+		const { ask } = server(undefined, null);
+		const reviewer = reviewerOf(ask, 100);
+		const from = Date.now();
+		await assert.rejects(reviewer(context));
+		assert.ok(Date.now() - from < 5000, "it waited no longer than told");
+		assert.equal(await reviewer(context), null, "asked again, it is known");
+	});
+
+	it("is asked once of a session that is none, and each time of one that is", async () => {
+		const none = server(null);
+		const plain = reviewerOf(none.ask);
+		for (let each = 0; each < 3; each++) assert.equal(await plain(context), null);
+		assert.equal(none.asked(), 1);
+		const one = server(HELD, { ...HELD, over: true });
+		const reviewer = reviewerOf(one.ask);
+		assert.deepEqual([(await reviewer(context))?.over, (await reviewer(context))?.over], [false, true]);
+	});
+
+	it("stays so once it was: neither silence nor a server that knows it no more lets it go", async () => {
+		const { ask } = server(HELD, undefined, null);
+		const reviewer = reviewerOf(ask, 100);
+		await reviewer(context);
+		await assert.rejects(reviewer(context));
+		assert.equal((await reviewer(context))?.over, true);
+		assert.equal((await reviewer(context))?.review, HELD.review);
+	});
+
+	it("is one question for all who come while it is out; one whose asker was stopped is asked by the next", async () => {
+		let asked = 0;
+		const answers: ((held: Held | null) => void)[] = [];
+		const reviewer = reviewerOf(() => {
+			asked += 1;
+			return new Promise((answer) => answers.push(answer));
+		}, 5000);
+		const stop = new AbortController();
+		const first = reviewer(withAbortSignal(stop.signal, context));
+		const [second, third] = [reviewer(context), reviewer(context)];
+		assert.equal(asked, 1);
+		stop.abort(new Error("stopped"));
+		await assert.rejects(first);
+		for (let turn = 0; turn < 20 && asked < 2; turn++) await new Promise((next) => setImmediate(next));
+		assert.equal(asked, 2, "one of the others asks, for both");
+		answers[1]!(HELD);
+		assert.deepEqual([(await second)?.review, (await third)?.review], [HELD.review, HELD.review]);
+	});
+
+	it("is heard when the server asks anew, whatever was known", async () => {
+		const reviewer = reviewerOf(server(null, HELD).ask);
+		assert.equal(await reviewer(context), null);
+		assert.equal((await reviewer(context, true))?.review, HELD.review);
+	});
+});
 
 describe("a pinned command", () => {
 	/** Runs `command`, guarded for `folder` of `tree`, in a shell started in `cwd`. */

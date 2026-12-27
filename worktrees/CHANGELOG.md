@@ -5,6 +5,19 @@
 - Where a worktree is needed, agents may ask people of their session a question, see how it stands and take it back
   (`ask`, `requests` and `withdraw` of `pi__things__workspace`), with or without a worktree. Asking for rights
   (`ask_elevation`) or for a thing, and the rest of that namespace, stay blocked.
+- A reviewer, off by default. A person picks a model and a number of reviews in the orchestrator's Worktree pane. When the
+  orchestrator asks, a fresh session judges one exact commit of a worker against its task, in a checkout of its own above
+  which it stands, so that nothing in the commit instructs it. Problems go to the worker; an approval counts only for that
+  commit and task, is a model's opinion, and sends or merges nothing.
+  Where the reviewer did not get the whole task or all rules, nothing is approved: a person judges the rest.
+- The gate holds a reviewer's session to reading, `bash` in its unchanged checkout, and handing its verdict in, whatever
+  the switch says, for as long as that session exists.
+- The person who turned it on is asked in Pi's Inbox when the rounds make no progress.
+
+### Changed
+
+- While a reviewer is on, Pi stores the workers' task texts, the orchestrator's messages and the findings.
+- The plugin needs `pi.providers`, for the model picker.
 
 ## [0.4.0]
 

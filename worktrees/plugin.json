@@ -5,5 +5,5 @@
 	"title": "Worktrees",
 	"description": "Agents of a project that needs isolation only change files in the session's own verified git worktree.",
 	"icon": "call_split",
-	"requires": ["pi.environments", "pi.files", "pi.harness", "pi.sessions"]
+	"requires": ["pi.environments", "pi.files", "pi.harness", "pi.providers", "pi.sessions"]
 }

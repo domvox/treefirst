@@ -20,6 +20,8 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
   session's worktree there.
 - **An orchestrator**, off by default: one session of a project that a person lets start workers, each a session with
   its own worktree. See [Orchestrator](#orchestrator).
+- **A reviewer**, off by default: when the orchestrator asks, a fresh session on another model judges one commit of a
+  worker against its task. See [Reviewer](#reviewer).
 - **Pull request** in the pane, on GitHub or Forgejo: how the branch stands, a draft an agent may write, and sending it
   after a person's yes. See [Pull request](#pull-request).
 - **Other open worktrees** in the pane: which of them change files this one changes. See
@@ -30,14 +32,18 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
 
 ## What the gate does
 
-| Tool | Where the switch is on |
-|---|---|
-| `read`, `codemode`, `info`, the docs tools, the subagent tools, a terminal's `list`, `read` and `capture` | run |
-| the orchestrator's `start`, `message`, `read` and `list` | run; the server refuses them without the role |
-| `domko__worktrees__drafts__propose` | runs; it only writes a draft in Pi |
-| `pi__things__workspace__ask`, `requests` and `withdraw`: ask people of the session a question, see how it stands, take it back | run |
-| `bash`, `write`, `edit` | run only in the session's own verified worktree |
-| everything else: opening or typing in terminals, MCP servers, asking for rights (`ask_elevation`) or for a thing (`request`), making, sharing or changing things, switching plugins, unknown tools | blocked |
+| Tool | Where the switch is on | In a reviewer's session, whatever the switch says |
+|---|---|---|
+| `read`, `codemode` | run | run; `read` takes a relative path from the checkout |
+| `info`, the docs tools, the subagent tools, a terminal's `list`, `read` and `capture` | run | blocked |
+| the orchestrator's `start`, `message`, `read` and `list` | run; the server refuses them without the role | blocked |
+| `domko__worktrees__drafts__propose` | runs; it only writes a draft in Pi | blocked |
+| `domko__worktrees__reviews__ask` | runs; the server refuses it without a reviewer | blocked |
+| `domko__worktrees__reviews__submit` | runs; the server refuses it | runs; the server decides |
+| `pi__things__workspace__ask`, `requests` and `withdraw`: ask people of the session a question, see how it stands, take it back | run | blocked |
+| `bash` | runs only in the session's own verified worktree | runs only while its review is under way and its checkout is the very commit |
+| `write`, `edit` | run only in the session's own verified worktree | blocked |
+| everything else: opening or typing in terminals, MCP servers, asking for rights (`ask_elevation`) or for a thing (`request`), making, sharing or changing things, switching plugins, unknown tools | blocked | blocked |
 
 A question needs no worktree. It waits in the Inbox of the people who may answer, and the answer goes back to the agent
 that asked. An answer gives no rights and lifts no block. The agent writes the question, its choices and its reason, and
@@ -56,7 +62,7 @@ A session is never put back in the main checkout to go on.
 
 **Disable here** on the switch does not turn the gate off: agents then can't read it, and every call that
 needs it is blocked, `bash`, `write` and `edit` among them, each after waiting those 15 seconds. What the table's first
-four rows name still runs. To turn it off at a place, **Override here** and switch it off; while it is disabled
+seven rows name still runs. To turn it off at a place, **Override here** and switch it off; while it is disabled
 there, first take that back (the project's settings → **Disabled here** → **Enable**).
 
 ## Create and Attach
@@ -211,7 +217,8 @@ workers"** in its Worktree pane. Its main agent can then, without a click per wo
 
 A `read` waits at most 120 seconds; ask again for longer tasks, and read the answer once more after the worker is idle.
 
-There is no tool to stop, merge, push, archive or delete: a person does that.
+There is no tool to stop, merge, push, archive or delete: a person does that. The server stops only its own
+[reviewers](#reviewer), when their review is over early.
 
 **Who may turn it on:** a person with Configure on the session and Use of its machine who may make sessions in the
 project. The project's Worktrees switch must be on and the session must stand in a repository. A project has one
@@ -275,6 +282,63 @@ What to know before turning it on:
   off waits for a message on its way.
 - Two workers' branches may change the same files. A worker's Worktree pane says so when a person opens it ("Other open
   worktrees"); no agent is told, and nothing is stopped or merged.
+
+## Reviewer
+
+Off until a person turns it on in the orchestrator's Worktree pane, with a model and a number of reviews. A reviewer is a
+session of its own, in the name and at the cost of that person, with a checkout of exactly one commit
+(`<repository>.worktrees/review-<id>`, on no branch).
+
+**The orchestrator has to ask**, with `domko__worktrees__reviews__ask({ key, waitSeconds? })`. Nothing is reviewed by
+itself. A worker nobody asked about shows "Not reviewed".
+
+1. The worker has to be idle, with everything committed. The reviewer gets its task, the orchestrator's later messages, the
+   earlier problems and the project's rules as they were before the change; never what the worker answered.
+2. It approves, or names problems, each with a file, a line and how it was shown. Only defects, broken rules and missing
+   proof block; advice doesn't.
+3. The worker gets the problems word for word, as reports and not as orders. The next `ask` reviews its new commit.
+
+**What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
+committed or another message to the worker makes it "Approval out of date", also a message sent while the reviewer is off. It sends, merges and opens nothing, and no
+verdict keeps a person from sending. It is not the forge's review, which the pull request shows.
+
+**When the reviewer did not get everything**, its problems still go to the worker, but it approves nothing: the review is
+`incomplete`, "Judge the rest yourself", with why. A person has to judge what it did not see. That is so when
+
+- a message went to the worker while the reviewer was off, or before it was first turned on,
+- the orchestrator's messages to that worker are longer than 200,000 characters together: the oldest are left out,
+- the project's rules at the base are longer than 60,000 characters: the end is left out.
+
+**It does not know** what a person writes straight to a worker, and nothing here says so: an approval stays then until the
+worker changes something. Have the orchestrator pass on what the review should count.
+
+**When it stops and asks you.** After two rounds in a row without fewer open problems, five rounds, two reviews without a
+verdict, or when the worker ended without changing anything, the person who turned it on gets a question in Pi's Inbox. A
+yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
+answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
+another one, whose person is asked anew. Turning it on takes it over from another person, whose reviews under way end.
+
+**Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
+each, looked at when somebody asks. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
+The model has to be another than the worker's; the pane shows it beside the one new workers start with.
+
+**What is stored while it is on:** task texts, the orchestrator's messages and the findings, in Pi's store. Of a message sent
+while it is off only that there was one, and only for a worker something is stored of already. While a review is under way,
+also all it was given, the project's rules among it. They go when the orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
+
+**The commit gives the reviewer no instructions through Pi.** Its session stands above the checkout, so no `AGENTS.md`, skill,
+prompt template or `.pi/mcp.json` of the commit is loaded, and no review starts while such a file lies in
+`<repository>.worktrees`. A commit that changes such files says so beside its verdict.
+
+**Its shell is no sandbox.** It may run tests, and so anything else you could. `git` is asked before each command and at the
+end whether the checkout is still the commit; with a committed file changed the review is void. A change made and undone in
+one command, or anything written elsewhere, is not noticed.
+
+A session once made as a reviewer stays one: when its review is over it can only read, also after its orchestrator was
+removed. **Remove checkout** under a finished review takes its folder away, never forced: git refuses with new or changed
+files. The files git ignores go with it.
+
+Turning the reviewer or the orchestrator off ends its reviews at once, and a verdict handed in later is not taken.
 
 ## Same files in two worktrees
 

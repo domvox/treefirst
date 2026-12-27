@@ -12,6 +12,7 @@ import { DRAFT_SWITCHES, DraftToolsKind } from "./lifecycle-contract.ts";
 import { messages } from "./messages.ts";
 import { PlaceSettings } from "./place-settings.tsx";
 import { worktreesPlugin } from "./plugin.ts";
+import { REVIEW_SWITCHES, ReviewToolsKind } from "./reviewer-contract.ts";
 import { WORKER_SWITCHES, WorkersToolsKind } from "./workers-contract.ts";
 import { ComposerChip, HeaderChip } from "./worktree-chip.tsx";
 import { WorktreePaneView } from "./worktree-pane.tsx";
@@ -67,6 +68,18 @@ export default defineFacet((_host, self) => {
 			message: { label: messages.message("toolMessage") },
 			read: { label: messages.message("toolRead") },
 			list: { label: messages.message("toolList") },
+		},
+	});
+	switchesPage(self, ReviewToolsKind, {
+		makeRow: CheckRow,
+		title: messages.message("reviewsTitle"),
+		icon: CallSplitIcon,
+		switches: REVIEW_SWITCHES,
+		note: messages.message("reviewsNote"),
+		hiddenLine: messages.message("reviewsHidden"),
+		labels: {
+			ask: { label: messages.message("toolAsk") },
+			submit: { label: messages.message("toolSubmit") },
 		},
 	});
 	self.contribute(Translations, messages.translations);

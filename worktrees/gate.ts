@@ -9,10 +9,20 @@
 //   own `pwd` and stops, `write` and `edit` get the file's full path.
 // - Everything else is blocked: terminals, MCP servers, plugin switches, and any tool this file has not heard of.
 //
+// A reviewer's session is held first, and whatever the switch says (`reviewing`): it reads, hands its verdict in, and runs
+// `bash` in its checkout while git says that is still the very commit. Nothing else, subagents too.
+//
 // Whatever goes wrong here blocks (Durable blocks a call whose hook throws, too). It is no sandbox: a command that
 // passed may still name any path (`README.md`, "What this does not protect from").
 
-import { type Context, type JsonValue, type SessionId, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	awaitWithContext,
+	type Context,
+	type JsonValue,
+	type SessionId,
+	until,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import {
 	type ConversationKey,
 	conversationId,
@@ -24,6 +34,8 @@ import { type ConversationId, chord, type HookRegistration, hook, ToolTask } fro
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { SessionWorktree, type Worktree } from "./contract.ts";
 import { below, joinPath, parentOf } from "./names.ts";
+import { quickLook } from "./review-checkout.ts";
+import { type Held, type ReviewGateAnswer, SessionReviews } from "./reviewer-contract.ts";
 import type { GateAnswer } from "./workers-contract.ts";
 import { standing } from "./worktree-git.ts";
 
@@ -40,6 +52,9 @@ export const FREE: ReadonlySet<string> = new Set([
 	"domko__worktrees__workers__message",
 	"domko__worktrees__workers__read",
 	"domko__worktrees__workers__list",
+	// Nor do these: the server has another session look at a commit, or takes what it says.
+	"domko__worktrees__reviews__ask",
+	"domko__worktrees__reviews__submit",
 	"pi__docs__tools__list",
 	"pi__docs__tools__read",
 	// A question to people of the session, its state, and taking it back: text in Pi. Not the rest of that namespace:
@@ -71,7 +86,60 @@ export type Gated = {
 	readonly session: SessionId;
 	readonly harness: () => Pick<OpenHarness, "location" | "env"> | undefined;
 	readonly needed: Needed;
+	readonly reviewer: Reviewer;
 };
+
+/** What the session's reviewer role is: `null`, it has none. `anew`: asked of the server now, whatever was known. */
+export type Reviewer = (context: Context, anew?: boolean) => Promise<Held | null>;
+
+/** How long a call waits to hear whether its session is a reviewer (a cold server, a reload) before it is blocked. */
+const REVIEWER_MS = 15_000;
+
+/** What the server says now of session `session` as a reviewer. */
+export const askHeld =
+	(session: SessionId) =>
+	(context: Context): Promise<Held | null> =>
+		chord(async (ctx) => (await ctx.get(SessionReviews, { session })).held({}, ctx), context);
+
+/**
+ * Whether a session is a reviewer, asked with `ask`, `waitMs` at most: rejects when that isn't known by then, and asks anew
+ * the next time. That it is none is kept, so any other session waits for it once, and not at all where it was asked as the
+ * session opened (`worker.ts`): a reviewer is told nothing before the server had its gate ask anew (`reviewingNow`). That
+ * it is one is asked each time, as its review ends. The store keeps which sessions were ever made as reviewers, so one whose
+ * orchestrator was removed is one still, and over; should it be known no more, it is so here all the same.
+ */
+export function reviewerOf(ask: (context: Context) => Promise<Held | null>, waitMs = REVIEWER_MS): Reviewer {
+	let known: Held | null | undefined;
+	/** The question under way: whoever comes meanwhile waits for its answer, too. */
+	let asking: { readonly answer: Promise<Held | null>; readonly by: Context } | undefined;
+	const asked = async (context: Context): Promise<Held | null> => {
+		const bound = withAbortSignal(AbortSignal.timeout(waitMs), context);
+		// Bound here, too: whoever is asked may not heed it.
+		const held = await awaitWithContext(ask(bound), bound);
+		known = held ?? (known ? { ...known, over: true } : null);
+		return known;
+	};
+	return async (context, anew = false) => {
+		if (known === null && !anew) return null;
+		while (asking !== undefined && !anew) {
+			const under = asking;
+			try {
+				return await awaitWithContext(under.answer, context);
+			} catch (error) {
+				context.abortSignal?.throwIfAborted();
+				if (under.by.abortSignal?.aborted !== true) throw error;
+				// Who asked was stopped, which says nothing of the answer: the next one asks, for all who still wait.
+			}
+		}
+		const mine = { answer: asked(context), by: context };
+		asking = mine;
+		try {
+			return await mine.answer;
+		} finally {
+			if (asking === mine) asking = undefined;
+		}
+	};
+}
 
 /** A tool call's arguments as a hook sees them. */
 type Arguments = { readonly [name: string]: JsonValue };
@@ -80,6 +148,18 @@ type Arguments = { readonly [name: string]: JsonValue };
 export function gate(gated: Gated): HookRegistration {
 	return hook(ToolTask, {
 		beforeTool: async (call, api, context) => {
+			let held: Held | null;
+			try {
+				held = await gated.reviewer(context);
+			} catch {
+				context.abortSignal?.throwIfAborted();
+				return {
+					block:
+						"worktrees: nothing was run: whether this session is a reviewer, which only reads, can't be told now. " +
+						"Try it again in a moment.",
+				};
+			}
+			if (held !== null) return reviewing(gated, held, call.name, call.arguments as Arguments, api, context);
 			if (FREE.has(call.name)) return undefined;
 			const needed = await gated.needed(context);
 			if (needed === false) return undefined;
@@ -88,8 +168,8 @@ export function gate(gated: Gated): HookRegistration {
 				return blocked(`${call.name} can't be held to a worktree, so it is off where one is needed`);
 			const found = await verified(gated, api.conversationId, context);
 			if (typeof found === "string") return blocked(found);
-			const held = await pinned(call.name, call.arguments as Arguments, found, context);
-			return typeof held === "string" ? blocked(held) : { arguments: held };
+			const args = await pinned(call.name, call.arguments as Arguments, found, context);
+			return typeof args === "string" ? blocked(args) : { arguments: args };
 		},
 	});
 }
@@ -107,6 +187,74 @@ export async function heldNow(gated: Gated, key: ConversationKey, context: Conte
 		? { kind: "not", why: found.slice(0, 2000) }
 		: { kind: "held", worktree: found.own.worktree };
 }
+
+/** The tools of a reviewer that pass as they are: a script's own calls come to the gate each. */
+const REVIEWS: ReadonlySet<string> = new Set(["codemode", "domko__worktrees__reviews__submit"]);
+
+/** What the gate does with a call of a reviewer's session (see the file's head). */
+async function reviewing(
+	gated: Gated,
+	held: Held,
+	name: string,
+	args: Arguments,
+	{ conversationId: conversation }: { readonly conversationId: ConversationId },
+	context: Context,
+): Promise<{ readonly block: string } | { readonly arguments: Arguments } | undefined> {
+	const no = (why: string) => ({
+		block:
+			`worktrees: nothing was run. This session reviews one commit, and ${why}. Don't work around this: end with the ` +
+			"tool domko__worktrees__reviews__submit.",
+	});
+	if (REVIEWS.has(name)) return undefined;
+	if (name === "read") {
+		if (typeof args.path !== "string") return no("the call has no path");
+		return /^(~|\/|file:)/.test(args.path)
+			? undefined
+			: { arguments: { ...args, path: joinPath(held.path, args.path) } };
+	}
+	if (name !== "bash") return no(`${name} is off in it: it reads, runs commands in its checkout, and submits`);
+	if (typeof args.command !== "string") return no("the call has no command");
+	const why = await loose(gated, held, conversation, context);
+	return why === undefined ? { arguments: { ...args, command: within(args.command, held.path) } } : no(why);
+}
+
+/** Why `conversation` of reviewer `held` is not held to its checkout now; `undefined`: it is, and that is the commit. */
+async function loose(
+	{ harness }: Gated,
+	held: Held,
+	conversation: ConversationId,
+	context: Context,
+): Promise<string | undefined> {
+	if (held.over) return "its review is over";
+	const open = harness();
+	const at = await open?.location(conversationKey(conversation), context);
+	const env = at && (await open?.env(at, context));
+	if (env === undefined) return "its machine can't be used now";
+	try {
+		const real = await env.canonicalPath(env.cwd, context);
+		if (!real.ok || real.value !== held.folder) return `it no longer stands in ${held.folder}`;
+		const look = await quickLook(env, held, context);
+		if (look.kind === "intact") return undefined;
+		return look.kind === "changed"
+			? `its checkout is not the commit any more: ${look.detail}. That can't be put right`
+			: `its checkout can't be read now: ${look.detail}`;
+	} catch {
+		context.abortSignal?.throwIfAborted();
+		return "its checkout can't be read now";
+	}
+}
+
+/** What a reviewer's gate says of its main conversation `key` now, by the checks a command of its goes through. */
+export async function reviewingNow(gated: Gated, key: ConversationKey, context: Context): Promise<ReviewGateAnswer> {
+	const held = await gated.reviewer(context, true);
+	if (held === null) return { kind: "not", why: "it is no reviewer" };
+	const why = await loose(gated, held, conversationId(key), context);
+	return why === undefined ? { kind: "held", review: held.review } : { kind: "not", why: why.slice(0, 2000) };
+}
+
+/** `command` in checkout `path`, wherever its shell starts; then as in a worker's (`guarded`). */
+const within = (command: string, path: string): string =>
+	`cd ${quoted(path)} || { echo "worktrees: nothing was run: the checkout is gone" >&2; exit 97; }\n${guarded(command, path, path)}`;
 
 /** A block, in words the agent passes on: nothing ran. */
 function blocked(why: string): { readonly block: string } {
