@@ -87,11 +87,19 @@ export const bothOf = (
 /** What a look at the forge starts from: where origin is, and how the worktree stood. */
 export type Start = { readonly address: Address; readonly commit: string; readonly uncommitted: number };
 
-export async function startOf(env: ExecutionEnv, row: WorktreeRecord, context: Context): Promise<Start | NotKnown> {
-	const here = await stillOf(env, row, context);
+/** `known`: how it stood a moment ago; read anew without. */
+export async function startOf(
+	env: ExecutionEnv,
+	row: WorktreeRecord,
+	known: Pick<Start, "commit" | "uncommitted"> | undefined,
+	context: Context,
+): Promise<Start | NotKnown> {
+	const here = known ?? (await stillOf(env, row, context));
 	if (here === undefined) return notKnown("moved");
 	const origin = await originOf(env, row.path, context);
-	return "reason" in origin ? notKnown("noAddress", origin.detail) : { address: origin.address, ...here };
+	return "reason" in origin
+		? notKnown("noAddress", origin.detail)
+		: { address: origin.address, commit: here.commit, uncommitted: here.uncommitted };
 }
 
 /** `openings`, of which none is ever begun, settled or forgotten; `seen` is told of the one there is. */

@@ -65,6 +65,8 @@ const FORGES = 2;
 /** How long one may take, once it is its turn. */
 const GIT_MS = 30 * SECOND;
 const FORGE_MS = 100 * SECOND;
+/** How old what git said may be for a look at the forge to start from, or for one who wants to see it now. */
+const FRESH_MS = 5 * SECOND;
 /** How long the others take the word of one the forge kept waiting. */
 const SILENT_MS = MINUTE;
 /** A reading nobody asked for in so long goes. */
@@ -329,7 +331,7 @@ export class Readings {
 		if (git === undefined || git.stops !== stops) return true;
 		if (mode === "new" || git.facts.kind === "reading") return false;
 		const age = now - git.facts.at;
-		if (mode === "now") return age > 5 * SECOND;
+		if (mode === "now") return age > FRESH_MS;
 		return age > (!gone && (working || git.facts.kind === "unknown") ? 2 : 10) * MINUTE;
 	}
 
@@ -524,7 +526,12 @@ export class Readings {
 				? { said: said as T | NotKnown }
 				: undefined;
 		};
-		const before = await inGit((env, bound) => startOf(env, row, bound));
+		const before = await inGit((env, bound) => {
+			const facts = entry.git?.facts;
+			// Mostly git was read right before; how it stands once the forge answered is read in any case.
+			const isFresh = this.#around.now() - entry.treeAt <= FRESH_MS;
+			return startOf(env, row, isFresh && facts?.kind === "read" ? facts : undefined, bound);
+		});
 		if (before === undefined) return undefined;
 		if ("reason" in before.said) return lost(before.said);
 		const start: Start = before.said;
