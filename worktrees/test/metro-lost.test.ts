@@ -176,6 +176,27 @@ describe("on a server", () => {
 		}
 	});
 
+	it("a reading under way is stopped when a person looks whether a worktree may go: it is no process in the way", async () => {
+		const at = await w.project("Stops", { on: true });
+		const a = await working(w, at);
+		const reached = join(w.at.dir, "reached");
+		// Metro's own look at the worktree, which would take long.
+		const script = `case "$PWD $*" in "${a.folder} "*--branch*) : > '${reached}'; sleep 15;; esac`;
+		await withGit(w.at.dir, script, async () => {
+			const metro = await open(at);
+			while (!existsSync(reached)) await wait(10);
+			const began = Date.now();
+			const answer = await w.as(async (ctx) =>
+				(await ctx.get(SessionLifecycle, { session: a.session })).inspect({ worktree: a.worktree }, ctx),
+			);
+			assert.equal(answer.kind, "removable", JSON.stringify(answer));
+			assert.ok(Date.now() - began < 10_000);
+			await metro.close();
+			opened.splice(0);
+		});
+		assert.equal(lineOf(await (await open(at)).settled(30_000), a)?.stations.copy.kind, "stands");
+	});
+
 	it("27: while a worktree is removed no git is started there, and then its line is gone", async () => {
 		const at = await w.project("Removes", { on: true });
 		const [a, b] = [await working(w, at), await working(w, at, "removes")];

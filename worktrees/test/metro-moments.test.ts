@@ -109,6 +109,20 @@ describe("a verdict", () => {
 			assert.ok(calls >= 5 && held === calls, `ready after ${calls} calls of the forge`);
 	});
 
+	it("is asked for once more by itself when something changed, not in a circle", async () => {
+		d = await desk();
+		let files = 0;
+		d.before = async ({ args }) => {
+			if (args.includes("/check-runs")) await writeFile(join(d.rows[0]!.path, `new-${files++}`), "x");
+		};
+		await d.read();
+		assert.equal(files, 2);
+		nothingReady();
+		assert.equal(d.map().unsure, 1);
+		await d.read();
+		assert.equal(files, 2, "and then when someone looks");
+	});
+
 	it("nor after a later look at git alone saw another file", async () => {
 		d = await desk();
 		await d.read();

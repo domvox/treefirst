@@ -194,11 +194,12 @@ export class ToldJobs extends Jobs {
 	}
 }
 
-/** The keys under which Pi changes worktree `row` (`Jobs`). */
+/** The keys under which Pi changes worktree `row`, or looks whether it may go (`Jobs`). */
 const keysOf = ({ session, repository, path }: WorktreeRecord) => [
 	`session\n${session}`,
 	`repository\n${repository}`,
 	`path\n${path}`,
+	`inspect\n${path}`,
 ];
 const placeOf = ({ machine, repository }: WorktreeRecord) => `${machine}\n${repository}`;
 
