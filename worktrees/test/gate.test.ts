@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { constant, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { constant, BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import { FREE, guarded, nearestOf, neededBy, placedIn, reviewerOf } from "../gate.ts";
@@ -72,6 +72,25 @@ describe("whether the session is a reviewer", () => {
 		await assert.rejects(reviewer(context));
 		assert.equal((await reviewer(context))?.over, true);
 		assert.equal((await reviewer(context))?.review, HELD.review);
+	});
+
+	it("is one question for all who come while it is out; one whose asker was stopped is asked by the next", async () => {
+		let asked = 0;
+		const answers: ((held: Held | null) => void)[] = [];
+		const reviewer = reviewerOf(() => {
+			asked += 1;
+			return new Promise((answer) => answers.push(answer));
+		}, 5000);
+		const stop = new AbortController();
+		const first = reviewer(withAbortSignal(stop.signal, context));
+		const [second, third] = [reviewer(context), reviewer(context)];
+		assert.equal(asked, 1);
+		stop.abort(new Error("stopped"));
+		await assert.rejects(first);
+		for (let turn = 0; turn < 20 && asked < 2; turn++) await new Promise((next) => setImmediate(next));
+		assert.equal(asked, 2, "one of the others asks, for both");
+		answers[1]!(HELD);
+		assert.deepEqual([(await second)?.review, (await third)?.review], [HELD.review, HELD.review]);
 	});
 
 	it("is heard when the server asks anew, whatever was known", async () => {

@@ -105,13 +105,34 @@ export const askHeld =
  */
 export function reviewerOf(ask: (context: Context) => Promise<Held | null>, waitMs = REVIEWER_MS): Reviewer {
 	let known: Held | null | undefined;
-	return async (context, anew = false) => {
-		if (known === null && !anew) return null;
+	/** The question under way: whoever comes meanwhile waits for its answer, too. */
+	let asking: { readonly answer: Promise<Held | null>; readonly by: Context } | undefined;
+	const asked = async (context: Context): Promise<Held | null> => {
 		const bound = withAbortSignal(AbortSignal.timeout(waitMs), context);
 		// Bound here, too: whoever is asked may not heed it.
 		const held = await awaitWithContext(ask(bound), bound);
 		known = held ?? (known ? { ...known, over: true } : null);
 		return known;
+	};
+	return async (context, anew = false) => {
+		if (known === null && !anew) return null;
+		while (asking !== undefined && !anew) {
+			const under = asking;
+			try {
+				return await awaitWithContext(under.answer, context);
+			} catch (error) {
+				context.abortSignal?.throwIfAborted();
+				if (under.by.abortSignal?.aborted !== true) throw error;
+				// Who asked was stopped, which says nothing of the answer: the next one asks, for all who still wait.
+			}
+		}
+		const mine = { answer: asked(context), by: context };
+		asking = mine;
+		try {
+			return await mine.answer;
+		} finally {
+			if (asking === mine) asking = undefined;
+		}
 	};
 }
 
