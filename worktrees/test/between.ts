@@ -81,7 +81,8 @@ export function ending(
 	const node = new NodeExecutionEnv({ cwd }) as unknown as ExecutionEnv;
 	return new Proxy(node, {
 		get: (target, name) => {
-			if (name !== "exec") return Reflect.get(target, name).bind?.(target) ?? Reflect.get(target, name);
+			// Awaited, it is asked for a `then`, which it has not.
+			if (name !== "exec") return Reflect.get(target, name)?.bind?.(target) ?? Reflect.get(target, name);
 			return (...args: Parameters<ExecutionEnv["exec"]>) =>
 				hit(args[0] as readonly string[]) ? end() : target.exec(...args);
 		},
