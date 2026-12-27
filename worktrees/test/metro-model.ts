@@ -77,6 +77,7 @@ export type Event = { readonly when: number; readonly kind: string; readonly of:
 const FAULTS = ["timeout", "garbage", "refused", "lost"] as const;
 /** Which command it is that fails: the very next one, or the next of these. */
 const FAILING = [
+	"/pulls/",
 	"",
 	"",
 	"--is-ancestor",
@@ -107,6 +108,7 @@ export const KINDS: readonly (readonly [string, number])[] = [
 	["reopen", 2],
 	["contradict", 3],
 	["bare", 2],
+	["lapse", 2],
 	["close", 5],
 	["merge", 5],
 	["draft", 4],
@@ -167,12 +169,19 @@ export class World {
 	readonly behind: Behind[] = [];
 	/** For how many more of its answers a forge leaves out the repository each pull request comes from. */
 	#bare = 0;
+	#blank: null | "" = null;
 	/**
 	 * What lists show while they are behind, and how many more of them do. `garbled`: the number of one that can't be read;
 	 * `closed`: of one they have closed, whatever it is.
 	 */
 	#lag:
-		| { readonly pulls: Moment["pulls"]; readonly garbled?: number; readonly closed?: number; left: number }
+		| {
+				readonly pulls: Moment["pulls"];
+				readonly garbled?: number;
+				readonly closed?: number;
+				wait?: number;
+				left: number;
+		  }
 		| undefined;
 	/** When any command was asked. */
 	readonly asked: number[] = [];
@@ -341,8 +350,16 @@ export class World {
 			contradict: () => {
 				if (any !== undefined) this.#lag = { pulls, closed: any.number, left: how % 3 === 0 ? 1 : 50 };
 			},
+			// Another one is opened in place of the open one; the forge fails when asked for one alone, and lists lack the new one.
+			lapse: () => {
+				if (open === undefined) return;
+				this.#pull(origin, open.number, { state: "closed" });
+				this.#lag = { pulls: this.now.pulls, wait: 1, left: 50 };
+				add(tree.commit);
+				this.#fault = { how: FAULTS[how % FAULTS.length]!, on: "/pulls/" };
+			},
 			bare: () => {
-				this.#bare = how % 3 === 0 ? 1 : 50;
+				[this.#bare, this.#blank] = [how % 3 === 0 ? 1 : 50, how % 2 === 0 ? null : ""];
 			},
 			retarget: () => open && this.#pull(origin, open.number, { base: open.base === "main" ? "release" : "main" }),
 			openElsewhere: () => add(tree.commit, { state: "closed", base: "release" }),
@@ -593,7 +610,9 @@ export class World {
 		this.forge.push({ at, row });
 		const json = (value: unknown) => said(0, JSON.stringify(value));
 		const full = { full_name: PLACES[place] };
-		const lag = this.#lag;
+		const isRight = path === "/pulls" && (this.#lag?.wait ?? 0) > 0;
+		if (isRight) this.#lag!.wait! -= 1;
+		const lag = isRight ? undefined : this.#lag;
 		const isGarbledOne = ({ number, of }: Pull) => number === lag?.garbled && of === row;
 		const isBare = this.#bare > 0;
 		if (isBare && path.startsWith("/pulls")) this.#bare -= 1;
@@ -609,7 +628,7 @@ export class World {
 				draft: pull.draft,
 				html_url: `https://github.com/${PLACES[place]}/pull/${pull.number}`,
 				merged_at: pull.state === "merged" ? "2026-12-27T10:00:00Z" : null,
-				head: { sha: pull.commit, ref: `pi/${pull.of}`, repo: isBare ? { full_name: null } : full },
+				head: { sha: pull.commit, ref: `pi/${pull.of}`, repo: isBare ? { full_name: this.#blank } : full },
 				base: { ref: pull.base, repo: full },
 				user: { login: AUTHOR },
 			};

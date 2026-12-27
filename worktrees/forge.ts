@@ -347,8 +347,10 @@ function readPull(value: unknown, forge: Forge, branch: string, every = false) {
 	const words = { title, body: body === null ? "" : body };
 	// Checks are asked of its commit, and held against the one here: with none that is one, it is not known.
 	const told = (its: boolean) => (its && !COMMIT.test(commit) ? undefined : { pull, words, its });
-	const isNamed = typeof fields(repo).full_name === "string";
-	if (every && !isNamed && (ref === branch || label === branch)) return undefined;
+	// Left empty is left out.
+	const { full_name: name } = fields(repo);
+	const isNamed = typeof name === "string" && name !== "";
+	if (every && (ref === "" || commit === "" || (!isNamed && (ref === branch || label === branch)))) return undefined;
 	if (!isIts(repo, forge)) return told(false);
 	if (forge.kind === "github") return told(ref === branch);
 	// Forgejo names the branch in `label`, and in `ref` as well while it is there. Once it is gone `ref` is the pull
