@@ -6,14 +6,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import type { WorktreeId } from "../contract.ts";
+import { addressOf } from "../forge.ts";
 import type { PullRequest } from "../lifecycle-contract.ts";
 import { type Line, STATIONS } from "../metro-contract.ts";
-import { type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
+import { type GitRead, type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
 import { momentOf, type Seen, seenOf } from "../metro-look.ts";
 import type { Review } from "../readiness-contract.ts";
 import { AT } from "./metro-fixtures.ts";
 
-const [HERE, OLDER] = ["a".repeat(40), "b".repeat(40)];
+const [HERE, OTHER] = ["a".repeat(40), "b".repeat(40)];
 
 type Case = {
 	readonly count: number;
@@ -22,7 +23,7 @@ type Case = {
 	readonly stands: "same" | "ahead";
 	/** `unread`: neither they nor the reviews could be read. */
 	readonly checks: readonly [passed: number, failed: number, pending: number] | "unread";
-	readonly review: "none" | "approved" | "older" | "changes";
+	readonly review: "none" | "approved" | "other" | "changes";
 };
 type Agent = Pick<LineFacts, "agent" | "settled"> &
 	Partial<Pick<LineFacts, "draft" | "busy">> & {
@@ -36,7 +37,7 @@ function factsOf(
 	{ read = [0, 0], ...agent }: Agent,
 ): LineFacts {
 	const [gitAt, forgeAt] = read.map((each) => (AT + each) as EpochMs) as [EpochMs, EpochMs];
-	const at = stands === "same" ? HERE : OLDER;
+	const at = stands === "same" ? HERE : OTHER;
 	const silent = notKnown("unclear");
 	const said: Review[] =
 		review === "none"
@@ -46,7 +47,7 @@ function factsOf(
 						by: "ania",
 						whose: "other",
 						said: review === "changes" ? "changes" : "approved",
-						commit: review === "older" ? OLDER : at,
+						commit: review === "other" ? OTHER : at,
 						stale: false,
 					} as Review,
 				];
@@ -54,6 +55,15 @@ function factsOf(
 		pull === "none"
 			? null
 			: { number: 7, title: "Seven", state: pull, url: "https://git.example.test/7", commit: at, base: "main" };
+	const git: GitRead = {
+		kind: "read",
+		at: gitAt,
+		commit: HERE,
+		uncommitted,
+		base: "c".repeat(40),
+		count,
+		origin: addressOf("https://git.example.test/acme/shop.git")!,
+	};
 	return {
 		session: "s1" as SessionId,
 		name: "One",
@@ -62,16 +72,14 @@ function factsOf(
 		worker: true,
 		createdAt: 1,
 		may: true,
-		git: { kind: "read", commit: HERE, uncommitted, at: gitAt, count: { of: HERE, said: count } },
+		git,
 		forge: {
 			kind: "read",
 			at: forgeAt,
+			of: git,
 			host: "git.example.test",
-			about: HERE,
-			uncommitted,
-			pull: request,
-			bound: true,
-			stands: request === null ? null : { of: HERE, to: at, said: stands },
+			pulls: request === null ? [] : [request],
+			stands: request === null ? [] : [{ of: at, said: stands }],
 			checks:
 				request === null
 					? null
@@ -80,7 +88,9 @@ function factsOf(
 							said: checks === "unread" ? silent : { passed: checks[0], failed: checks[1], pending: checks[2] },
 						},
 			reviews: request === null ? null : { of: at, said: checks === "unread" ? silent : said },
+			whole: true,
 		},
+		parted: false,
 		draft: "A draft",
 		asks: [],
 		shared: { kind: "read", with: [], unread: 0 },
@@ -95,7 +105,7 @@ const CASES: readonly Case[] = [0, 2].flatMap((count) =>
 		(["none", "open", "draft", "merged", "closed"] as const).flatMap((pull) =>
 			(["same", "ahead"] as const).flatMap((stands) =>
 				([[0, 0, 0], [3, 0, 0], [2, 1, 0], [1, 0, 2], "unread"] as const).flatMap((checks) =>
-					(["none", "approved", "older", "changes"] as const).map((review) => ({
+					(["none", "approved", "other", "changes"] as const).map((review) => ({
 						count,
 						uncommitted,
 						pull,
@@ -234,7 +244,7 @@ describe("A change of what is known", () => {
 		["checks that run", open, { ...open, checks: [0, 0, 2] }, "checks arrives"],
 		["checks that passed", { ...open, checks: [0, 0, 2] }, { ...open, checks: [3, 0, 0] }, "checks arrives"],
 		[
-			"checks that are of an older state",
+			"checks that are of another state",
 			{ ...open, checks: [3, 0, 0] },
 			{ ...open, checks: [3, 0, 0], uncommitted: 1 },
 			"checks turns",
