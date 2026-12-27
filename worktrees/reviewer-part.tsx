@@ -59,15 +59,45 @@ export function ReviewerPart({
 	readonly again: number;
 }) {
 	const hold = useHeld(SessionReviews, { session }, READ);
-	const roles = useHeld(SessionWorkers, { session }, READ_ROLE);
-	if (hold.kind !== "ready" || roles.kind !== "ready") return null;
+	if (hold.kind !== "ready") return null;
 	const { setting, asked, about, does } = hold.held.data;
-	const { setReviewer, marks, report, discard } = hold.held.plain;
+	const rows = { setting: setting.rows, asked: asked.rows, others: [...about.rows, ...does.rows] };
+	return <Reviewing again={again} calls={hold.held.plain} may={may} rows={rows} session={session} />;
+}
+
+/** What the reviews' server is asked. */
+type Calls = {
+	readonly setReviewer: SetReviewer;
+	readonly marks: (args: Record<string, never>, ctx: Context) => Promise<ReviewMark[]>;
+	readonly report: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<Review | null>;
+	readonly discard: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<DiscardAnswer>;
+};
+
+/** The part once its reviews are there: the role is followed only then. */
+function Reviewing({
+	session,
+	may,
+	again,
+	rows: { setting, asked, others },
+	calls: { setReviewer, marks, report, discard },
+}: {
+	readonly session: SessionId;
+	readonly may: boolean;
+	readonly again: number;
+	readonly rows: {
+		readonly setting: readonly Setting[];
+		readonly asked: readonly ReviewLine[];
+		readonly others: readonly ReviewLine[];
+	};
+	readonly calls: Calls;
+}) {
+	const roles = useHeld(SessionWorkers, { session }, READ_ROLE);
+	if (roles.kind !== "ready") return null;
 	const role = roles.held.data.role.rows[0];
 	// Turned on under an earlier giving of the role it is off.
-	const on = setting.rows.find(({ grant }) => grant === role?.grant);
-	const runs = [...asked.rows, ...about.rows, ...does.rows].sort((one, two) => two.startedAt - one.startedAt);
-	const used = asked.rows.filter((run) => run.setting === on?.setting).length;
+	const on = setting.find(({ grant }) => grant === role?.grant);
+	const runs = [...asked, ...others].sort((one, two) => two.startedAt - one.startedAt);
+	const used = asked.filter((run) => run.setting === on?.setting).length;
 	return (
 		<>
 			{role !== undefined && (on !== undefined || may) ? (
@@ -85,7 +115,7 @@ export function ReviewerPart({
 					ask={marks}
 					session={session}
 					// Anything a review did, or the agents here, may have changed how it stands.
-					turn={`${again} ${asked.rows.map(({ review, state, sent }) => `${review}${state}${sent}`).join()}`}
+					turn={`${again} ${asked.map(({ review, state, sent }) => `${review}${state}${sent}`).join()}`}
 				/>
 			) : null}
 			{runs.length === 0 ? null : <Runs discard={discard} may={may} report={report} runs={runs.slice(0, SHOWN)} />}
@@ -235,7 +265,7 @@ function Marks({
 	turn,
 }: {
 	readonly session: SessionId;
-	readonly ask: (args: Record<string, never>, ctx: Context) => Promise<ReviewMark[]>;
+	readonly ask: Calls["marks"];
 	readonly turn: string;
 }) {
 	const { t } = useMessages(messages);
@@ -320,8 +350,8 @@ function Runs({
 }: {
 	readonly runs: readonly ReviewLine[];
 	readonly may: boolean;
-	readonly report: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<Review | null>;
-	readonly discard: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<DiscardAnswer>;
+	readonly report: Calls["report"];
+	readonly discard: Calls["discard"];
 }) {
 	const { t } = useMessages(messages);
 	return (
