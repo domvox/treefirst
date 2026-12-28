@@ -221,17 +221,17 @@ describe("a checkout", () => {
 });
 
 describe("a repository with a sparse checkout", () => {
-	/** A clone whose main checkout leaves out what is not in `app`, told so in either of git's ways. */
+	/** A clone whose main checkout leaves `app` out, told so in either of git's ways. */
 	const sparse = async (name: string, how: "cone" | "shared") => {
 		const repository = join(at.dir, name);
 		git(at.dir, "clone", "--quiet", at.origin, repository);
-		if (how === "cone") git(repository, "sparse-checkout", "set", "app");
+		if (how === "cone") git(repository, "sparse-checkout", "set", "other");
 		else {
 			git(repository, "config", "core.sparseCheckout", "true");
-			await writeFile(join(repository, ".git", "info", "sparse-checkout"), "/app/\n");
+			await writeFile(join(repository, ".git", "info", "sparse-checkout"), "/readme\n");
 			git(repository, "read-tree", "-mu", "HEAD");
 		}
-		assert.equal(existsSync(join(repository, "readme")), false);
+		assert.equal(existsSync(join(repository, "app", "index")), false);
 		return repository;
 	};
 
@@ -246,7 +246,7 @@ describe("a repository with a sparse checkout", () => {
 		git(repository, "sparse-checkout", "disable");
 		const other = join(at.dir, "own-other");
 		git(repository, "worktree", "add", "--quiet", "--detach", other);
-		git(other, "sparse-checkout", "set", "app");
+		git(other, "sparse-checkout", "set", "other");
 		assert.equal(await isSparse(env, repository, context), false);
 		const review = "own" as ReviewId;
 		const path = join(`${repository}.worktrees`, "review-own");
@@ -391,7 +391,15 @@ describe("what is read for a review", () => {
 describe("removing a checkout", () => {
 	const removed = async (of: Checkout, on = env) => {
 		let begun = 0;
-		const answer = await removeCheckout(on, of, async () => void begun++, context);
+		const answer = await removeCheckout(
+			on,
+			of,
+			async () => {
+				begun++;
+				return undefined;
+			},
+			context,
+		);
 		return { answer, begun };
 	};
 	const locked = (of: Checkout) =>

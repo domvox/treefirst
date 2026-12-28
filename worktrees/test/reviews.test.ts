@@ -240,7 +240,7 @@ it("a repository with a sparse checkout has no reviews: said before one is count
 	git(r.w.at.dir, "clone", "--quiet", r.w.at.origin, shop);
 	const { h } = await r.orchestrator("Sparse", { folder: shop });
 	await r.worked(h, "sparse");
-	git(shop, "sparse-checkout", "set", "app");
+	git(shop, "sparse-checkout", "set", "other");
 	const trees = r.trees(shop);
 	for (let each = 0; each < 3; each++) refused(await r.ask(h, "sparse"), /sparse checkout.*tell the person/);
 	assert.deepEqual([(await r.lines(h)).length, r.trees(shop)], [0, trees]);

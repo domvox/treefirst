@@ -28,6 +28,8 @@ export const messages = worktreesPlugin.messages({
 		needsConfigure: "You need Configure on this session's agents.",
 		unreachableMachine: "The machine can't be reached now.",
 		noFolder: (folder: string) => `${folder} can't be read on this machine.`,
+		sparseReviewer:
+			"This repository has a sparse checkout: files are left out of it on purpose, so no whole commit can be laid out to review. Nothing was turned on. Turn it off with `git sparse-checkout disable`, or do without the reviewer here.",
 		noSession: "This session is archived or removed.",
 		notPresent: "You are not in this session.",
 		toolsTitle: "Worktree tools",
@@ -137,6 +139,8 @@ export const messages = worktreesPlugin.messages({
 		needsConfigure: "Du brauchst Konfigurieren für die Agenten dieser Sitzung.",
 		unreachableMachine: "Die Maschine ist gerade nicht erreichbar.",
 		noFolder: (folder: string) => `${folder} kann auf dieser Maschine nicht gelesen werden.`,
+		sparseReviewer:
+			"Dieses Repository hat einen Sparse-Checkout: Dateien fehlen darin mit Absicht, daher lässt sich kein ganzer Commit zum Prüfen auslegen. Nichts wurde eingeschaltet. Schalte ihn mit `git sparse-checkout disable` ab, oder verzichte hier auf den Reviewer.",
 		noSession: "Diese Sitzung ist archiviert oder entfernt.",
 		notPresent: "Du bist nicht in dieser Sitzung.",
 		toolsTitle: "Worktree-Werkzeuge",
