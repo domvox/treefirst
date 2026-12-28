@@ -212,6 +212,27 @@
 	background: var(--ticket);
 }
 
+.wait {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	inline-size: 100%;
+	min-block-size: 3rem;
+	border: 0;
+	padding: 0.625rem var(--side);
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.wait > span {
+	display: grid;
+	min-inline-size: 0;
+}
+
 .owner h4 {
 	display: flex;
 	align-items: center;
@@ -232,27 +253,6 @@
 
 .owner li + li {
 	border-block-start: 1px solid var(--seam);
-}
-
-.wait {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem;
-	inline-size: 100%;
-	min-block-size: 3rem;
-	border: 0;
-	padding: 0.625rem var(--side);
-	background: none;
-	color: inherit;
-	font: inherit;
-	text-align: start;
-	cursor: pointer;
-}
-
-.wait > span {
-	display: grid;
-	min-inline-size: 0;
 }
 
 /* The workers, one under the other */
@@ -350,18 +350,13 @@
 
 .roundHead {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: start;
 	justify-content: space-between;
-	gap: 0.375rem 1rem;
-}
-
-.roundHead > div {
-	flex: 1 1 11rem;
-	min-inline-size: 0;
+	gap: 0.75rem;
 }
 
 .round h5 {
+	min-inline-size: 0;
 	font-weight: 560;
 }
 
@@ -404,6 +399,10 @@
 
 .reviewer :is(.pill, .wait):active {
 	opacity: 0.68;
+}
+
+.roundHead > .pill {
+	margin-block: -0.1875rem;
 }
 
 /* The report */
@@ -527,13 +526,19 @@
 
 .check {
 	display: grid;
-	grid-template-columns: 6.5rem minmax(0, 1fr);
-	align-items: baseline;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 0.125rem 0.75rem;
 }
 
-.check > p {
-	grid-column: 2;
+@container reviewer (inline-size >= 34rem) {
+	.check {
+		grid-template-columns: 7rem minmax(0, 1fr);
+		align-items: baseline;
+	}
+
+	.check > p {
+		grid-column: 2;
+	}
 }
 
 @container reviewer (inline-size >= 44rem) {

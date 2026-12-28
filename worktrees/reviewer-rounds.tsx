@@ -321,14 +321,7 @@ function Round({
 			<ReviewSign past state={ENDED[state]} />
 			<div className={styles.roundBody}>
 				<div className={styles.roundHead}>
-					<div>
-						<h5>{title}</h5>
-						<p className={styles.note}>
-							{[t("runBy", commit.slice(0, 8), plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(
-								" · ",
-							)}
-						</p>
-					</div>
+					<h5>{title}</h5>
 					{over ? (
 						<button
 							aria-busy={action.pending}
@@ -347,6 +340,9 @@ function Round({
 						link
 					)}
 				</div>
+				<p className={styles.note}>
+					{[t("runBy", commit.slice(0, 8), plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(" · ")}
+				</p>
 				{why === "none" ? null : <p>{t(`why_${why}`)}</p>}
 				{why === "none" || plain(detail) === "" ? null : (
 					<p>
