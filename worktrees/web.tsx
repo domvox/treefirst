@@ -11,8 +11,8 @@ import { PlaceKind, TOOL_SWITCHES, WorktreesToolsKind } from "./contract.ts";
 import { MetroPane, WorktreePane } from "./contract.web.ts";
 import { DRAFT_SWITCHES, DraftToolsKind } from "./lifecycle-contract.ts";
 import { messages } from "./messages.ts";
-import { metroPl } from "./metro-messages.ts";
 import { METRO_INFO, MetroIcon, MetroPaneView, MetroView, MetroWhole } from "./metro-pane.tsx";
+import { polish } from "./pane-polish.ts";
 import { PlaceSettings } from "./place-settings.tsx";
 import { worktreesPlugin } from "./plugin.ts";
 import { REVIEW_SWITCHES, ReviewToolsKind } from "./reviewer-contract.ts";
@@ -98,5 +98,5 @@ export default defineFacet((_host, self) => {
 			submit: { label: messages.message("toolSubmit") },
 		},
 	});
-	self.contribute(Translations, [...messages.translations, metroPl]);
+	self.contribute(Translations, [...messages.translations, polish]);
 });
