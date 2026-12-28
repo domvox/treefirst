@@ -96,7 +96,7 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 					told.add(asked);
 					return {
 						setting: constant(list(some(says.setting))),
-						questions: asked,
+						questions: self.derive([asked], ([now]) => now),
 						asked: constant(list((says.asked ?? []).map(lineOf))),
 						about: constant(list((says.about ?? []).map(lineOf))),
 						does: constant(list((says.does ?? []).map(lineOf))),

@@ -10,6 +10,7 @@ import type { Review, ReviewLine, ReviewMark, Setting } from "../reviewer-contra
 import { closeWorld } from "./page-world.tsx";
 import {
 	MODEL,
+	markFrom,
 	problem,
 	ROLE,
 	reviewsOf,
@@ -149,7 +150,7 @@ describe("the reviewer's setting", () => {
 
 	for (const [language, words] of [
 		["en", /sparse checkout.*Nothing was changed.*git sparse-checkout disable/],
-		["pl", /częściowy checkout.*Nic nie zostało włączone.*git sparse-checkout disable/],
+		["pl", /częściowy checkout.*Nic nie zostało zmienione.*git sparse-checkout disable/],
 	] as const)
 		it(`says in words why a repository with files left out can have no reviewer (${language})`, async () => {
 			const { p } = await open({ setting: SETTING, sparse: true }, { language });
@@ -333,6 +334,29 @@ describe("how a worker's review stands", () => {
 		waits[1]!.focus();
 		await p.user.keyboard("{Enter}");
 		assert.equal(document.activeElement, rowOf("owner"));
+	});
+
+	it("lets a wait go once it was answered somewhere else, with nobody on the page", async () => {
+		const says = sayOf({ owner: STATES.owner, incomplete: STATES.incomplete });
+		const stopped = markFrom("owner", reviewsOf("owner", STATES.owner[1]), "same", {
+			ruled: [{ after: "owner-3", reason: "stalled", say: "stop" }],
+		});
+		const { p, answered } = await open({ ...says, pane: true });
+		await waitFor(() => assert.equal(all("[data-worktrees-owner-go]").length, 2));
+		await p.loaded();
+		/** What of the page would read anew by itself. */
+		let focused = 0;
+		window.addEventListener("focus", () => focused++);
+		answered([stopped, ...says.marks.filter(({ worker: of }) => (of as string) !== "owner")]);
+		await waitFor(() =>
+			assert.deepEqual(
+				all<HTMLElement>("[data-worktrees-owner-go]").map((each) => each.dataset.worktreesOwnerGo),
+				["incomplete"],
+			),
+		);
+		assert.equal(rowOf("stopped").textContent!.includes("Reviews stopped"), true);
+		assert.equal(all('[data-worktrees-mark="owner"]').length, 0);
+		assert.equal(focused, 0, "without a focus");
 	});
 
 	it("says for each reason why the owner has to decide, and nothing waits where nothing does", async () => {
