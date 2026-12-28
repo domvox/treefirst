@@ -52,6 +52,8 @@ function lineOf(review: ReviewLine | Review): ReviewLine {
 /** The part over what `says` says; what the page asked its server to do. */
 export async function open(says: Says = {}, options: ComponentPageOptions = {}) {
 	const calls: unknown[] = [];
+	/** The reviews whose report the page asked for. */
+	const reads: string[] = [];
 	/** The page's own project, which its person may see: a role's models are asked for there. */
 	let project = ROLE.project;
 	const some = <T,>(row: T | undefined): T[] => (row === undefined ? [] : [row]);
@@ -94,8 +96,18 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 					submit: async () => ({ kind: "refused", why: "" }),
 					held: async () => null,
 					workerModel: async () => says.workerModel ?? null,
-					report: async ({ review }) =>
-						says.report ?? says.reports?.find((each) => each.review === review) ?? null,
+					report: async ({ review }) => {
+						reads.push(review);
+						if (says.report !== undefined) return says.report;
+						// What is given whole has its report.
+						const all = [
+							...(says.reports ?? []),
+							...(says.asked ?? []),
+							...(says.about ?? []),
+							...(says.does ?? []),
+						];
+						return (all.find((each) => each.review === review && "checks" in each) as Review | undefined) ?? null;
+					},
 					marks: async () => {
 						if (says.marks === "fails") throw invalid("args", "no");
 						return [...(says.marks ?? [])];
@@ -134,8 +146,8 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 	if (says.pane === true) {
 		const session = await sessionIn(p, "Koordynator sklepu");
 		p.render(<SessionWorktreePane session={session} />);
-		return { p, calls };
+		return { p, calls, reads };
 	}
 	p.render(<ReviewerPart again={0} may={says.may ?? true} session={SESSION} />);
-	return { p, calls };
+	return { p, calls, reads };
 }

@@ -52,6 +52,13 @@ describe("The plugin in Polish", () => {
 			"22 pliki poza commitem",
 		]);
 		assert.equal(planSize(1, 25), "1 commit, 25 plików");
+		assert.deepEqual([1, 2, 5, 12, 22].map(reviewerPl.runFailedCommands), [
+			"1 polecenie nie przeszło",
+			"2 polecenia nie przeszły",
+			"5 poleceń nie przeszło",
+			"12 poleceń nie przeszło",
+			"22 polecenia nie przeszły",
+		]);
 		assert.deepEqual([1, 2, 5].map(reviewerPl.markOpen), [
 			"1 otwarty problem",
 			"2 otwarte problemy",

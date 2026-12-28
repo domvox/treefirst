@@ -1,12 +1,16 @@
 // The signs of the reviewer's part, which are Metro's own (`metro-line.tsx`): each state has a shape of its own, so that it
-// is told without its colour, and the tick is that of an approval alone.
+// is told without its colour, and the tick is that of an approval that counts now
+// alone. Where a command failed all the same it stands in an open ring, with a red mark beside it.
 
-import { Bang, Sign } from "./metro-line.tsx";
+import { Bang, Drawing, Sign } from "./metro-line.tsx";
 import styles from "./reviewer.module.css";
 import type { ReviewLine, ReviewMark } from "./reviewer-contract.ts";
 
-/** How a worker's review stands (`ReviewMark`), or `reading`: it was not said yet. */
-export type Stands = ReviewMark["state"] | "reading";
+/**
+ * How a worker's review stands (`ReviewMark`), or `reading`: it was not said yet. `caveat`: approved, with a command that
+ * failed by the reviewer's own word, or of which that is not known.
+ */
+export type Stands = ReviewMark["state"] | "reading" | "caveat";
 
 const SIGNS = {
 	reading: "reading",
@@ -42,6 +46,10 @@ export function ReviewSign({ state, past = false }: { readonly state: Stands; re
 		>
 			{state === "owner" ? (
 				<Bang />
+			) : state === "caveat" ? (
+				<span className={styles.caveat}>
+					<Drawing of="check" />
+				</span>
 			) : state === "noVerdict" ? (
 				<span className={styles.blank} />
 			) : (

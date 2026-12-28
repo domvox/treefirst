@@ -8,6 +8,7 @@
 	--night: oklch(0.195 0.012 260);
 	--ticket: light-dark(oklch(0.968 0.059 94), oklch(0.279 0.038 89));
 	--error: light-dark(oklch(0.551 0.206 25), oklch(0.739 0.161 25));
+	--failing: var(--error);
 	--good: light-dark(oklch(0.533 0.135 157), oklch(0.744 0.155 159));
 	--under-way: light-dark(oklch(0.556 0.212 257), oklch(0.719 0.155 254));
 
@@ -83,7 +84,7 @@
 	block-size: 1.75rem;
 }
 
-.sign[data-worktrees-review-sign="approved"] {
+.sign:is([data-worktrees-review-sign="approved"], [data-worktrees-review-sign="caveat"]) {
 	--route: var(--good);
 }
 
@@ -115,6 +116,37 @@
 	block-size: 0.1875rem;
 	border-radius: 1px;
 	background: var(--route);
+	content: "";
+}
+
+/* An approval with a command that failed: not the calm of a full tick, and told from it without its colour. */
+.caveat {
+	position: relative;
+	display: grid;
+	place-items: center;
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border: 0.125rem solid var(--route);
+	border-radius: 50%;
+	background: var(--surface);
+	color: var(--route);
+}
+
+.caveat > svg {
+	inline-size: 62%;
+	block-size: 62%;
+	stroke-width: 3;
+}
+
+.caveat::after {
+	position: absolute;
+	inset-block-start: -0.25rem;
+	inset-inline-end: -0.25rem;
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	border: 0.125rem solid var(--surface);
+	border-radius: 50%;
+	background: var(--failing);
 	content: "";
 }
 
@@ -360,6 +392,16 @@
 	font-weight: 560;
 }
 
+.round:is([data-counts="old"], [data-counts="unsure"]) h5 {
+	color: var(--muted);
+	font-weight: 500;
+}
+
+.failing {
+	color: var(--error);
+	font-weight: 560;
+}
+
 .pill {
 	display: inline-flex;
 	flex: none;
@@ -566,7 +608,7 @@
 	}
 
 	.problem dl {
-		grid-template-columns: 5rem minmax(0, 1fr);
+		grid-template-columns: 6.5rem minmax(0, 1fr);
 		align-items: baseline;
 	}
 
