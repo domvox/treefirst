@@ -230,8 +230,16 @@ const AT = { at: StationName };
 const NUMBERED = { ...AT, number: int({ min: 1 }), url: str({ max: 2000 }) };
 
 /**
+ * Why this plugin's Reviewer asks whether it goes on (`reviewer-contract.ts` has all its reasons): two rounds left no fewer
+ * problems, there were as many rounds as it goes, the worker ended without a new commit, or two reviews without a verdict.
+ */
+export const REVIEWER_ASKS = ["stalled", "rounds", "sameCommit", "noVerdict"] as const;
+export type ReviewerAsks = (typeof REVIEWER_ASKS)[number];
+
+/**
  * One thing that waits for this person, at station `at`. `asked`: an open request of the session's agents that this very
- * person may answer, in its own words (`question`: Pi's question; otherwise it asks for a right, say). `merge`: approved,
+ * person may answer, in its own words (`question`: Pi's question; otherwise it asks for a right, say). `reviewer`: the
+ * Reviewer's own question whether it goes on with this worker; only that and why, none of its words. `merge`: approved,
  * its checks passed, not merged, all of the last commit here; `unchecked`: the same, but the forge has no checks of it, or
  * all were skipped (the station says which). `into`: the branch that would go into, as the pull request says it.
  * `send`: a draft of a pull request is written, and only a person sends it. `push`: the open pull request lacks commits
@@ -240,6 +248,7 @@ const NUMBERED = { ...AT, number: int({ min: 1 }), url: str({ max: 2000 }) };
  */
 export const Wait = union([
 	obj({ kind: lit("asked"), ...AT, request: str({ max: 200 }), question: bool(), text: str({ max: 4000 }) }),
+	obj({ kind: lit("reviewer"), ...AT, request: str({ max: 200 }), why: oneOf(...REVIEWER_ASKS) }),
 	obj({ kind: lit("merge"), ...NUMBERED, into: Name }),
 	obj({ kind: lit("unchecked"), ...NUMBERED, into: Name }),
 	obj({ kind: lit("send"), ...AT, title: Name }),
@@ -256,6 +265,7 @@ export type Wait = Static<typeof Wait>;
  */
 export const SAYS = [
 	"asked",
+	"reviewer",
 	"merge",
 	"unchecked",
 	"skipped",
@@ -289,7 +299,7 @@ export const Turn = oneOf("you", "agent", "checks", "reviewer", "nobody", "unkno
 export type Turn = Static<typeof Turn>;
 
 /**
- * One session. `name`, `agent` and `waits` of kind `asked` are Pi's, live. All else is as it was read: git at `gitAt`, the
+ * One session. `name`, `agent` and `waits` of kinds `asked` and `reviewer` are Pi's, live. All else is as it was read: git at `gitAt`, the
  * forge at `forgeAt` (`null`: not so far). `busy`: it is being read again; what is shown is the reading before. `here`: the
  * last station it has reached. `under`: the marks as they would be if nothing waited for this person, so never `you`.
  * `worker`: an orchestrator started it. `defaultBranch`: origin's default branch by name, as it is known here, `host`: the
@@ -323,6 +333,8 @@ export type Line = Static<typeof Line>;
  * The map of one project for one person: only sessions Pi shows them there, and nothing at all of others, not even that
  * there are any. `more`: how many more of theirs there are than shown. `asks`: whether Pi could say who asks. `unsure`:
  * of how many, those of `more` among them, it can't be told whether they wait: with any, "nothing waits" is not said.
+ * `unplaced`: how many open requests this person may answer that no line shows, of a session right in the project, of an
+ * orchestrator there, or of the project itself: they are in the Inbox, and with any "nothing waits" is not said either.
  * `readAt`: the oldest reading among the lines that have a worktree, `null` while one of those has none.
  */
 export const MetroMap = union([
@@ -333,6 +345,7 @@ export const MetroMap = union([
 		more: Count,
 		asks: oneOf("known", "unknown"),
 		unsure: Count,
+		unplaced: Count,
 		readAt: union([EpochMs, nul()]),
 	}),
 ]);

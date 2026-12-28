@@ -185,15 +185,32 @@ export const LINES: readonly Line[] = [
 ];
 
 /** Much going on: two lines wait, and of one it can't be told. */
-export const BUSY: MetroRead = { kind: "read", lines: [...LINES], more: 0, asks: "known", unsure: 1, readAt: AT };
+export const BUSY: MetroRead = {
+	kind: "read",
+	lines: [...LINES],
+	more: 0,
+	asks: "known",
+	unsure: 1,
+	unplaced: 0,
+	readAt: AT,
+};
 
 /** Nobody has a worktree. */
-export const EMPTY: MetroRead = { kind: "read", lines: [], more: 0, asks: "known", unsure: 0, readAt: null };
+export const EMPTY: MetroRead = {
+	kind: "read",
+	lines: [],
+	more: 0,
+	asks: "known",
+	unsure: 0,
+	unplaced: 0,
+	readAt: null,
+};
 
 /** The same six for a person who is in these sessions without Configure: names, branches and what agents do now. */
 export const NO_RIGHTS: MetroRead = {
 	...BUSY,
 	unsure: 6,
+	unplaced: 0,
 	readAt: null,
 	lines: LINES.map((each) => {
 		const none = { kind: "unknown", reason: "noRight", detail: "" } as const;

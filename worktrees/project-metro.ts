@@ -1,6 +1,7 @@
 // `ProjectMetro { project }` on the server: one person's map of the sessions right in a project that have a worktree of
 // their own. Which sessions there are, their names, what their agents do and what they ask is Pi's answer to that very
-// person (a Selection and the Inbox, held as them); nothing of any other session is told, not even that there is one.
+// person (a Selection and the Inbox, held as them); nothing of any other session is told, not even that there is one. An open
+// request of theirs that no line can show is counted, so that it is never said that nothing waits.
 //
 // What was read of a worktree (`metro-reads.ts`, once for everybody) is told only to who may configure the session's
 // agents and use its machine there: asked for each line right before it is told, with nothing awaited in between, and
@@ -36,7 +37,7 @@ import type { WorktreeId } from "./contract.ts";
 import { DraftStore } from "./drafts.ts";
 import { mayUse } from "./machine.ts";
 import { messages } from "./messages.ts";
-import { type MetroMap, MOST_LINES, ProjectMetro } from "./metro-contract.ts";
+import { type MetroMap, MOST_LINES, ProjectMetro, REVIEWER_ASKS } from "./metro-contract.ts";
 import { type Ask, READING } from "./metro-lines.ts";
 import { type Known, MetroReads, type Mode, serveMetroReads, type ToldJobs } from "./metro-reads.ts";
 import {
@@ -52,6 +53,7 @@ import {
 } from "./metro-told.ts";
 import { Turns } from "./metro-turns.ts";
 import { worktreesPlugin } from "./plugin.ts";
+import { ReviewsStore } from "./reviews-store.ts";
 import { mainLocation, ticksOn } from "./session.ts";
 import { type WorktreeRecord, WorktreeStore } from "./store.ts";
 import { WorkersStore } from "./workers-store.ts";
@@ -71,6 +73,20 @@ const GRACE_MS = 300;
 /** The Inbox's page, and how many of them are read. */
 const PAGE = 100;
 const PAGES = 20;
+/** When a question is looked for again that may be the Reviewer's. */
+const LATE_MS = [200, 1000, 5000];
+
+/**
+ * An open request the person may answer. `of`: the session at whose line it shows, as `ask`; without them it shows at
+ * none. `through`: the sessions it belongs to, and `workspace` where it is placed: it is told of while one of them is there.
+ */
+type Open = {
+	readonly request: string;
+	readonly workspace: WorkspaceId | null;
+	readonly of?: SessionId;
+	readonly ask?: Ask;
+	readonly through: readonly SessionId[];
+};
 
 /** Serves `ProjectMetro` on `host`, with the reader behind it, which leaves alone what `jobs` has work under way for. */
 export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs): void {
@@ -86,6 +102,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			const workers = self.get(WorkersStore, {});
 			const drafts = self.get(DraftStore, {});
 			const reads = self.get(MetroReads, {});
+			const reviews = self.get(ReviewsStore, {});
 			const inbox = self.get(RequestInbox, {});
 			const screen = worktreesPlugin.id("metro");
 			const list = self.get(SelectionList, { workspace: project, selection: Sessions.name, screen });
@@ -106,8 +123,10 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			let live: Ctx<PiRoamPrincipal> | undefined;
 			/** What the agents of each did when the list last said so. */
 			const agents = new Map<SessionId, Doing>();
-			let asks: ReadonlyMap<string, readonly Ask[]> | undefined;
+			let open: readonly Open[] | undefined;
 			let areAsksOld = true;
+			/** How often a question was looked for among the Reviewer's without being there. */
+			const tries = new Map<string, number>();
 			let mode: Mode = "new";
 
 			/** Whether the person has both rights at `session`; what can't be told is a no. */
@@ -158,22 +177,63 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				const its = found.get(session);
 				return its === undefined ? null : ownIn(its, wheres.get(session));
 			};
-			/** The open requests the person may answer, by the session that asked, as Pi lists them for them. */
-			const asked = async (ctx: Ctx): Promise<ReadonlyMap<string, readonly Ask[]> | undefined> => {
-				const found = new Map<string, Ask[]>();
+			/** The open requests the person may answer, as Pi lists them for them, the oldest first; none is left out. */
+			const asked = async (ctx: Ctx): Promise<readonly Open[] | undefined> => {
+				const all: Open[] = [];
 				let after: Parameters<typeof inbox.actionablePage>[0]["after"];
 				for (let page = 0; page < PAGES; page++) {
 					const { rows, next } = await inbox.actionablePage({ limit: PAGE, ...(after && { after }) }, ctx);
-					for (const { conversation, canAnswer, request, type, description, why } of rows) {
-						// Without its conversation the person may not read whose question it is.
-						if (conversation === undefined || !canAnswer) continue;
-						const text = description || why;
-						const its = { request, question: type === Question.name, text };
-						// The oldest first.
-						found.set(conversation.session, [its, ...(found.get(conversation.session) ?? [])]);
+					for (const row of rows) if (row.canAnswer) all.unshift(await openOf(row, ctx));
+					if (next === undefined) {
+						for (const request of tries.keys())
+							if (!all.some((each) => each.request === request)) tries.delete(request);
+						return all;
 					}
-					if (next === undefined) return found;
 					after = next;
+				}
+				return undefined;
+			};
+			type Row = Awaited<ReturnType<typeof inbox.actionablePage>>["rows"][number];
+			/** Whose request `row` is. Without its conversation it is no agent's whose words the person may read. */
+			const openOf = async (
+				{ request, workspace, conversation, type, asker, description, why }: Row,
+				ctx: Ctx,
+			): Promise<Open> => {
+				const place = sessionOf(workspace);
+				if (conversation !== undefined) {
+					const ask = { request, question: type === Question.name, text: description || why };
+					return { request, workspace, of: conversation.session, ask, through: [conversation.session, place] };
+				}
+				const about = type === Question.name ? await reviewerAsks(request, place, ctx) : undefined;
+				// Of an agent whose session is not shown to the person the place alone would tell: only a session there may.
+				const hidden = asker === "Agent" && workspace === project;
+				return { request, workspace: hidden ? null : workspace, through: [place], ...about };
+			};
+			/** What question `request`, placed at session `orchestrator`, asks as the Reviewer about one of its workers. */
+			const reviewerAsks = async (
+				request: string,
+				orchestrator: SessionId,
+				ctx: Ctx,
+			): Promise<Pick<Open, "of" | "ask" | "through"> | undefined> => {
+				const its = await workers.rows({ orchestrator }, ctx);
+				for (const { worker, session } of its) {
+					const ruling = (await reviews.rulings({ worker }, ctx)).find((each) => each.request === request);
+					const reviewer = REVIEWER_ASKS.find((each) => each === ruling?.reason);
+					if (reviewer === undefined) continue;
+					const of = session as SessionId;
+					return { of, ask: { request, reviewer }, through: [of, orchestrator] };
+				}
+				// It is written down which one is its question right after it is asked.
+				const tried = tries.get(request) ?? 0;
+				if (its.length > 0 && tried < LATE_MS.length && live !== undefined) {
+					tries.set(request, tried + 1);
+					void sleep(LATE_MS[tried]!, live).then(
+						() => {
+							areAsksOld = true;
+							again();
+						},
+						() => {},
+					);
 				}
 				return undefined;
 			};
@@ -207,17 +267,19 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				if (first.length > 0) await Promise.race([Promise.all(first), sleep(GRACE_MS, ctx)]);
 				if (areAsksOld) {
 					areAsksOld = false;
-					asks = await asked(ctx).catch(() => {
+					open = await asked(ctx).catch(() => {
 						ctx.abortSignal?.throwIfAborted();
 						return undefined;
 					});
 					// Tried again with the next telling.
-					areAsksOld ||= asks === undefined;
+					areAsksOld ||= open === undefined;
 				}
+				const asksOf = (session: SessionId): readonly Ask[] =>
+					(open ?? []).flatMap(({ of, ask }) => (of === session && ask !== undefined ? [ask] : []));
 				const all = rows.flatMap((row, i) => {
 					const session = sessions[i]!;
 					const own = ownOf(session);
-					return own === null ? [] : [{ session, own, ...doingOf(row), asks: asks?.get(session) ?? [] }];
+					return own === null ? [] : [{ session, own, ...doingOf(row), asks: asksOf(session) }];
 				});
 				// Those that ask, then the last active.
 				const wanted = [
@@ -256,6 +318,12 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					.slice(0, MOST_LINES);
 				const isShown = new Set(shown.map(({ session }) => session));
 				const isLeftOut = new Set(lost.map(({ session }) => session).filter((session) => !isShown.has(session)));
+				const unplaced = (open ?? []).flatMap(({ of, ask, workspace, through }) => {
+					if (of !== undefined && ask !== undefined && isShown.has(of)) return [];
+					if (workspace === project) return [null];
+					const here = through.filter((session) => there.has(session));
+					return here.length === 0 ? [] : [here];
+				});
 				told.set({
 					lines: shown.map(({ own, title, may: mayRead, ...its }) =>
 						toldLine({
@@ -267,7 +335,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 						}),
 					),
 					rest: wanted.map(({ session }) => session).filter((each) => !isShown.has(each) && !isLeftOut.has(each)),
-					asks: asks === undefined ? "unknown" : "known",
+					asks: open === undefined ? "unknown" : "known",
+					unplaced,
 				});
 				const wishes = shown.flatMap(({ own: { row, place }, working, touchedAt, may: mayRead }) =>
 					row !== null && place === "there" && mayRead ? [{ row, working, touchedAt }] : [],

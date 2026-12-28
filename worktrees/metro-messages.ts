@@ -29,6 +29,9 @@ export const metroEn = {
 	metroForYou: "For you",
 	metroWaits: (count: number) => `${count} for you`,
 	metroNone: "Nothing waits for you",
+	metroInbox: (count: number) =>
+		`${en(count, "question or request", "questions or requests")} without a line here. See your Inbox.`,
+	metroNamed: "Session",
 	metroUnsure: (count: number) =>
 		count === 1 ? "Not known whether 1 line waits for you" : `Not known whether ${count} lines wait for you`,
 	metroUnsureMore: (count: number) => (count === 1 ? "1 more line: not known" : `${count} more lines: not known`),
@@ -37,6 +40,12 @@ export const metroEn = {
 	metroShowLess: "Show fewer",
 	metroAgentAsks: "The agent asks:",
 	metroAgentWants: "The agent asks for your consent:",
+	metroWaitStalled:
+		"The reviewer needs your decision: two rounds in a row left no fewer problems. Answer in your Inbox.",
+	metroWaitRounds: "The reviewer needs your decision: many rounds, and still not done. Answer in your Inbox.",
+	metroWaitSameCommit:
+		"The reviewer needs your decision: the worker ended without a new commit. Answer in your Inbox.",
+	metroWaitNoVerdict: "The reviewer needs your decision: reviews ended without a verdict. Answer in your Inbox.",
 	metroQuoteOpens: "“",
 	metroQuoteEnds: "”",
 	metroWaitMerge: (number: number, into: string) =>
@@ -77,6 +86,7 @@ export const metroEn = {
 	metroWorksAsked: "At work, waits for an answer",
 	metroOut: (count: number) => `${en(count, "file")} not committed`,
 	metroSayAsked: "Waits for an answer",
+	metroSayReviewer: "The reviewer needs your decision",
 	metroSayMerge: "Approved, tests passed",
 	metroSayPartly: (passed: number, all: number, skipped: number) =>
 		`Approved, tests ${passed} of ${all}, ${skipped} without a result`,
@@ -215,6 +225,9 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroForYou: "Für dich",
 	metroWaits: (count) => `${count} für dich`,
 	metroNone: "Nichts wartet auf dich",
+	metroInbox: (count) =>
+		`${de(count, "Frage oder Bitte", "Fragen oder Bitten")} ohne Linie hier. Sieh in deinen Eingang.`,
+	metroNamed: "Sitzung",
 	metroUnsure: (count) =>
 		count === 1 ? "Bei 1 Linie unklar, ob sie auf dich wartet" : `Bei ${count} Linien unklar, ob sie auf dich warten`,
 	metroUnsureMore: (count) => (count === 1 ? "1 weitere Linie: unklar" : `${count} weitere Linien: unklar`),
@@ -223,6 +236,12 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroShowLess: "Weniger zeigen",
 	metroAgentAsks: "Der Agent fragt:",
 	metroAgentWants: "Der Agent bittet um deine Zustimmung:",
+	metroWaitStalled:
+		"Der Reviewer braucht deine Entscheidung: zwei Runden hintereinander ohne Fortschritt. Antworte im Eingang.",
+	metroWaitRounds: "Der Reviewer braucht deine Entscheidung: viele Runden und noch nicht fertig. Antworte im Eingang.",
+	metroWaitSameCommit:
+		"Der Reviewer braucht deine Entscheidung: Der Worker endete ohne neuen Commit. Antworte im Eingang.",
+	metroWaitNoVerdict: "Der Reviewer braucht deine Entscheidung: Reviews endeten ohne Urteil. Antworte im Eingang.",
 	metroQuoteOpens: "„",
 	metroQuoteEnds: "“",
 	metroWaitMerge: (number, into) =>
@@ -261,6 +280,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroWorksAsked: "Arbeitet, wartet auf Antwort",
 	metroOut: (count) => `${de(count, "Datei", "Dateien")} nicht committet`,
 	metroSayAsked: "Wartet auf Antwort",
+	metroSayReviewer: "Der Reviewer braucht deine Entscheidung",
 	metroSayMerge: "Zustimmung und Tests sind da",
 	metroSayPartly: (passed, all, skipped) => `Zustimmung da, Tests ${passed} von ${all}, ${skipped} ohne Ergebnis`,
 	metroSayUnchecked: "Zustimmung da, keine Tests",
@@ -393,6 +413,9 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroForYou: "Dla Ciebie",
 	metroWaits: (count) => `${pl(count, "sprawa", "sprawy", "spraw")} dla Ciebie`,
 	metroNone: "Nic nie czeka na Ciebie",
+	metroInbox: (count) =>
+		`${pl(count, "pytanie lub prośba", "pytania lub prośby", "pytań lub próśb")} bez linii na mapie. Zajrzyj do skrzynki Pi (Inbox).`,
+	metroNamed: "Sesja",
 	metroUnsure: (count) =>
 		count === 1
 			? "O 1 linii nie wiadomo, czy czeka na Ciebie"
@@ -403,6 +426,14 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroShowLess: "Pokaż mniej",
 	metroAgentAsks: "Agent pyta:",
 	metroAgentWants: "Agent prosi o Twoją zgodę:",
+	metroWaitStalled:
+		"Recenzent potrzebuje Twojej decyzji: dwie rundy z rzędu bez postępu. Odpowiedz w skrzynce Pi (Inbox).",
+	metroWaitRounds:
+		"Recenzent potrzebuje Twojej decyzji: wiele rund i wciąż nie koniec. Odpowiedz w skrzynce Pi (Inbox).",
+	metroWaitSameCommit:
+		"Recenzent potrzebuje Twojej decyzji: wykonawca skończył bez nowego commita. Odpowiedz w skrzynce Pi (Inbox).",
+	metroWaitNoVerdict:
+		"Recenzent potrzebuje Twojej decyzji: recenzje skończyły się bez werdyktu. Odpowiedz w skrzynce Pi (Inbox).",
 	metroQuoteOpens: "„",
 	metroQuoteEnds: "”",
 	metroWaitMerge: (number, into) =>
@@ -441,6 +472,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroWorksAsked: "Pracuje, czeka na odpowiedź",
 	metroOut: (count) => `${pl(count, "plik", "pliki", "plików")} poza commitem`,
 	metroSayAsked: "Czeka na odpowiedź",
+	metroSayReviewer: "Recenzent potrzebuje Twojej decyzji",
 	metroSayMerge: "Zgoda i testy są",
 	metroSayPartly: (passed, all, skipped) => `Zgoda jest, testy ${passed} z ${all}, ${skipped} bez wyniku`,
 	metroSayUnchecked: "Zgoda jest, testów nie ma",

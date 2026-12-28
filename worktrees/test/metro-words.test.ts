@@ -5,10 +5,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { messages } from "../messages.ts";
-import { type Line, STATIONS, type Wait } from "../metro-contract.ts";
+import { type Line, REVIEWER_ASKS, STATIONS, type Wait } from "../metro-contract.ts";
 import { type LineFacts, lineOf, notKnown } from "../metro-lines.ts";
 import { drawnOf } from "../metro-look.ts";
 import { metroEn, metroPl } from "../metro-messages.ts";
+import { plain } from "../metro-quote.ts";
 import {
 	besideOf,
 	captionOf,
@@ -74,6 +75,7 @@ function* lines(): Generator<Line> {
 		{ draft: "A draft" },
 		{ asks: [{ request: "r", question: true, text: "Which one?" }] },
 		{ asks: [{ request: "r", question: false, text: "The network" }] },
+		...REVIEWER_ASKS.map((reviewer) => ({ asks: [{ request: "r", reviewer }] })),
 	];
 	const checks = [
 		null,
@@ -144,6 +146,32 @@ describe("Metro's words of a line", () => {
 			own.filter((key) => !said.has(key)),
 			[],
 		);
+	});
+
+	it("say that the reviewer needs a decision, and why, in Metro's words alone", () => {
+		const of = (reviewer: (typeof REVIEWER_ASKS)[number], more: Partial<LineFacts> = {}) =>
+			line({}, {}, { asks: [{ request: "r", reviewer }], ...more });
+		assert.deepEqual(
+			REVIEWER_ASKS.map((reviewer) => waitWords(pl, of(reviewer), of(reviewer).waits[0]!)),
+			[
+				"dwie rundy z rzędu bez postępu",
+				"wiele rund i wciąż nie koniec",
+				"wykonawca skończył bez nowego commita",
+				"recenzje skończyły się bez werdyktu",
+			].map((why) => ({
+				words: `Recenzent potrzebuje Twojej decyzji: ${why}. Odpowiedz w skrzynce Pi (Inbox).`,
+			})),
+		);
+		assert.equal(sentenceOf(pl, of("stalled")), "Recenzent potrzebuje Twojej decyzji");
+		// It is known without a right to what is in the worktree, as every other question.
+		assert.deepEqual(of("stalled", { may: false }).waits.length, 1);
+	});
+
+	it("keep the marks of a Tibetan syllable, and pile up no others", () => {
+		const syllable = "\u0f56\u0fb7\u0fb2\u0f71\u0f74\u0f83";
+		assert.equal(plain(syllable), syllable);
+		assert.equal(plain(`e${"\u0301".repeat(50)}`), `e${"\u0301".repeat(3)}`);
+		assert.equal([...plain(`\u0f56${"\u0f74".repeat(50)}`)].length, 7);
 	});
 
 	it("name the branch a pull request goes into wherever it is not origin's default one", () => {
