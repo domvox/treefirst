@@ -81,6 +81,7 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 				SessionReviews,
 				() => ({
 					setting: constant(list(some(says.setting))),
+					questions: constant(0),
 					asked: constant(list((says.asked ?? []).map(lineOf))),
 					about: constant(list((says.about ?? []).map(lineOf))),
 					does: constant(list((says.does ?? []).map(lineOf))),

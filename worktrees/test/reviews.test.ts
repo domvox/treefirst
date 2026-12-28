@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	epochNow,
 	Question,
 	Workspace,
 	type WorkspaceId,
@@ -16,8 +17,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { RequestOutcomeOf, raiseAsServer, Things } from "@earendil-works/pi-roam/v1/server";
 import { PlaceKind } from "../contract.ts";
-import { MAX_AT_ONCE, RUN_MINUTES } from "../reviewer-contract.ts";
-import { ReviewsStore } from "../reviews-store.ts";
+import { MAX_AT_ONCE, RUN_MINUTES, SessionReviews } from "../reviewer-contract.ts";
+import { ReviewsStore, stillAsked } from "../reviews-store.ts";
 import { refused, started } from "./orchestration.ts";
 import { git, mainState } from "./repositories.ts";
 import {
@@ -443,7 +444,7 @@ describe("the owner", () => {
 		const [asked, ...others] = await mine();
 		assert.equal(others.length, 0, "asked again it is the same question");
 		assert.match(asked!.description, /two rounds without progress\.\nOpen problems after each round: 1, 1, 1\./);
-		assert.match(asked!.description, /“Zero is shown as free” \(readme:1\): “Customers see a wrong offer”/);
+		assert.match(asked!.description, /“Zero is shown as free” \(“readme”:1\): “Customers see a wrong offer”/);
 		assert.match(asked!.description, /3 of 10 reviews used/);
 		assert.equal((await r.lines(h)).length, 3);
 		await r.reply(asked!.request, "One more round");
@@ -503,6 +504,108 @@ describe("the owner", () => {
 		await r.reply(asked!.request, null);
 		assert.equal(await kind(r.ask(h, "disagrees")), "stopped");
 		assert.equal((await r.lines(h)).length, 1);
+	});
+});
+
+describe("a question that needs no answer any more", () => {
+	/** An orchestrator whose worker of `key` changed nothing after round 1, so that its owner is asked. */
+	const asking = async (name: string, key: string) => {
+		const { h, place } = await r.orchestrator(name);
+		r.reviewers.set(key, (given, at, asked) => (given.earlier.length === 0 ? finds(1) : approves)(given, at, asked));
+		r.workers.set(key, (at, asked) =>
+			asked.said.some(({ text }) => text.includes("A reviewer looked at commit"))
+				? "It is right as it is."
+				: commitsOnce(at, asked),
+		);
+		const worker = await r.worked(h, key);
+		assert.equal(await kind(r.ask(h, key)), "changes");
+		await r.done(h, key);
+		const answer = await r.ask(h, key);
+		assert.deepEqual(answer.kind === "owner" && [answer.reason, answer.asked], ["sameCommit", true]);
+		assert.equal(await r.mark(h), "owner");
+		return { h, place, worker, request: (await openIn(h))[0]! };
+	};
+	const openIn = async (h: { readonly session: string }) =>
+		(await r.inbox()).filter(({ workspace }) => (workspace as string) === h.session).map(({ request }) => request);
+	/** What each question about the worker of `h` came to, the oldest first. */
+	const says = (h: { readonly session: string }) =>
+		r.w.t.host.root(async (ctx) => {
+			const [row] = await r.o.rowsOf(h as never);
+			return (await (await ctx.get(ReviewsStore, {})).rulings({ worker: row!.worker }, ctx)).map(({ say }) => say);
+		}, context);
+
+	it("as the worker went on: answered late with a stop, the approval stands", async () => {
+		const { h, worker, request } = await asking("Went on", "wenton");
+		git(worker.path, "commit", "--quiet", "--allow-empty", "-m", "The same files");
+		assert.equal(await kind(r.ask(h, "wenton")), "owner", "another commit, and nothing changed");
+		assert.deepEqual([await says(h), (await openIn(h)).length], [["open"], 1], "the same question");
+		git(worker.path, "rm", "--quiet", "readme");
+		git(worker.path, "commit", "--quiet", "-m", "Told in the chat");
+		assert.equal(await kind(r.ask(h, "wenton")), "approved");
+		assert.deepEqual(await says(h), ["none"]);
+		// Pi lets no plugin take it back.
+		assert.deepEqual(await openIn(h), [request]);
+		await r.reply(request, "Stop reviewing this task");
+		assert.deepEqual([await r.mark(h), await kind(r.ask(h, "wenton"))], ["approved", "approved"]);
+		assert.deepEqual(await says(h), ["none"]);
+		assert.equal((await r.lines(h)).length, 2);
+	});
+
+	it("as the worker went on, a yes sends it nothing again: the next round starts", async () => {
+		const { h, worker, request } = await asking("Yes, late", "yeslate");
+		git(worker.path, "commit", "--quiet", "--allow-empty", "-m", "The same files");
+		git(worker.path, "rm", "--quiet", "readme");
+		git(worker.path, "commit", "--quiet", "-m", "Told in the chat");
+		await r.reply(request, "Send the worker the problems once more");
+		assert.equal(await kind(r.ask(h, "yeslate")), "approved");
+		assert.deepEqual(
+			(await r.lines(h)).map(({ state, sent }) => [state, sent]),
+			[
+				["changes", 1],
+				["approved", 0],
+			],
+		);
+	});
+
+	it("as the reviewer is turned off, or on anew: an answer stops neither, and it is asked anew", async () => {
+		const { h, request } = await asking("Off and on", "offandon");
+		assert.equal((await r.setReviewer(h, { model: r.reviewer, runs: 12 })).kind, "on");
+		assert.deepEqual([await says(h), await r.mark(h)], [["open"], "owner"], "changed, it is the same one");
+		await r.setReviewer(h, null);
+		assert.deepEqual([await says(h), await r.mark(h)], [["none"], "changes"]);
+		await r.reply(request, "Stop reviewing this task");
+		assert.equal(await r.mark(h), "changes");
+		await r.setReviewer(h);
+		assert.equal(await kind(r.ask(h, "offandon")), "owner");
+		assert.deepEqual([await says(h), await r.mark(h)], [["none", "open"], "owner"]);
+		const [again, ...more] = await openIn(h);
+		assert.deepEqual([again === request, more.length], [false, 0]);
+	});
+
+	it("as its worker was archived by a person", async () => {
+		const { h, place, worker, request } = await asking("Archived", "archived");
+		await r.w.as(async (ctx) => {
+			const held = withTicks(await ctx.get(Workspace, { workspace: place.workspace }), "move")!;
+			await held.archiveWorkspace({ workspace: worker.session as string as WorkspaceId, archived: true }, ctx);
+		});
+		const [row] = await r.o.rowsOf(h);
+		const stands = await r.w.t.host.root((ctx) => stillAsked({ say: "open" }, row!, ctx), context);
+		assert.deepEqual([stands, await r.mark(h)], [false, "changes"]);
+		assert.deepEqual(await says(h), ["none"]);
+		await r.reply(request, "Stop reviewing this task");
+		assert.equal(await r.mark(h), "changes");
+	});
+
+	it("as it is answered, known to every open page at once, though nobody asks how it stands", async () => {
+		const { h, request } = await asking("At once", "answered");
+		await r.w.as(async (ctx) => {
+			const held = await ctx.get(SessionReviews, { session: h.session });
+			await eventually("the question", () => held.questions.value === 1);
+			await r.reply(request, "Stop reviewing this task");
+			await eventually("its end", () => held.questions.value === 0);
+			assert.deepEqual(await says(h), ["stop"]);
+		});
+		assert.equal(await r.mark(h), "stopped");
 	});
 });
 
@@ -591,6 +694,43 @@ it("what two calls at once must not both do is refused where it is written, what
 		assert.equal(await begin(), null, "not past the limit");
 		await store.turnOn({ ...setting, runs: 5, setting: "another" as never }, ctx);
 		assert.equal(await begin(), null, "nor for one that is not on any more");
+
+		// A question, and what makes it needless: in either order, both at once, and written again after a restart.
+		const on = (which: string) => store.turnOn({ ...setting, runs: 40, setting: which as never }, ctx);
+		const asked = { worker, asked: "me", reason: "stalled", number: 0, person: "", at: epochNow() } as const;
+		const ask = (request: string, which: string, after = begun) =>
+			store.ask({ ...asked, request, setting: which as never, after, say: "open" }, ctx);
+		const say = async (request: string) =>
+			(await store.rulings({ worker }, ctx)).find((each) => each.request === request)?.say;
+		const under = (which: string) => begin({ setting: { ...setting, setting: which } });
+		await on("one");
+		await ask("kept", "one");
+		await ask("other", "one");
+		await store.endAsks({ worker, but: "kept" }, ctx);
+		assert.deepEqual([await say("kept"), await say("other")], ["open", "none"]);
+		await ask("other", "one");
+		assert.equal(await say("other"), "none", "written again it stays over");
+		await on("two");
+		await ask("late", "one");
+		assert.deepEqual([await say("kept"), await say("late")], ["none", "none"], "given anew");
+		for (const late of [false, true]) {
+			const name = `round-${late}`;
+			const newest = (await store.runs({ worker }, ctx)).at(-1)!.line.review;
+			const acts = [() => ask(name, "two", newest), () => under("two")];
+			const [, run] = await Promise.all((late ? acts.reverse() : acts).map((act) => act()));
+			assert.equal(await say(name), "none", `${name}: the next round began`);
+			await store.rule({ request: name, say: "stop", person: "me" }, ctx);
+			assert.equal(await say(name), "none", "a late answer");
+			const { review: live } = (run ?? (await store.live({ orchestrator: h.session }, ctx))[0])!.line;
+			await store.judge({ review: live, ...verdict }, ctx);
+			await ask(`${name}, late`, "two", newest);
+			assert.equal(await say(`${name}, late`), "none", "that round is over, too");
+		}
+		const { review: last } = (await store.runs({ worker }, ctx)).at(-1)!.line;
+		await ask("again", "two", last);
+		assert.equal(await say("again"), "open");
+		await Promise.all([store.turnOff({ session: h.session }, ctx), ask("meanwhile", "two", last)]);
+		assert.deepEqual([await say("again"), await say("meanwhile")], ["none", "none"], "turned off");
 	}, context);
 });
 

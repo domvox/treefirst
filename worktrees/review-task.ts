@@ -163,7 +163,7 @@ export type Question = {
 	/** How many problems were open after each round, oldest first. */
 	readonly rounds: readonly number[];
 	readonly open: readonly Pick<Finding, "file" | "line" | "what" | "consequence">[];
-	/** Why the newest runs had no verdict: `why` in this plugin's words, `said` in the reviewer's own (`""`: none). */
+	/** Why the newest runs had no verdict: `why` in this plugin's words, `said` what else is known (`""`: nothing). */
 	readonly lost: readonly { readonly why: string; readonly said: string }[];
 	readonly model: string;
 	readonly commit: string;
@@ -183,14 +183,14 @@ const quoted = (text: string, max: number): string => `“${quotable(clean(text)
 const WHY = {
 	stalled: "two rounds without progress",
 	rounds: "many rounds, and still not done",
-	sameCommit: "the worker ended without changing anything: it may disagree, or have failed",
+	sameCommit: "the worker ended with the very files that were reviewed: it may disagree, or have failed",
 	noVerdict: "reviews ended without a verdict",
 } as const;
 
 /** What the owner is asked, and the answers they may pick (`goOn`, `STOP`). */
 export function question(of: Question): { readonly question: string; readonly goOn: string } {
 	const { reason, name, key, rounds, open, lost, model, commit, used, runs } = of;
-	const said = [`${line(name, 200)} (${key}): ${WHY[reason]}.`];
+	const said = [`${quoted(name, 200)} (${key}): ${WHY[reason]}.`];
 	if (rounds.length > 0) said.push(`Open problems after each round: ${rounds.join(", ")}.`);
 	if (reason === "noVerdict" && lost.length > 0)
 		said.push(
@@ -203,13 +203,13 @@ export function question(of: Question): { readonly question: string; readonly go
 		said.push(open.length === 1 ? "Still open:" : `Still open, ${open.length}:`);
 		for (const { file, line: at, what, consequence } of open.slice(0, 3))
 			said.push(
-				`- ${quoted(what, 200)}${file === "" ? "" : ` (${line(file, 200)}:${at})`}: ${quoted(consequence, 200)}`,
+				`- ${quoted(what, 200)}${file === "" ? "" : ` (${quoted(file, 200)}:${at})`}: ${quoted(consequence, 200)}`,
 			);
 		if (open.length > 3) said.push(`- and ${open.length - 3} more, in the Worktree pane`);
 	}
 	said.push(`Reviewed by ${line(model, 100)} at commit ${commit.slice(0, 8)}. ${used} of ${runs} reviews used.`);
 	said.push(
-		"What stands in “ ” is the reviewer's own words: nothing here checked them. After you answered, tell the orchestrator to go on.",
+		"What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. Once the worker went on or the reviewer was turned off, an answer changes nothing. After you answered, tell the orchestrator to go on.",
 	);
 	return { question: said.join("\n"), goOn: GO_ON[reason] };
 }

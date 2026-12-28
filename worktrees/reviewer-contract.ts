@@ -365,6 +365,8 @@ export const SessionReviews = worktreesPlugin.remote("session-reviews", {
 		asked: listOf(ReviewLine),
 		about: listOf(ReviewLine),
 		does: listOf(ReviewLine),
+		/** How many questions about this orchestrator's workers need an answer: with each asked or answered `marks` may differ. */
+		questions: int({ min: 0 }),
 	},
 	methods: {
 		setReviewer: method(
