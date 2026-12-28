@@ -201,6 +201,8 @@ const LINE = {
 	fewer: oneOf("first", "yes", "no", "notKnown"),
 	sent: int({ min: 0 }),
 	left: union([int({ min: 0 }), nul()]),
+	/** How many of the checks in its report the reviewer called failed, also beside an approval, whose notes say why. */
+	failedChecks: int({ min: 0 }),
 	checkout: oneOf("none", "there", "removed", "notKnown"),
 	startedAt: EpochMs,
 	endedAt: union([EpochMs, nul()]),
@@ -332,6 +334,8 @@ export const ReviewMark = obj({
 		"notKnown",
 	),
 	missing: arr(Missing, { max: 3 }),
+	/** How many checks the reviewer called failed in the run this is of. */
+	failedChecks: int({ min: 0 }),
 	commit: CommitOrNone,
 	round: int({ min: 0 }),
 	open: int({ min: 0 }),

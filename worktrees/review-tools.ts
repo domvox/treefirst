@@ -20,16 +20,18 @@ export const REVIEWS_INSTRUCTIONS =
 
 /** What `ask` says to the agent of `answer`: states and numbers. */
 function said(answer: Exclude<AskAnswer, { readonly kind: "refused" }>) {
-	const none = { round: 0, commit: "", open: 0 };
+	const none = { round: 0, commit: "", open: 0, failedChecks: 0 };
 	if (answer.kind === "stopped")
 		return { state: answer.kind, ...none, note: "a person ended the reviews of this worker: don't ask again" };
 	if (answer.kind === "owner") return { state: answer.kind, ...none, note: answer.why };
-	const { round, commit, open } = answer.review;
-	const at = { round, commit, open };
+	const { round, commit, open, failedChecks } = answer.review;
+	const at = { round, commit, open, failedChecks };
+	const checks = failedChecks === 1 ? "1 check" : `${failedChecks} checks`;
+	const failed = failedChecks === 0 ? "" : `, with ${checks} called failed and explained: tell the person to read why`;
 	if (answer.kind === "reviewing") return { state: answer.kind, ...at, note: "under way: ask again to wait on" };
-	if (answer.kind === "approved") return { state: answer.kind, ...at, note: "for this very commit and task" };
+	if (answer.kind === "approved") return { state: answer.kind, ...at, note: `for this very commit and task${failed}` };
 	if (answer.kind === "incomplete") {
-		const note = `NOT approved: the reviewer found nothing that blocks, but ${answer.why}. A person has to judge the rest: tell them, and don't ask again for this commit`;
+		const note = `NOT approved: the reviewer found nothing that blocks, but ${answer.why}${failed}. A person has to judge the rest: tell them, and don't ask again for this commit`;
 		return { state: answer.kind, ...at, note };
 	}
 	const note = answer.sure
@@ -47,7 +49,7 @@ export function reviewTools(session: SessionId): readonly CodeModeTool[] {
 				"Asks for the review of one of your workers, by its `key`, once it committed and ended its turn: a fresh " +
 				"session on another model judges the commit against the task. Asked again it goes on from where it is: it " +
 				"waits for the review under way, sends the worker the problems found, or starts the next round after its " +
-				'fix. `{ state, round, commit, open, note }`: `state` "reviewing", "approved", "incomplete" (not approved: the ' +
+				'fix. `{ state, round, commit, open, failedChecks, note }`: `state` "reviewing", "approved", "incomplete" (not approved: the ' +
 				'reviewer did not get everything, and a person has to judge the rest), "changes" (`open` problems, ' +
 				'which the worker has), "owner" (a person has to decide: stop asking) or "stopped". With `waitSeconds` it ' +
 				`waits that long, ${MAX_WAIT_SECONDS} at most: call it again to wait on. Each review costs its person what its ` +
@@ -58,6 +60,7 @@ export function reviewTools(session: SessionId): readonly CodeModeTool[] {
 				round: int(),
 				commit: str(),
 				open: int(),
+				failedChecks: int(),
 				note: str(),
 			}),
 			scope: "main",
