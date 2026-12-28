@@ -399,6 +399,28 @@ describe("a question", () => {
 	});
 });
 
+it("counts what an agent without a line asks, as an orchestrator does, and nothing of a session one can't see", async () => {
+	const at = await place("No line");
+	const h = await w.session();
+	await w.moveTo(at, h);
+	const ask = (session: Made["session"], question: string) =>
+		agentAsks(w.t.host, session, Question, { input: { question }, why: "To go on" }, context);
+	const metro = await open(at);
+	assert.equal((await metro.settled()).unplaced, 0);
+	const request = await ask(h.session, "May I start?");
+	const map = await metro.until((now) => now.unplaced === 1, "the question");
+	assert.deepEqual([map.lines, map.asks, map.unsure], [[], "known", 0]);
+	assert.ok(!JSON.stringify(map).includes("May I start?"));
+	// It gets a worktree, and with that a line.
+	const made = await working(w, at, undefined, h);
+	const now = await metro.until((each) => lineOf(each, made)?.waits[0]?.kind === "asked", "its line");
+	assert.equal(now.unplaced, 0);
+	await w.as(async (ctx) =>
+		withTicks(await ctx.get(Request, { request }), "respond")!.answer({ answer: { text: "Yes" } }, ctx),
+	);
+	await metro.until((each) => each.unplaced === 0 && lineOf(each, made)?.waits.length === 0, "answered");
+});
+
 it("16: after a restart it is read anew, and then the same", async () => {
 	const at = await place("Restart");
 	const made = [await working(w, at, "again-a"), await working(w, at, "again-b")];

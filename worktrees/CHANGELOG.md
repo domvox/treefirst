@@ -11,7 +11,7 @@
   commit and task, is a model's opinion, and sends or merges nothing.
   Where the reviewer did not get the whole task or all rules, nothing is approved: a person judges the rest.
 - The gate holds a reviewer's session to reading, `bash` in its unchanged checkout, and handing its verdict in, whatever
-  the switch says, for as long as that session exists.
+  the switch says, for as long as that session exists and this version runs.
 - The person who turned it on is asked in Pi's Inbox when the rounds make no progress.
 - Metro, a map of a project that only shows: each session with a worktree of its own is a line from its copy over commits,
   pull request, checks and review to the merge. What waits for you stands above it. Open it with "+" in a session, or as a

@@ -331,8 +331,11 @@ export async function authority(work: Work, root: Root, under?: Granted, printed
 	if (under !== undefined && role.grant !== under.role.grant) return no(ANOTHER_ROLE);
 	/** What the role was given for is gone: it ends, and doesn't come back with it. */
 	const ended = async (why: string): Promise<No> => {
-		await store.take({ session, grant: role.grant }, root);
-		await endReviews(host, session, role.grant, root);
+		// Both or none, whoever asked goes: a role taken alone would leave its reviewer at work, with nobody to stop it.
+		await host.root(async (own) => {
+			await (await own.get(WorkersStore, {})).take({ session, grant: role.grant }, own);
+			await endReviews(host, session, role.grant, own);
+		}, BACKGROUND_CONTEXT);
 		return no(`${why}, so its role ended`);
 	};
 	const person = { kind: "person", person: role.person } as const;

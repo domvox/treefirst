@@ -4,7 +4,7 @@
 
 import type { Messages, Translator } from "@earendil-works/pi-roam/v1";
 import type { messages } from "./messages.ts";
-import type { Line, NotKnown, Stands, StationName, Wait } from "./metro-contract.ts";
+import type { Line, NotKnown, ReviewerAsks, Stands, StationName, Wait } from "./metro-contract.ts";
 import { type Drawn, drawnOf, partlyOf } from "./metro-look.ts";
 import { quotable } from "./metro-quote.ts";
 
@@ -36,6 +36,7 @@ export const MARK_WORDS = {
 
 const SAYS = {
 	asked: "metroSayAsked",
+	reviewer: "metroSayReviewer",
 	merge: "metroSayMerge",
 	unchecked: "metroSayUnchecked",
 	skipped: "metroSaySkipped",
@@ -107,6 +108,13 @@ function shortened(name: string, room: number): string {
 /** What a wait is about: Metro's own words, and after them, as a quote alone, what someone else wrote; `rest`: and Metro's again. */
 export type Waits = { readonly words: string; readonly quote?: string; readonly rest?: string };
 
+const REVIEWER = {
+	stalled: "metroWaitStalled",
+	rounds: "metroWaitRounds",
+	sameCommit: "metroWaitSameCommit",
+	noVerdict: "metroWaitNoVerdict",
+} as const satisfies Record<ReviewerAsks, string>;
+
 /** The most signs of a branch's name, and of what an agent wrote. */
 export type Rooms = { readonly branch: number; readonly quote: number };
 const WHOLE: Rooms = { branch: Number.POSITIVE_INFINITY, quote: Number.POSITIVE_INFINITY };
@@ -127,6 +135,8 @@ export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): W
 				words: t(wait.question ? "metroAgentAsks" : "metroAgentWants"),
 				quote: quotable(wait.text, rooms.quote, TEXT_HELD),
 			};
+		case "reviewer":
+			return { words: t(REVIEWER[wait.why]) };
 		case "merge": {
 			const partly = partlyOf(line);
 			if (partly === undefined) return { words: t("metroWaitMerge", wait.number, into) };

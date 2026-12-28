@@ -47,6 +47,8 @@ export type Told = {
 	/** The sessions that would be lines, had the map more. */
 	readonly rest: readonly SessionId[];
 	readonly asks: MetroRead["asks"];
+	/** Of each open request that no line shows, the sessions it is told of through; `null`: the project itself. */
+	readonly unplaced: readonly (readonly SessionId[] | null)[];
 };
 
 /** A line as one end of an overlap: one whose place is not known, or that may not be read, has nothing known of it. */
@@ -135,7 +137,8 @@ export function mapTold(
 			shared: sharedOf(ends[i]!, ends),
 		};
 	});
-	return mapOf(facts, told.asks, told.rest.filter((session) => live.has(session)).length);
+	const unplaced = told.unplaced.filter((through) => through === null || through.some((session) => live.has(session)));
+	return mapOf(facts, told.asks, told.rest.filter((session) => live.has(session)).length, unplaced.length);
 }
 
 function agentOf({ attention }: Pick<SelectionRow, "attention">, unstarted: boolean): AgentNow {
