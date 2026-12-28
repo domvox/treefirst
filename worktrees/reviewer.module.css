@@ -46,7 +46,7 @@
 	list-style: none;
 }
 
-:where(.reviewer) :where(h3, h4, h5, h6, b) {
+:where(.reviewer) :where(h3, h4, h5, h6, b, strong) {
 	font-size: inherit;
 	font-weight: 650;
 	letter-spacing: -0.01em;

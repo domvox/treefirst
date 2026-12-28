@@ -55,7 +55,7 @@ function Problem({ of }: { readonly of: Finding }) {
 	return (
 		<li className={styles.problem} data-blocking={blocking ? "" : undefined} data-worktrees-finding={kind}>
 			<p className={styles.problemHead}>
-				<b className={styles.kind}>{t(KINDS[kind])}</b>
+				<strong className={styles.kind}>{t(KINDS[kind])}</strong>
 				{file === "" ? null : <code>{`${plain(file)}${line === 0 ? "" : `:${line}`}`}</code>}
 				<span className={styles.id}>{finding}</span>
 			</p>
@@ -109,7 +109,7 @@ export function Report({ review }: { readonly review: Review }) {
 							{earlier.map(({ finding, now, shown, touched }) => (
 								<li className={styles.earlier} data-worktrees-earlier={now} key={finding}>
 									<p className={styles.problemHead}>
-										<b className={styles.kind}>{t(EARLIER[now])}</b>
+										<strong className={styles.kind}>{t(EARLIER[now])}</strong>
 										{now === "fixed" && touched === "no" ? (
 											<span className={styles.against}>{t("earlierUntouched")}</span>
 										) : null}
@@ -149,7 +149,7 @@ export function Report({ review }: { readonly review: Review }) {
 							{checks.map(({ command, result, note }, at) => (
 								// biome-ignore lint/suspicious/noArrayIndexKey: two may be the same, and none keeps anything.
 								<li className={styles.check} data-worktrees-check={result} key={at}>
-									<b className={styles.kind}>{t(CHECKS[result])}</b>
+									<strong className={styles.kind}>{t(CHECKS[result])}</strong>
 									<bdi className={styles.verbatim}>{verbatim(command, HELD.command)}</bdi>
 									{plain(note) === "" ? null : (
 										<p>

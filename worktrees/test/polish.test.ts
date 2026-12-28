@@ -38,6 +38,7 @@ describe("The plugin in Polish", () => {
 			"folder",
 			"planCommit",
 			"reportOf",
+			"runBy",
 		]);
 	});
 
