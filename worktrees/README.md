@@ -326,9 +326,10 @@ reviewer on is refused, and so is each `ask`, before a review is counted. Files 
 verdict, or when the worker ended with the same files as were reviewed, the person who turned it on gets a question in Pi's Inbox. A
 yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
 answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
-another one, whose person is asked anew. **A question may outlive its reason:** once the worker went on, was archived,
-or the reviewer was turned off, it needs no answer and one changes nothing, but Pi lets no plugin take it out of the Inbox.
-Its own text says that it lapses then. It goes there when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
+another one, whose person is asked anew. **A question may outlive its reason:** once the
+orchestrator asked again after the worker went on, the worker was archived, or the reviewer was turned off, it needs no
+answer and one changes nothing, but Pi lets no plugin take it out of the Inbox. Its own text says so. Until the
+orchestrator asks again it still counts, also when the worker went on already. It goes there when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
 
 **Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
 each, looked at when somebody asks. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
@@ -354,6 +355,13 @@ back at 0.4.0. **Remove checkout** under a finished review takes its folder away
 files. The files git ignores go with it.
 
 Turning the reviewer or the orchestrator off ends its reviews at once, and a verdict handed in later is not taken.
+
+Also to know:
+
+- **Asked at the next look.** The pane may say that a question is in an Inbox before it is there: it is raised as the
+  orchestrator asks again. Tell it to go on.
+- **An incomplete review stays at the top of the pane** until the worker commits, gets a message or is archived, also after
+  you judged the rest yourself. Metro drops it once the pull request is approved on the forge or merged.
 
 ## Metro
 
