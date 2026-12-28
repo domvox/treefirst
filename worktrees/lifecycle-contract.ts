@@ -281,7 +281,8 @@ export const ProposeAnswer = oneOf("written", "personsStays", "noWorktree");
  * opened again after an opening whose end nobody knows.
  */
 export const SessionLifecycle = worktreesPlugin.remote("session-lifecycle", {
-	version: 1,
+	// 1 was 0.4.0's, whose `look` could not say which checks were skipped.
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
