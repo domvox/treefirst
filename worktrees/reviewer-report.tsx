@@ -19,7 +19,7 @@ const EARLIER = { fixed: "earlierFixed", open: "earlierOpen", notKnown: "earlier
 const HELD = { summary: 2000, unverified: 2000, what: 500, consequence: 1000, shown: 4000, command: 1000, note: 1000 };
 
 /** What the reviewer wrote, in the page's own quotation marks, of its own direction. */
-function Quote({ text, held }: { readonly text: string; readonly held: number }) {
+export function Quote({ text, held }: { readonly text: string; readonly held: number }) {
 	const { t } = useMessages(messages);
 	return (
 		<q className={styles.quote}>
@@ -56,7 +56,7 @@ function Problem({ of }: { readonly of: Finding }) {
 		<li className={styles.problem} data-blocking={blocking ? "" : undefined} data-worktrees-finding={kind}>
 			<p className={styles.problemHead}>
 				<b className={styles.kind}>{t(KINDS[kind])}</b>
-				{file === "" ? null : <code>{`${plain(file)}:${line}`}</code>}
+				{file === "" ? null : <code>{`${plain(file)}${line === 0 ? "" : `:${line}`}`}</code>}
 				<span className={styles.id}>{finding}</span>
 			</p>
 			<p className={styles.what}>

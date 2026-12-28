@@ -100,7 +100,7 @@ export function reviewsOf(id: string, told: readonly Told[]): readonly Review[] 
 		const state = ends?.state ?? (said!.state === "approved" && missing.length > 0 ? "incomplete" : said!.state);
 		const startedAt = (AT - (told.length - at) * 11 * 60_000) as ReviewLine["startedAt"];
 		const running = state === "making" || state === "reviewing";
-		const judges = said !== undefined && said.state !== "failed";
+		const judges = said !== undefined;
 		done.push({
 			review: `${id}-${at + 1}` as Review["review"],
 			setting: SETTING.setting,
@@ -121,8 +121,8 @@ export function reviewsOf(id: string, told: readonly Told[]): readonly Review[] 
 			previous: (done.at(-1)?.commit ?? "") as Review["previous"],
 			rules: [...rules],
 			state,
-			why: ends?.why ?? (judges ? "none" : "couldNot"),
-			detail: ends?.detail ?? "",
+			why: ends?.why ?? (state === "failed" ? "couldNot" : "none"),
+			detail: ends?.detail ?? (state === "failed" ? full.summary.slice(0, 1000) : ""),
 			open: said?.open ?? known.filter(({ open }) => open).length,
 			fewer: said?.fewer ?? "notKnown",
 			sent: state === "changes" ? 1 : 0,

@@ -9,10 +9,11 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { messages } from "./messages.ts";
 import { Bang, Drawing, timeOf } from "./metro-line.tsx";
 import { plain } from "./metro-quote.ts";
+import { isJudged } from "./review-rules.ts";
 import styles from "./reviewer.module.css";
 import type { DiscardAnswer, OwnerReason, Review, ReviewLine, ReviewMark } from "./reviewer-contract.ts";
 import { verbatim } from "./reviewer-quote.ts";
-import { Report } from "./reviewer-report.tsx";
+import { Quote, Report } from "./reviewer-report.tsx";
 import { ENDED, ReviewSign, type Stands } from "./reviewer-sign.tsx";
 
 /** What a round is asked for. */
@@ -263,6 +264,9 @@ const RUNS = {
 	failed: "runFailed",
 } as const;
 
+/** As much as is kept of why a review has no verdict: one this long was cut. */
+const DETAIL_HELD = 1000;
+
 /** One review: how it ended on its commit; opened, its report and what can be done with it. */
 function Round({
 	run,
@@ -287,6 +291,8 @@ function Round({
 	const title = t("round", round, t(RUNS[state]));
 	const name = `${title}, ${commit.slice(0, 8)}`;
 	const over = endedAt !== null;
+	/** Whether the reviewer handed anything in: a verdict, or why it could not give one. */
+	const reported = over && (isJudged(state) || why === "couldNot");
 	const flip = async () => {
 		setSaid("");
 		if (open) return setOpen(false);
@@ -316,13 +322,29 @@ function Round({
 				<Drawing of="arrow" />
 			</a>
 		);
+	const acts = (
+		<div className={styles.acts}>
+			{link}
+			{may && (checkout === "there" || checkout === "notKnown") ? (
+				<button
+					aria-label={t("reportOf", t("discardAct"), name)}
+					className={styles.pill}
+					data-worktrees-discard=""
+					onClick={() => setAsked(true)}
+					type="button"
+				>
+					{t("discardAct")}
+				</button>
+			) : null}
+		</div>
+	);
 	return (
 		<li className={styles.round} data-open={open ? "" : undefined} data-worktrees-review={state}>
 			<ReviewSign past state={ENDED[state]} />
 			<div className={styles.roundBody}>
 				<div className={styles.roundHead}>
 					<h5>{title}</h5>
-					{over ? (
+					{reported ? (
 						<button
 							aria-busy={action.pending}
 							aria-controls={open ? panel : undefined}
@@ -336,7 +358,7 @@ function Round({
 							{t("report")}
 							<Drawing of="chevron" />
 						</button>
-					) : (
+					) : over ? null : (
 						link
 					)}
 				</div>
@@ -344,9 +366,16 @@ function Round({
 					{[t("runBy", commit.slice(0, 8), plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(" · ")}
 				</p>
 				{why === "none" ? null : <p>{t(`why_${why}`)}</p>}
-				{why === "none" || plain(detail) === "" ? null : (
+				{why === "none" || plain(detail) === "" ? null : why === "couldNot" ? (
+					// Its own word for it, which its report has as well.
+					open ? null : (
+						<p>
+							<Quote held={DETAIL_HELD} text={detail} />
+						</p>
+					)
+				) : (
 					<p>
-						<bdi className={styles.verbatim}>{verbatim(detail, 1000)}</bdi>
+						<bdi className={styles.verbatim}>{verbatim(detail, DETAIL_HELD)}</bdi>
 					</p>
 				)}
 				{missing.length === 0 ? null : <Missed missing={missing} />}
@@ -359,22 +388,10 @@ function Round({
 					<div className={styles.panel} id={panel}>
 						{action.pending && shown === undefined ? <p className={styles.note}>{t("loading")}</p> : null}
 						{shown === undefined ? null : <Report review={shown} />}
-						<div className={styles.acts}>
-							{link}
-							{may && (checkout === "there" || checkout === "notKnown") ? (
-								<button
-									aria-label={t("reportOf", t("discardAct"), name)}
-									className={styles.pill}
-									data-worktrees-discard=""
-									onClick={() => setAsked(true)}
-									type="button"
-								>
-									{t("discardAct")}
-								</button>
-							) : null}
-						</div>
+						{acts}
 					</div>
 				) : null}
+				{over && !reported ? acts : null}
 				{said === "" ? null : (
 					<output className={styles.fact} data-worktrees-review-said="">
 						{said}
