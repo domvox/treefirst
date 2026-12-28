@@ -72,24 +72,23 @@ export function useFailed(run: ReviewLine | undefined, report: RoundCalls["repor
 	const [read, setRead] = useState<{ readonly of: string; readonly failed: Failed }>();
 	const of = run?.state === "approved" ? run.review : undefined;
 	const failed = of === undefined ? undefined : read?.of === of ? read.failed : "reading";
-	const look = useEffectEvent(async (gone: () => boolean) => {
-		if (of === undefined || typeof failed === "number") return;
+	/** The review whose report is being read: nobody asks for it twice. */
+	const asking = useRef<string>(undefined);
+	const look = useEffectEvent(async () => {
+		if (of === undefined || typeof failed === "number" || asking.current === of) return;
+		asking.current = of;
 		const done = await action.overlap((ctx) => report({ review: of }, ctx));
-		if (gone()) return;
+		if (asking.current === of) asking.current = undefined;
 		const found = done.kind === "done" ? done.value : null;
-		const count = found?.checks.filter(({ result }) => result === "failed").length;
-		setRead({ of, failed: count ?? "unread" });
+		// Whatever is asked for by now, this is of the review it was asked of.
+		setRead({ of, failed: found?.checks.filter(({ result }) => result === "failed").length ?? "unread" });
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another review is another report.
 	useEffect(() => {
-		let gone = false;
-		const again = () => void look(() => gone);
+		const again = () => void look();
 		again();
 		window.addEventListener("focus", again);
-		return () => {
-			gone = true;
-			window.removeEventListener("focus", again);
-		};
+		return () => window.removeEventListener("focus", again);
 	}, [of]);
 	return failed;
 }
