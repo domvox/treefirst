@@ -201,6 +201,13 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					return act(own, root);
 				}, BACKGROUND_CONTEXT);
 			};
+			/**
+			 * What `act` answers, for a caller that may go at any moment: a reviewer's gate as its agent is stopped, a page as
+			 * it is closed. Only the waiting ends with the caller; what the store has begun is never cut off, which the
+			 * server would have to report as work that was lost.
+			 */
+			const answerTo = <T>(ctx: Context, act: (work: Reviewing, root: Root) => Promise<T>): Promise<T> =>
+				awaitWithContext(toItsEnd(act), ctx);
 			/** Refused unless a person who may configure this session's agents asks. */
 			const person = async (ctx: Context): Promise<PersonId> => {
 				if (caller.kind !== "person")
@@ -221,7 +228,7 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 			};
 			/** Run `review`, when it is one of this session's. */
 			const its = async (review: ReviewId, ctx: Context): Promise<ReviewRow | null> => {
-				const row = await reviews.one({ review }, ctx);
+				const row = await answerTo(ctx, (own, root) => own.reviews.one({ review }, root));
 				if (row === null) return null;
 				const { orchestrator, session: reviewer } = row.line;
 				return [orchestrator as string, row.about, reviewer].includes(session) ? row : null;
@@ -273,14 +280,13 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					);
 					return awaitWithContext(judging, ctx);
 				},
-				held: (_args, ctx) => reviews.held({ session }, ctx),
+				held: (_args, ctx) => answerTo(ctx, (own, root) => own.reviews.held({ session }, root)),
 				workerModel: async (_args, ctx) => {
-					const now = work();
 					try {
-						return await now.host.root(async (root) => {
-							const role = await store.role({ session }, root);
-							return role === null ? null : await workerModel(now, role.project, root);
-						}, ctx);
+						return await answerTo(ctx, async (own, root) => {
+							const role = await own.store.role({ session }, root);
+							return role === null ? null : workerModel(own, role.project, root);
+						});
 					} catch {
 						ctx.abortSignal?.throwIfAborted();
 						return null;
@@ -290,10 +296,7 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					const row = await its(review, ctx);
 					return row === null ? null : reviewOf(row);
 				},
-				marks: (_args, ctx) => {
-					const now = work();
-					return now.host.root((root) => marks(now, caller, root), ctx);
-				},
+				marks: (_args, ctx) => answerTo(ctx, (own, root) => marks(own, caller, ctx.abortSignal, root)),
 				discard: async ({ review }, ctx) => {
 					await person(ctx);
 					const row = await its(review, ctx);
@@ -1042,14 +1045,23 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 	}
 }
 
-/** One mark for each worker of the orchestrator, how its worktree stands read for `caller` now. */
-async function marks(work: Reviewing, caller: ReturnType<typeof callerOfPrincipal>, root: Root): Promise<ReviewMark[]> {
+/**
+ * One mark for each worker of the orchestrator, how its worktree stands read for `caller` now. Once the caller has `gone`
+ * no other worker is looked at: nobody hears of it.
+ */
+async function marks(
+	work: Reviewing,
+	caller: ReturnType<typeof callerOfPrincipal>,
+	gone: AbortSignal | undefined,
+	root: Root,
+): Promise<ReviewMark[]> {
 	const { session, reviews, reaching, store } = work;
 	const workers = await store.rows({ orchestrator: session }, root);
 	const setting = await reviews.setting({ session }, root);
 	const usedUp = setting !== null && (await reviews.used({ setting: setting.setting }, root)) >= setting.runs;
 	const found: ReviewMark[] = [];
 	for (const row of workers) {
+		if (gone?.aborted === true) break;
 		const rows = await reviews.runs({ worker: row.worker }, root);
 		const last = rows.at(-1);
 		const all = await settled(work, row.worker, root);

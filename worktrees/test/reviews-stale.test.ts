@@ -11,6 +11,7 @@ import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
+	type Reference,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
@@ -499,6 +500,53 @@ describe("a run under way whose row does not say what it was given", () => {
 			assert.deepEqual([run!.state, run!.why], ["failed", "cutOff"]);
 			await go();
 		});
+});
+
+describe("a caller that goes right after it asked", () => {
+	// A reviewer whose run ended is stopped while its gate asks what it is held to; a page is closed while it reads. The
+	// server says so of every change or read of its store that a caller's end cut off: here none may be.
+	it("cuts nothing off that the store has begun, and what an owner answered is noted all the same", async () => {
+		const { h } = await r.orchestrator("Goes");
+		r.reviewers.set("goes", (_given, at) => (at === 0 ? submit({ verdict: "cannot", summary: "No." }) : "ok"));
+		await r.worked(h, "goes");
+		assert.equal(await kind(r.ask(h, "goes")), "owner");
+		const [run] = await r.lines(h);
+		const [asked] = (await r.inbox()).filter(({ description }) => description.includes("Task goes "));
+		await r.reply(asked!.request, null);
+		const { review } = run!;
+		const reviewer = await r.w.t.client({ kind: "worker", session: run!.session as never }, context);
+		const owner = await r.w.t.client(r.w.owner, context);
+		type Own = Reference<typeof SessionReviews>;
+		type Call = (own: Own, ctx: Ctx<PiRoamPrincipal>) => Promise<unknown>;
+		const calls: readonly (readonly [string, typeof owner, string, Call])[] = [
+			["held", reviewer, run!.session, (own, ctx) => own.held({}, ctx)],
+			["report", owner, h.session, (own, ctx) => own.report({ review }, ctx)],
+			["workerModel", owner, h.session, (own, ctx) => own.workerModel({}, ctx)],
+			["marks", owner, h.session, (own, ctx) => own.marks({}, ctx)],
+		];
+		// Gone at once, with the call itself, and then a turn later each time: some while it is under way.
+		for (const [name, link, session, call] of calls) {
+			for (let turns = 0; turns < 40; turns++) {
+				const gone = new AbortController();
+				await link
+					.root(
+						async (ctx) => {
+							const own = await ctx.get(SessionReviews, { session: session as never });
+							const calling = call(own, ctx);
+							for (let turn = 0; turn < turns; turn++) await new Promise((next) => setImmediate(next));
+							gone.abort(new Error("the caller went"));
+							await calling;
+						},
+						withAbortSignal(gone.signal, context),
+					)
+					.catch(() => undefined);
+			}
+			// What the server has begun ends before this, asked after it.
+			await r.mark(h);
+			assert.deepEqual(r.w.t.errors, [], name);
+		}
+		assert.equal(await r.mark(h), "stopped");
+	});
 });
 
 describe("a checkout whose session was never made", () => {
