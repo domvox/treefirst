@@ -26,6 +26,7 @@ import {
 	type Nearest,
 	nearestOf,
 	neededBy,
+	noting,
 	reviewerOf,
 	reviewingNow,
 } from "./gate.ts";
@@ -116,9 +117,10 @@ export default defineFacet((host, self) => {
 			harness: () => harness.value,
 			needed: neededBy(nearest),
 			reviewer,
+			asked: new Map(),
 		};
 		installed = gated;
-		const hooks = [gate(gated)];
+		const hooks = [gate(gated), noting(gated)];
 		// Always installed: a part's own hooks go when its last thing does.
 		own.contribute(HarnessPlugins, [defineExtension({ name: worktreesPlugin.id("gate"), hooks })]);
 		thingHarness(own, PlaceKind, (things) => {

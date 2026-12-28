@@ -30,7 +30,14 @@ import {
 	type Location,
 } from "@earendil-works/pi-roam/v1/harness";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
-import { type ConversationId, chord, type HookRegistration, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	type ConversationId,
+	chord,
+	GenerationTask,
+	type HookRegistration,
+	hook,
+	ToolTask,
+} from "@earendil-works/pi-roam/v1/worker";
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { SessionWorktree, type Worktree } from "./contract.ts";
 import { below, joinPath, parentOf } from "./names.ts";
@@ -84,10 +91,17 @@ export type Needed = (context: Context) => Promise<boolean | undefined>;
 /** What the gate reads: the session, its open harness and the switch. */
 export type Gated = {
 	readonly session: SessionId;
-	readonly harness: () => Pick<OpenHarness, "location" | "env"> | undefined;
+	readonly harness: () => Pick<OpenHarness, "location" | "env" | "durable"> | undefined;
 	readonly needed: Needed;
 	readonly reviewer: Reviewer;
+	/** What each conversation asked its model as, since this process began (`noting`). */
+	readonly asked: Asked;
 };
+/** Where a conversation stood as it asked, and which model it asked: every one there was. */
+export type Asked = Map<ConversationKey, { readonly places: Map<string, Location>; readonly models: Set<string> }>;
+
+/** A model as one text: the provider someone set up here, its model, and how hard it thinks. */
+const modelKey = (provider: string, model: string, thinking: string) => JSON.stringify([provider, model, thinking]);
 
 /** What the session's reviewer role is: `null`, it has none. `anew`: asked of the server now, whatever was known. */
 export type Reviewer = (context: Context, anew?: boolean) => Promise<Held | null>;
@@ -143,6 +157,25 @@ export function reviewerOf(ask: (context: Context) => Promise<Held | null>, wait
 
 /** A tool call's arguments as a hook sees them. */
 type Arguments = { readonly [name: string]: JsonValue };
+
+/**
+ * Notes which model a conversation asks, and where it stands then: that is whose instruction files the model is sent. One
+ * changed and changed back between two looks shows only here. Nobody is asked for it, so no session waits for anything.
+ */
+export function noting({ harness, asked }: Pick<Gated, "harness" | "asked">): HookRegistration {
+	return hook(GenerationTask, {
+		beforeRequest: async (_request, api, context) => {
+			const key = conversationKey(api.conversationId);
+			const at = await harness()?.location(key, context);
+			const { model, thinkingLevel } = await api.agent(context);
+			if (!asked.has(key)) asked.set(key, { places: new Map(), models: new Set() });
+			const its = asked.get(key)!;
+			if (at !== undefined) its.places.set(`${at.machine}\n${at.folder}`, at);
+			if (model !== undefined) its.models.add(modelKey(model.provider, model.modelId, thinkingLevel ?? "off"));
+			return undefined;
+		},
+	});
+}
 
 /** The gate's hook (see the file's head). */
 export function gate(gated: Gated): HookRegistration {
@@ -208,6 +241,9 @@ async function reviewing(
 	if (REVIEWS.has(name)) return undefined;
 	if (name === "read") {
 		if (typeof args.path !== "string") return no("the call has no path");
+		// Over, it reads on wherever a person takes it.
+		const stray = held.over ? undefined : await astray(gated, held, conversation, context);
+		if (stray !== undefined) return no(stray);
 		return /^(~|\/|file:)/.test(args.path)
 			? undefined
 			: { arguments: { ...args, path: joinPath(held.path, args.path) } };
@@ -220,19 +256,20 @@ async function reviewing(
 
 /** Why `conversation` of reviewer `held` is not held to its checkout now; `undefined`: it is, and that is the commit. */
 async function loose(
-	{ harness }: Gated,
+	gated: Gated,
 	held: Held,
 	conversation: ConversationId,
 	context: Context,
 ): Promise<string | undefined> {
 	if (held.over) return "its review is over";
+	const stray = await astray(gated, held, conversation, context);
+	if (stray !== undefined) return stray;
+	const { harness } = gated;
 	const open = harness();
 	const at = await open?.location(conversationKey(conversation), context);
 	const env = at && (await open?.env(at, context));
 	if (env === undefined) return "its machine can't be used now";
 	try {
-		const real = await env.canonicalPath(env.cwd, context);
-		if (!real.ok || real.value !== held.folder) return `it no longer stands in ${held.folder}`;
 		const look = await quickLook(env, held, context);
 		if (look.kind === "intact") return undefined;
 		return look.kind === "changed"
@@ -244,12 +281,66 @@ async function loose(
 	}
 }
 
+/** How many entries of a conversation are read at once. */
+const PAGE = 200;
+
+/**
+ * How `conversation` of reviewer `held` is not what its review says: it stands elsewhere, or did as its model was asked, or
+ * another model answered in it. `undefined`: it is, or its machine can't say now.
+ */
+async function astray(
+	{ harness, asked }: Gated,
+	held: Held,
+	conversation: ConversationId,
+	context: Context,
+): Promise<string | undefined> {
+	const open = harness();
+	const key = conversationKey(conversation);
+	const now = await open?.location(key, context);
+	if (open === undefined || now === undefined) return undefined;
+	const its = asked.get(key);
+	for (const at of [now, ...(its?.places.values() ?? [])]) {
+		if (at.machine === now.machine && at.folder === held.folder) continue;
+		const env = at.machine === now.machine ? await open.env(at, context) : null;
+		if (env === undefined) return undefined;
+		// It may be another way to write the same place; one that can't be read is another.
+		const real = await env?.canonicalPath(env.cwd, context);
+		if (real?.ok !== true || real.value !== held.folder)
+			return `it no longer stands in ${held.folder}, or stood elsewhere`;
+	}
+	const other = `another model than ${held.model?.model}, by which its review is, answers in it, or did`;
+	const { model } = held;
+	const own = model && modelKey(model.provider, model.model, model.thinking);
+	for (const each of its?.models ?? []) if (each !== own) return other;
+	const said = await open.durable.conversation(conversation, context);
+	const next = await said?.agent(context);
+	if (
+		next?.model !== undefined &&
+		modelKey(next.model.provider, next.model.modelId, next.thinkingLevel ?? "off") !== own
+	)
+		return other;
+	// Before this process began only the answers say it, which name the model but not whose account it is of.
+	type Cursor = Parameters<NonNullable<typeof said>["entries"]>[2];
+	for (let cursor: Cursor, more = said !== undefined; more; more = cursor !== undefined) {
+		const page = await said!.entries({}, PAGE, cursor, context);
+		const messages = page.items.flatMap((entry) => entry.model ?? []);
+		if (messages.some((each) => each.role === "assistant" && each.model !== model?.model)) return other;
+		cursor = page.next;
+	}
+	return undefined;
+}
+
 /** What a reviewer's gate says of its main conversation `key` now, by the checks a command of its goes through. */
 export async function reviewingNow(gated: Gated, key: ConversationKey, context: Context): Promise<ReviewGateAnswer> {
 	const held = await gated.reviewer(context, true);
 	if (held === null) return { kind: "not", why: "it is no reviewer" };
+	const stray = held.over ? undefined : await astray(gated, held, conversationId(key), context);
+	if (stray !== undefined) return { kind: "changed", why: stray.slice(0, 2000) };
 	const why = await loose(gated, held, conversationId(key), context);
-	return why === undefined ? { kind: "held", review: held.review } : { kind: "not", why: why.slice(0, 2000) };
+	const { review, model, folder } = held;
+	return why === undefined && model !== null
+		? { kind: "held", review, model, folder }
+		: { kind: "not", why: (why ?? "its run is gone").slice(0, 2000) };
 }
 
 /** `command` in checkout `path`, wherever its shell starts; then as in a worker's (`guarded`). */

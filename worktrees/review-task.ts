@@ -191,6 +191,14 @@ const WHY = {
 	noVerdict: "reviews ended without a verdict",
 } as const;
 
+/**
+ * What becomes of the question as the work goes on (`next`): that the worker changed nothing is no question any more once
+ * it did; a limit was reached whatever it does then, and only its person lifts it.
+ */
+const LAPSES =
+	"If the worker changes files and the orchestrator asks again, this question lapses, and an answer changes nothing.";
+const STANDS = "It stands until you answer or turn the reviewer off, whatever the worker does meanwhile.";
+
 /** What the owner is asked, and the answers they may pick (`goOn`, `STOP`). */
 export function question(of: Question): { readonly question: string; readonly goOn: string } {
 	const { reason, name, key, rounds, open, lost, model, commit, used, runs } = of;
@@ -213,7 +221,8 @@ export function question(of: Question): { readonly question: string; readonly go
 	}
 	said.push(`Reviewed by ${line(model, 100)} at commit ${commit.slice(0, 8)}. ${used} of ${runs} reviews used.`);
 	said.push(
-		"What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. This question lapses once the orchestrator asks again after the worker went on: then an answer changes nothing. Until then it counts. After you answered, tell the orchestrator to go on.",
+		"What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. " +
+			`${reason === "sameCommit" ? LAPSES : STANDS} After you answered, tell the orchestrator to go on.`,
 	);
 	return { question: said.join("\n"), goOn: GO_ON[reason] };
 }

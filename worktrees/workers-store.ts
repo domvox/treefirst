@@ -8,10 +8,12 @@ import {
 	and,
 	arr,
 	bool,
+	type Context,
 	EpochMs,
 	epochNow,
 	eq,
 	type FacetHost,
+	gt,
 	method,
 	nul,
 	obj,
@@ -27,7 +29,9 @@ import {
 	uuidv7,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { Things } from "@earendil-works/pi-roam/v1/server";
 import { worktreesPlugin } from "./plugin.ts";
+import { forgetRemoved, type NextSession } from "./removed.ts";
 import { GrantId, Role, Worker, WorkerId } from "./workers-contract.ts";
 
 /**
@@ -160,6 +164,7 @@ const PUBLIC_READS = [
 
 /** Serves `WorkersStore` on `host`. */
 export function serveWorkersStore(host: FacetHost<PiRoamPrincipal>): void {
+	let isSwept = false;
 	host.serve(WorkersStore, (_params, self) => {
 		const orchestrators = self.table(Orchestrators);
 		const workers = self.table(Workers);
@@ -171,6 +176,36 @@ export function serveWorkersStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Workers)
 				.where((w) => eq(w.session, session))
 				.orderBy((w) => w.createdAt, "asc");
+		const forget = (session: SessionId, ctx: Context) =>
+			self.tx(async (tx) => {
+				if ((await tx.get(orchestrators, { session })) !== undefined) tx.delete(orchestrators, { session });
+				for await (const { worker } of tx.rows(workers, ofOrchestrator({ orchestrator: session })))
+					tx.delete(workers, { worker });
+				return null;
+			}, ctx);
+		const things = self.get(Things, {});
+		self.open(
+			async (ctx) => {
+				if (isSwept) return;
+				const roles: NextSession = (last, own) =>
+					self.tx(async (tx) => {
+						const next = query(Orchestrators)
+							.where((o) => gt(o.session, last as SessionId))
+							.orderBy((o) => o.session, "asc");
+						return (await tx.page(orchestrators, next, 1)).items[0]?.session;
+					}, own);
+				const theirs: NextSession = (last, own) =>
+					self.tx(async (tx) => {
+						const next = query(Workers)
+							.where((w) => gt(w.orchestrator, last as SessionId))
+							.orderBy((w) => w.orchestrator, "asc");
+						return (await tx.page(workers, next, 1)).items[0]?.orchestrator;
+					}, own);
+				await forgetRemoved(things, [roles, theirs], forget, ctx);
+				isSwept = true;
+			},
+			() => undefined,
+		);
 		return {
 			roles: self.queries(
 				orchestrators,
@@ -284,13 +319,7 @@ export function serveWorkersStore(host: FacetHost<PiRoamPrincipal>): void {
 					if ((await tx.get(workers, { worker })) !== undefined) tx.delete(workers, { worker });
 					return null;
 				}, ctx),
-			forget: ({ session }, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(orchestrators, { session })) !== undefined) tx.delete(orchestrators, { session });
-					for await (const { worker } of tx.rows(workers, ofOrchestrator({ orchestrator: session })))
-						tx.delete(workers, { worker });
-					return null;
-				}, ctx),
+			forget: ({ session }, ctx) => forget(session, ctx),
 		};
 	});
 }

@@ -163,12 +163,14 @@ export type ReviewState = Static<typeof ReviewState>;
 export const NoVerdict = oneOf(
 	"none",
 	"checkoutChanged",
+	"reviewerChanged",
 	"couldNot",
 	"saidNothing",
 	"tooLong",
 	"agentFailed",
 	"modelGone",
 	"sessionGone",
+	"workerGone",
 	"notHeld",
 	"machineLost",
 	"cutOff",
@@ -292,6 +294,8 @@ export const Held = obj({
 	folder: Path,
 	path: Path,
 	commit: Commit,
+	/** What its verdict is taken from; `null`: its run is gone, and it over. */
+	model: union([ModelChoice, nul()]),
 	over: bool(),
 });
 export type Held = Static<typeof Held>;
@@ -386,7 +390,10 @@ export const SessionReviews = worktreesPlugin.remote("session-reviews", {
 
 /** What a reviewer's gate says: it holds the main conversation to review `review`, its checkout intact, or why not. */
 export const ReviewGateAnswer = union([
-	obj({ kind: lit("held"), review: ReviewId }),
+	/** `model` asked and answered in it all along, and will at its next step; it stands in `folder`, and did. */
+	obj({ kind: lit("held"), review: ReviewId, model: ModelChoice, folder: Path }),
+	/** Another model answered in it, or it stood elsewhere: nothing it says counts any more. */
+	obj({ kind: lit("changed"), why: Why }),
 	obj({ kind: lit("not"), why: Why }),
 ]);
 export type ReviewGateAnswer = Static<typeof ReviewGateAnswer>;

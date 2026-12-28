@@ -88,6 +88,7 @@ import {
 	type Missing,
 	type NoVerdict,
 	ReviewGate,
+	type ReviewGateAnswer,
 	type ReviewId,
 	type ReviewMark,
 	RUN_MINUTES,
@@ -101,14 +102,16 @@ import {
 import {
 	type AskedRow,
 	isLive,
+	isModel,
 	isPlaced,
+	isSame,
 	type ReviewRow,
 	ReviewsStore,
 	reviewOf,
 	settingOf,
 	stillAsked,
 } from "./reviews-store.ts";
-import { type Host, isWorking, mainModel, ticksOn } from "./session.ts";
+import { givenModel, type Host, isWorking, mainLocation, mainModel, ticksOn } from "./session.ts";
 import {
 	authority,
 	deliver,
@@ -147,6 +150,9 @@ const ENTRIES = 100;
 /** How many open questions of an orchestrator are waited for: one per worker at most. */
 const QUESTIONS = 100;
 
+/** How long the worktrees of all workers may take to be read for a person who looks. */
+const MARKS_MS = 30_000;
+
 /** How long a list of models may take to come. */
 const MODELS_MS = 30_000;
 
@@ -161,6 +167,7 @@ const AUTHOR: InputAuthor = { kind: "plugin", plugin: worktreesPlugin.name, name
 
 const OFF =
 	"no reviewer is turned on for this session. A person turns it on in its Worktree pane; don't work around it";
+const CHANGED = "a person changed the reviewer meanwhile, so nothing was started: ask again";
 /** Why a run under way ends whose row does not say what it was given: nothing could be held to it. */
 const UNGIVEN = "what it was given is not known any more";
 const UNSURE = "ask for the review again: it gets them once";
@@ -168,12 +175,14 @@ const UNSURE = "ask for the review again: it gets them once";
 /** What each run without a verdict says to its person beside the reason. */
 const LOST: Readonly<Record<Exclude<NoVerdict, "none">, string>> = {
 	checkoutChanged: "its checkout was changed",
+	reviewerChanged: "the reviewer's model or place was changed",
 	couldNot: "the reviewer could not judge",
 	saidNothing: "the reviewer stopped without a verdict",
 	tooLong: "it took too long",
 	agentFailed: "the reviewer's model failed",
 	modelGone: "the reviewer's model is not offered any more",
 	sessionGone: "its session was not made, or is gone",
+	workerGone: "the worker was archived, removed or moved",
 	notHeld: "the reviewer was not held to its checkout",
 	machineLost: "the machine was lost",
 	cutOff: "its start was cut off",
@@ -423,13 +432,15 @@ async function personStands(
 
 /** Whether a call under `granted` and `setting` may go on now: the role, the reviewer and its person's rights. */
 const goingWith =
-	(work: Reviewing, granted: Granted, { setting, person }: Setting, signal: AbortSignal | undefined): Going =>
+	(work: Reviewing, granted: Granted, setting: Setting, signal: AbortSignal | undefined): Going =>
 	async (root) => {
 		const stopped = await goingUnder(work, granted, signal)(root);
 		if (stopped !== undefined) return stopped;
-		if (!(await personStands(work, person, granted.role, root)))
+		if (!(await personStands(work, setting.person, granted.role, root)))
 			return no("the person who turned the reviewer on may no longer make its sessions here");
-		return (await settingOf(granted.role, root))?.setting === setting ? undefined : no(OFF);
+		const now = await settingOf(granted.role, root);
+		if (now === null) return no(OFF);
+		return isSame(now, setting) ? undefined : no(CHANGED);
 	};
 
 /** What worker `row` is asked now, as it was noted: for a new run, and to hold a finished one against. No run reads it. */
@@ -459,8 +470,12 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	const going = goingWith(work, granted, setting, signal);
 	const stopped = await going(root);
 	if (stopped !== undefined) return stopped;
+	await endLost(work, root);
 	if (!row.started) return no(`the worker of ${key} has not got its task yet: start it again with the same key`);
 	if (!(await isOurs(work, row, root))) {
+		// Where it was left, but in another worktree: its run is of nothing any more, either.
+		for (const run of await reviews.live({ orchestrator: work.session }, root))
+			if (run.line.worker === row.worker) await halted(work, run, "workerGone", "", root);
 		await reviews.endAsks({ worker: row.worker, but: "" }, root);
 		return no(`the worker of ${key} was archived, removed or moved by a person, or its worktree was replaced`);
 	}
@@ -850,7 +865,7 @@ async function startRun(
 		},
 		root,
 	);
-	if (run === null) return no("the reviewer was turned off, or its reviews used up, meanwhile: ask again");
+	if (run === null) return no("the reviewer was turned off or changed, or its reviews used up, meanwhile: ask again");
 	const now = await carriedOn(work, { granted, setting, row, run }, going, signal, root);
 	return "why" in now ? now : { kind: "reviewing", review: now.line };
 }
@@ -874,8 +889,69 @@ async function ended(
 	root: Root,
 ): Promise<ReviewRow> {
 	const { review } = line;
-	const now = await reviews.end({ review, state: "failed", why, detail }, root);
+	const state = why === "reviewerChanged" ? "void" : "failed";
+	const now = await reviews.end({ review, state, why, detail }, root);
 	return now ?? (await reviews.one({ review }, root))!;
+}
+
+/** Ends run `run` as `why`, and stops its reviewer; how it is then. */
+async function halted(work: Reviewing, run: ReviewRow, why: NoVerdict, detail: string, root: Root): Promise<ReviewRow> {
+	const now = await ended(work, run, why, detail, root);
+	stopReviewer(work.host, run.line.session);
+	return now;
+}
+
+/**
+ * Ends the runs under way of `work`'s session that nobody asks about any more, whichever worker is asked about now: one
+ * whose worker is gone, or that took too long. Each would keep a place from the others for good.
+ */
+async function endLost(work: Reviewing, root: Root): Promise<void> {
+	const live = await work.reviews.live({ orchestrator: work.session }, root);
+	if (live.length === 0) return;
+	const rows = await work.store.rows({ orchestrator: work.session }, root);
+	for (const run of live) {
+		const row = rows.find(({ worker }) => worker === run.line.worker);
+		if (row === undefined || !(await isPlaced(row, root))) await halted(work, run, "workerGone", "", root);
+		else if (isLate(run)) await halted(work, run, "tooLong", LATE, root);
+	}
+}
+
+/** Whether run `run` took longer than any may. */
+const isLate = ({ line }: ReviewRow): boolean => epochNow() - line.startedAt > RUN_MINUTES * 60_000;
+const LATE = `${RUN_MINUTES} minutes`;
+
+/**
+ * Why run `of.run` may not begin any more, whatever its caller did: one that began is not left half-made for a stopped
+ * call. The model the person picks now is the only one anything goes to.
+ */
+async function notAnyMore(
+	work: Reviewing,
+	{ granted, setting, run: { line } }: Carrying,
+	root: Root,
+): Promise<{ readonly why: NoVerdict; readonly detail: string } | undefined> {
+	const on = await settingOf(granted.role, root);
+	if (on?.setting === line.setting && !isModel(on.model, line.model))
+		return { why: "reviewerChanged", detail: "a person picked another model before it began" };
+	const stopped = await goingWith(work, granted, setting, undefined)(root);
+	return stopped && { why: "turnedOff", detail: stopped.why };
+}
+
+/**
+ * How reviewer session `session` is not what its run says any more: the model or the place a person gave it. By its
+ * settings, which a change reaches at once; what it answered with before is its gate's to say (`ReviewGate`).
+ */
+async function strayed(
+	work: Work,
+	{ line, machine }: ReviewRow,
+	session: string,
+	root: Root,
+): Promise<string | undefined> {
+	const model = await givenModel(work.host, session as SessionId, root);
+	if (model !== undefined && (model === null || !isModel(model, line.model)))
+		return `it was given ${model?.model ?? "no model"}, and its review is by ${line.model.model}`;
+	const at = await mainLocation(work.host, session as SessionId, root);
+	const folder = parentOf(line.path);
+	return at?.machine === machine && at.folder === folder ? undefined : `it no longer stands in ${folder}`;
 }
 
 /**
@@ -895,8 +971,6 @@ async function carriedOn(
 	const { line } = run;
 	const { review, repository, path } = line;
 	const over = (why: NoVerdict, detail: string) => ended(work, run, why, detail, root);
-	/** Whether it may go on, whatever the caller did: a run that began is not left half-made for a stopped call. */
-	const allowed = goingWith(work, granted, setting, undefined);
 	let session = line.session;
 	if (session === "") {
 		try {
@@ -917,8 +991,8 @@ async function carriedOn(
 		} catch {
 			return over("machineLost", "");
 		}
-		const stopped = await allowed(root);
-		if (stopped !== undefined) return over("turnedOff", stopped.why);
+		const against = await notAnyMore(work, of, root);
+		if (against !== undefined) return over(against.why, against.detail);
 		const location = { machine: role.machine, folder: parentOf(path) } as Location;
 		try {
 			const { workspace } = await makeWorkspace(
@@ -927,7 +1001,7 @@ async function carriedOn(
 				{
 					workspace: role.project,
 					name: `Review: ${of.row.name}`.slice(0, 200),
-					input: { model: setting.model, location: { kind: "folder", location } },
+					input: { model: line.model, location: { kind: "folder", location } },
 					by: { kind: "person", person: setting.person },
 				},
 				root,
@@ -950,9 +1024,7 @@ async function carriedOn(
 	if (told === "stopped") return no(STOPPED);
 	// Whether it got it is not known: it stays, and is sent it again by the same id.
 	if (told === "unsure") return (await reviews.one({ review }, root))!;
-	const now = await over(told.why, told.detail);
-	stopReviewer(work.host, session);
-	return now;
+	return halted(work, run, told.why, told.detail, root);
 }
 
 /**
@@ -961,21 +1033,23 @@ async function carriedOn(
  */
 async function assigned(
 	work: Reviewing,
-	{ granted, setting, run }: Carrying,
+	of: Carrying,
 	session: string,
 	going: Going,
 	root: Root,
 ): Promise<"sent" | "stopped" | "unsure" | { readonly why: NoVerdict; readonly detail: string }> {
+	const { run } = of;
 	const { line } = run;
 	const { review } = line;
 	// From its row alone, also after a restart: what it is told is what its verdict will count for.
 	if (run.given === null) return { why: "cutOff", detail: UNGIVEN };
 	const text = assignmentOf(line, run.given);
-	const allowed = goingWith(work, granted, setting, undefined);
 	/** Why it is not told now, for good. */
 	const against = async (ctx: Root) => {
-		const stopped = await allowed(ctx);
-		if (stopped !== undefined) return { why: "turnedOff", detail: stopped.why } as const;
+		const stopped = await notAnyMore(work, of, ctx);
+		if (stopped !== undefined) return stopped;
+		const stray = await strayed(work, run, session, ctx);
+		if (stray !== undefined) return { why: "reviewerChanged", detail: stray } as const;
 		const above = await instructionsAbove(await reached(work, run.machine, ctx), line.repository, ctx);
 		if (above !== undefined) return { why: "notHeld", detail: instructing(above) } as const;
 		return undefined;
@@ -988,18 +1062,22 @@ async function assigned(
 			const loose = async () => {
 				const said = await gate.now({}, ctx);
 				if (said.kind === "held" && said.review === review) return undefined;
-				return said.kind === "not" ? said.why : "it holds it to another review";
+				if (said.kind === "changed") return { why: "reviewerChanged", detail: said.why } as const;
+				return {
+					why: "notHeld",
+					detail: said.kind === "not" ? said.why : "it holds it to another review",
+				} as const;
 			};
 			for (const deadline = Date.now() + SETTLE_MS; ; ) {
 				const not = await loose();
 				if (not === undefined) break;
-				if (Date.now() > deadline) return { why: "notHeld", detail: not } as const;
+				if (Date.now() > deadline || not.why === "reviewerChanged") return not;
 				await pause(500, ctx);
 			}
 			return work.jobs.lock(sends(work.session), async () => {
 				const control = await ctx.get(SessionControl, { session: session as SessionId });
 				const not = await loose();
-				if (not !== undefined) return { why: "notHeld", detail: not } as const;
+				if (not !== undefined) return not;
 				const no = await against(ctx);
 				if (no !== undefined) return no;
 				if ((await going(ctx)) !== undefined) return "stopped" as const;
@@ -1042,21 +1120,19 @@ async function followed(
 	const { reviews } = work;
 	const { line, reminded, toldAt } = run;
 	const { review, session } = line;
-	const over = async (why: NoVerdict, detail = "") => {
-		const now = await ended(work, run, why, detail, root);
-		stopReviewer(work.host, session);
-		return now;
-	};
+	const over = (why: NoVerdict, detail = "") => halted(work, run, why, detail, root);
 	// Nothing makes it at this moment: whoever does holds the lock this is asked behind.
 	if (session === "") return over("cutOff", "Pi stopped while it was being made");
 	if ((await sessionNow(session, root)) === undefined) return ended(work, run, "sessionGone", "", root);
 	if (run.given === null) return over("cutOff", UNGIVEN);
-	if (epochNow() - line.startedAt > RUN_MINUTES * 60_000) return over("tooLong", `${RUN_MINUTES} minutes`);
+	if (isLate(run)) return over("tooLong", LATE);
 	if (line.state === "making") {
 		const now = await carriedOn(work, { granted, setting, row, run }, going, undefined, root);
 		return "why" in now ? run : now;
 	}
 	try {
+		const stray = await strayed(work, run, session, root);
+		if (stray !== undefined) return over("reviewerChanged", stray);
 		const { state, answers } = await answersOf(work, session, root);
 		if (state === "working") return run;
 		const [facts] = await work.reaching.things.factsOf({ rows: [session as string as WorkspaceId] }, root);
@@ -1072,6 +1148,9 @@ async function followed(
 		if (reminded) return over("saidNothing");
 		return await work.jobs.lock(sends(work.session), async () => {
 			if ((await going(root)) !== undefined) return run;
+			// Another model would get it, or one that reads what stands around it now.
+			const moved = await strayed(work, run, session, root);
+			if (moved !== undefined) return over("reviewerChanged", moved);
 			// Written first: one that is lost is not sent again.
 			const told = await reviews.advance({ review, reminded: true, toldAt: epochNow() }, root);
 			if (told === null) return (await reviews.one({ review }, root)) ?? run;
@@ -1084,6 +1163,12 @@ async function followed(
 		root.abortSignal?.throwIfAborted();
 		return run;
 	}
+}
+
+/** What the gate of reviewer session `session` says of it now; its process is at work. */
+function held({ host }: Work, session: SessionId, root: Root): Promise<ReviewGateAnswer> {
+	const bound = withAbortSignal(AbortSignal.timeout(PROCESS_MS), root);
+	return host.root(async (ctx) => (await ctx.get(ReviewGate, { session })).now({}, ctx), bound);
 }
 
 /** Holds the verdict of `work`'s session to itself, to git, and last to its checkout, and writes it down. */
@@ -1123,10 +1208,23 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 			if (now === null) return over;
 			return { kind: "void", why: `the checkout is not the commit any more: ${look.detail}. This review is over` };
 		}
+		// Last of all: whose words these are, and that it stood where the commit instructs nobody.
+		const gate = await held(work, session, root);
+		if (gate.kind === "not") return unread(gate.why);
+		const stray = gate.kind === "changed" ? gate.why : await strayed(work, run, session, root);
+		if (gate.kind === "changed" || stray !== undefined) {
+			const detail = stray ?? "";
+			const now = await reviews.end({ review, state: "void", why: "reviewerChanged", detail }, root);
+			return now === null ? over : { kind: "void", why: `${detail}. This review is over` };
+		}
 		const { summary, unverified, checks } = verdict;
 		const report = { summary, unverified, checks, earlier, findings: [...answer.findings] };
 		const { state, open, fewer } = answer;
-		const now = await reviews.judge({ review, state, open, fewer, left, report }, root);
+		const now = await reviews.judge(
+			{ review, by: gate.model, at: gate.folder, state, open, fewer, left, report },
+			root,
+		);
+		if (now?.line.state === "void") return { kind: "void", why: `${now.line.detail}. This review is over` };
 		return now === null ? over : { kind: "recorded", state: now.line.state, open };
 	} catch {
 		return unread("the checkout can't be read now");
@@ -1144,8 +1242,24 @@ async function marks(
 	root: Root,
 ): Promise<ReviewMark[]> {
 	const { session, reviews, reaching, store } = work;
+	await endLost(work, root);
 	const workers = await store.rows({ orchestrator: session }, root);
 	const setting = await reviews.setting({ session }, root);
+	const role = await store.role({ session }, root);
+	// Looked up beside the rest; what can't be told now is not said.
+	const offering =
+		setting === null || role === null
+			? undefined
+			: offers(work.host, role.project, setting.model, root).catch(() => undefined);
+	/** Whether no review of `row` can start on the model that is picked, as `ask` would say (`startRun`). */
+	const unfit = async (row: WorkerRow): Promise<boolean> => {
+		if (setting === null) return false;
+		if ((await offering) === false) return true;
+		const own = await mainModel(work.host, row.session as SessionId, root).catch(() => null);
+		return own?.model === setting.model.model;
+	};
+	// All of them together: a disk that hangs would keep the others from being told, and whoever waits.
+	const bound = withAbortSignal(AbortSignal.timeout(MARKS_MS), root);
 	const usedUp = setting !== null && (await reviews.used({ setting: setting.setting }, root)) >= setting.runs;
 	const found: { readonly row: WorkerRow; readonly read: boolean; mark(read: boolean): ReviewMark }[] = [];
 	for (const row of workers) {
@@ -1160,17 +1274,22 @@ async function marks(
 		let now: Parameters<typeof markOf>[3];
 		if (last !== undefined && isClear(last.line.state))
 			try {
-				const env = await reachedFor(reaching, session, row.machine as MachineId, caller, root);
-				const own = (await isOurs(work, row, root)) ? await ownOf(work, row, root) : undefined;
-				const at = own === undefined ? undefined : await workOf(env, own, root);
-				const { digest: task } = await taskOf(work, row, root);
-				if (at?.kind === "work")
-					now = { commit: at.commit, base: at.base, task, clean: at.uncommitted === 0 && at.underWay === "" };
+				const reading = work.host.root(async (ctx): Promise<typeof now> => {
+					const env = await reachedFor(reaching, session, row.machine as MachineId, caller, ctx);
+					const own = (await isOurs(work, row, ctx)) ? await ownOf(work, row, ctx) : undefined;
+					const at = own === undefined ? undefined : await workOf(env, own, ctx);
+					const { digest: task } = await taskOf(work, row, ctx);
+					if (at?.kind !== "work") return undefined;
+					return { commit: at.commit, base: at.base, task, clean: at.uncommitted === 0 && at.underWay === "" };
+				}, bound);
+				now = await awaitWithContext(reading, bound);
 			} catch {
-				// No Use of the machine, or it is lost: not known.
+				// No Use of the machine, it is lost, or takes too long: not known.
 				root.abortSignal?.throwIfAborted();
 			}
-		const waits = asked.findLast(({ say }) => say === "open")?.reason ?? (usedUp ? "runs" : undefined);
+		const waits =
+			asked.findLast(({ say }) => say === "open")?.reason ??
+			(usedUp ? "runs" : (await unfit(row)) ? "model" : undefined);
 		const isAsking = setting !== null && (await isPlaced(row, root));
 		const lines = rows.map(({ line }) => line);
 		const about = { worker: row.worker, session: row.session };

@@ -696,7 +696,8 @@ it("what two calls at once must not both do is refused where it is written, what
 		const store = await ctx.get(ReviewsStore, {});
 		const { review, worker, repository } = line;
 		const report = { summary: "late", unverified: "", checks: [], earlier: [], findings: [] };
-		const verdict = { state: "changes", open: 1, fewer: "no", left: 0, report } as const;
+		const by = { by: line.model, at: join(line.path, "..") };
+		const verdict = { ...by, state: "changes", open: 1, fewer: "no", left: 0, report } as const;
 		assert.equal(await store.judge({ review, ...verdict }, ctx), null, "a verdict stays");
 		assert.equal(await store.end({ review, state: "failed", why: "tooLong", detail: "" }, ctx), null);
 		assert.equal(await store.advance({ review, state: "reviewing" }, ctx), null);
@@ -710,7 +711,9 @@ it("what two calls at once must not both do is refused where it is written, what
 		const both = await Promise.all([begin(), begin()]);
 		assert.deepEqual(both.map((each) => each === null).sort(), [false, true], "one under way at most");
 		const begun = both.find((each) => each !== null)!.line.review;
-		assert.notEqual(await store.judge({ review: begun, ...verdict }, ctx), null);
+		// Its folder is the one it was begun with here.
+		const there = { ...verdict, at: "/nowhere" };
+		assert.notEqual(await store.judge({ review: begun, ...there }, ctx), null);
 		await store.turnOn({ ...setting, runs: 2 }, ctx);
 		assert.equal(await begin(), null, "not past the limit");
 		await store.turnOn({ ...setting, runs: 5, setting: "another" as never }, ctx);
@@ -743,7 +746,7 @@ it("what two calls at once must not both do is refused where it is written, what
 			await store.rule({ request: name, say: "stop", person: "me" }, ctx);
 			assert.equal(await say(name), "none", "a late answer");
 			const { review: live } = (run ?? (await store.live({ orchestrator: h.session }, ctx))[0])!.line;
-			await store.judge({ review: live, ...verdict }, ctx);
+			await store.judge({ review: live, ...there }, ctx);
 			await ask(`${name}, late`, "two", newest);
 			assert.equal(await say(`${name}, late`), "none", "that round is over, too");
 		}
