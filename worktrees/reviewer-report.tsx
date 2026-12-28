@@ -69,7 +69,7 @@ function Problem({ of }: { readonly of: Finding }) {
 				</dd>
 				<dt>{t("reportShown")}</dt>
 				<dd>
-					<bdi className={styles.verbatim}>{verbatim(shown, HELD.shown)}</bdi>
+					<bdi className={styles.proof}>{verbatim(shown, HELD.shown)}</bdi>
 				</dd>
 			</dl>
 		</li>

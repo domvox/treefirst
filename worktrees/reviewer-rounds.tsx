@@ -192,7 +192,7 @@ function WorkerRow({
 					<p>{t("markRound", mark.round, mark.commit.slice(0, 8))}</p>
 				)}
 				{mark === undefined || mark.asks === null ? null : <p>{t(ASKS[mark.asks])}</p>}
-				{state === "incomplete" ? <Missed missing={missing} /> : null}
+				{state === "incomplete" && newest?.missing.length !== missing.length ? <Missed missing={missing} /> : null}
 				{why === undefined ? null : <p>{t(why)}</p>}
 			</div>
 			{runs.length === 0 ? null : <Rounds calls={calls} label={t("roundsOf", plain(name))} may={may} runs={runs} />}
@@ -284,8 +284,8 @@ function Round({
 	const [said, setSaid] = useState("");
 	const [asked, setAsked] = useState(false);
 	const { state, commit, round, model, why, detail, session, checkout, startedAt, endedAt, missing, rules } = run;
-	const title = state === "making" ? t("runMaking") : t(RUNS[state], commit.slice(0, 8));
-	const name = `${t("round", round)}. ${title}`;
+	const title = t("round", round, t(RUNS[state]));
+	const name = `${title}, ${commit.slice(0, 8)}`;
 	const over = endedAt !== null;
 	const flip = async () => {
 		setSaid("");
@@ -322,11 +322,11 @@ function Round({
 			<div className={styles.roundBody}>
 				<div className={styles.roundHead}>
 					<div>
-						<h5>
-							<span>{t("round", round)}</span> {title}
-						</h5>
+						<h5>{title}</h5>
 						<p className={styles.note}>
-							{[t("runBy", plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(" · ")}
+							{[t("runBy", commit.slice(0, 8), plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(
+								" · ",
+							)}
 						</p>
 					</div>
 					{over ? (
@@ -340,7 +340,7 @@ function Round({
 							onClick={() => void flip()}
 							type="button"
 						>
-							{t(open ? "reportHide" : "reportRead")}
+							{t("report")}
 							<Drawing of="chevron" />
 						</button>
 					) : (

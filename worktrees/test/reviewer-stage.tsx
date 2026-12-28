@@ -43,6 +43,8 @@ function lineOf(review: ReviewLine | Review): ReviewLine {
 /** The part over what `says` says; what the page asked its server to do. */
 export async function open(says: Says = {}, options: ComponentPageOptions = {}) {
 	const calls: unknown[] = [];
+	/** The page's own project, which its person may see: a role's models are asked for there. */
+	let project = ROLE.project;
 	const some = <T,>(row: T | undefined): T[] => (row === undefined ? [] : [row]);
 	const list = <T,>(rows: readonly T[]) => ({ rows: [...rows], moreAfter: false });
 	const standIns: Parameters<typeof pageWith>[0] = {
@@ -63,7 +65,8 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 					submit: async () => ({ kind: "refused", why: "" }),
 					held: async () => null,
 					workerModel: async () => says.workerModel ?? null,
-					report: async ({ review }) => says.report ?? says.reports?.find((each) => each.review === review) ?? null,
+					report: async ({ review }) =>
+						says.report ?? says.reports?.find((each) => each.review === review) ?? null,
 					marks: async () => {
 						if (says.marks === "fails") throw invalid("args", "no");
 						return [...(says.marks ?? [])];
@@ -79,7 +82,7 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 			host.serve(
 				SessionWorkers,
 				() => ({
-					role: constant(list(says.role === null ? [] : [says.role ?? ROLE])),
+					role: constant(list(says.role === null ? [] : [{ ...(says.role ?? ROLE), project }])),
 					workers: constant(list(says.workers ?? [])),
 					startedBy: constant(list<Worker>([])),
 					setRole: async () => ({ kind: "off" }),
@@ -95,8 +98,10 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 	};
 	// The model picker beside what every page of this plugin's has.
 	const builtIns = ["things", "transcript", "preferences", "mentions", "providers"];
-	const p = await pageWith(standIns, { builtIns, ...options });
+	// Of Pi's own words some are in Polish nowhere: its model picker says so of each.
+	const polish = options.language === "pl" ? { expectErrors: "Pi has no Polish of its own" } : {};
+	const p = await pageWith(standIns, { builtIns, ...polish, ...options });
+	project = p.team;
 	p.render(<ReviewerPart again={0} may={says.may ?? true} session={SESSION} />);
 	return { p, calls };
 }
-
