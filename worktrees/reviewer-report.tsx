@@ -1,6 +1,6 @@
 // A review's report, opened: what this plugin itself knows of it first, then the reviewer's words, under a line that says
 // whose they are and that nothing here checked them, along a rail of their own to their very end. The labels between them
-// are the page's. A problem has its place, what is wrong, what follows and how that was shown; then what was not checked,
+// are the page's. What failed by its own word stands before all else, under an approval most of all. A problem has its place, what is wrong, what follows and how that was shown; then what was not checked,
 // which is said also when the reviewer says nothing of it, and the commands it says it ran.
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { messages } from "./messages.ts";
 import { plain } from "./metro-quote.ts";
 import styles from "./reviewer.module.css";
-import type { Finding, Review } from "./reviewer-contract.ts";
+import type { Check, Finding, Review } from "./reviewer-contract.ts";
 import { quoted, verbatim } from "./reviewer-quote.ts";
 
 const KINDS = { defect: "kindDefect", rule: "kindRule", proof: "kindProof", advice: "kindAdvice" } as const;
@@ -76,17 +76,50 @@ function Problem({ of }: { readonly of: Finding }) {
 	);
 }
 
+/** A command the reviewer says it ran, how that ended by its word, and what it says of it. */
+function Command({ of: { command, result, note } }: { readonly of: Check }) {
+	const { t } = useMessages(messages);
+	return (
+		<li className={styles.check} data-worktrees-check={result}>
+			<strong className={styles.kind}>{t(CHECKS[result])}</strong>
+			<bdi className={styles.verbatim}>{verbatim(command, HELD.command)}</bdi>
+			{plain(note) === "" ? null : (
+				<p>
+					<Quote held={HELD.note} text={note} />
+				</p>
+			)}
+		</li>
+	);
+}
+
 /** The report `review` (see the file's head). */
 export function Report({ review }: { readonly review: Review }) {
 	const { t } = useMessages(messages);
-	const { summary, unverified, checks, earlier, findings, left } = review;
+	const { summary, unverified, checks, earlier, findings, left, state } = review;
 	const problems = findings.filter(({ blocking }) => blocking);
 	const advice = findings.filter(({ blocking }) => !blocking);
+	const failed = checks.filter(({ result }) => result === "failed");
+	const others = checks.filter(({ result }) => result !== "failed");
 	return (
 		<div className={styles.report} data-worktrees-report-text="">
 			{left === null || left === 0 ? null : <p className={styles.fact}>{t("reportLeft", left)}</p>}
 			<p className={styles.whose}>{t("reportWords")}</p>
 			<div className={styles.speech}>
+				{failed.length === 0 ? null : (
+					<div className={styles.failed}>
+						<Part name="failed" title={t("reportFailed", failed.length)}>
+							{state === "approved" ? (
+								<p data-worktrees-failed-approved="">{t("reportFailedApproved")}</p>
+							) : null}
+							<ul>
+								{failed.map((each, at) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: two may be the same, and none keeps anything.
+									<Command key={at} of={each} />
+								))}
+							</ul>
+						</Part>
+					</div>
+				)}
 				{summary === "" ? null : (
 					<Part name="summary" title={t("reportSummary")}>
 						<p>
@@ -141,26 +174,20 @@ export function Report({ review }: { readonly review: Review }) {
 						)}
 					</p>
 				</Part>
-				<Part name="checks" title={t("reportChecks")}>
-					{checks.length === 0 ? (
-						<p>{t("reportChecksNone")}</p>
-					) : (
-						<ul>
-							{checks.map(({ command, result, note }, at) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: two may be the same, and none keeps anything.
-								<li className={styles.check} data-worktrees-check={result} key={at}>
-									<strong className={styles.kind}>{t(CHECKS[result])}</strong>
-									<bdi className={styles.verbatim}>{verbatim(command, HELD.command)}</bdi>
-									{plain(note) === "" ? null : (
-										<p>
-											<Quote held={HELD.note} text={note} />
-										</p>
-									)}
-								</li>
-							))}
-						</ul>
-					)}
-				</Part>
+				{checks.length > 0 && others.length === 0 ? null : (
+					<Part name="checks" title={t("reportChecks")}>
+						{checks.length === 0 ? (
+							<p>{t("reportChecksNone")}</p>
+						) : (
+							<ul>
+								{others.map((each, at) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: two may be the same, and none keeps anything.
+									<Command key={at} of={each} />
+								))}
+							</ul>
+						)}
+					</Part>
+				)}
 			</div>
 		</div>
 	);

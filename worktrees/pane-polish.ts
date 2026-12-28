@@ -34,6 +34,8 @@ export const panePolish: Omit<Words, keyof typeof metroEn | keyof typeof reviewe
 	needsConfigure: "Potrzebujesz prawa „Configure” do agentów tej sesji.",
 	unreachableMachine: "Maszyna teraz nie odpowiada.",
 	noFolder: (folder) => `Na tej maszynie nie da się odczytać folderu ${folder}.`,
+	sparseReviewer:
+		"To repozytorium ma częściowy checkout (sparse checkout): części plików celowo w nim brakuje, więc nie da się wyłożyć całego commita do recenzji. Nic nie zostało włączone. Wyłącz go poleceniem `git sparse-checkout disable` albo zrezygnuj tu z recenzenta.",
 	noSession: "Ta sesja jest w archiwum albo została usunięta.",
 	notPresent: "Nie jesteś w tej sesji.",
 	toolsTitle: "Narzędzia kopii roboczych",

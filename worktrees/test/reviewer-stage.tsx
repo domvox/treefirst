@@ -5,6 +5,7 @@ import { allow, constant, invalid } from "@earendil-works/pi-roam/v1";
 import type { ComponentPageOptions } from "@earendil-works/pi-roam/v1/testing/component";
 import { SessionWorktree } from "../contract.ts";
 import { SessionLifecycle } from "../lifecycle-contract.ts";
+import { messages } from "../messages.ts";
 import { SessionOverlap } from "../overlap-contract.ts";
 import {
 	type DiscardAnswer,
@@ -35,6 +36,8 @@ export type Says = {
 	readonly reports?: readonly Review[];
 	readonly answer?: SettingAnswer;
 	readonly discard?: DiscardAnswer;
+	/** Its repository has a sparse checkout: turning it on is refused as the server refuses it. */
+	readonly sparse?: boolean;
 	readonly workerModel?: Setting["model"];
 	/** The whole Worktree pane of an orchestrator, not the part alone. */
 	readonly pane?: boolean;
@@ -82,6 +85,8 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 					about: constant(list((says.about ?? []).map(lineOf))),
 					does: constant(list((says.does ?? []).map(lineOf))),
 					setReviewer: async ({ on }) => {
+						if (says.sparse === true)
+							throw invalid("args", "worktrees: sparse", { message: messages.message("sparseReviewer") });
 						calls.push(on);
 						return says.answer ?? { kind: "off" };
 					},

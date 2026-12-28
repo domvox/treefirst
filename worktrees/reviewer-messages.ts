@@ -116,6 +116,8 @@ export const reviewerEn = {
 	reportShown: "Proof",
 	reportUnverified: "Not checked",
 	reportUnverifiedNone: "It does not say what it left unchecked.",
+	reportFailed: (count: number) => (count === 1 ? "1 command failed, it says" : `${count} commands failed, it says`),
+	reportFailedApproved: "It approved all the same. Read why before you rely on it.",
 	reportChecks: "Commands it says it ran",
 	reportChecksNone: "It names no command.",
 	reportEarlier: "Problems of earlier rounds",
@@ -250,6 +252,11 @@ export const reviewerDe: typeof reviewerEn = {
 	reportShown: "Nachweis",
 	reportUnverified: "Nicht geprüft",
 	reportUnverifiedNone: "Er sagt nicht, was er nicht geprüft hat.",
+	reportFailed: (count: number) =>
+		count === 1
+			? "1 Befehl ist nach seinen Worten fehlgeschlagen"
+			: `${count} Befehle sind nach seinen Worten fehlgeschlagen`,
+	reportFailedApproved: "Er hat trotzdem zugestimmt. Lies, warum, bevor du dich darauf verlässt.",
 	reportChecks: "Befehle, die er nach eigenen Worten ausgeführt hat",
 	reportChecksNone: "Er nennt keinen Befehl.",
 	reportEarlier: "Probleme früherer Runden",
@@ -382,6 +389,8 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 	reportShown: "Dowód",
 	reportUnverified: "Czego nie sprawdził",
 	reportUnverifiedNone: "Nie napisał, czego nie sprawdził.",
+	reportFailed: (count) => `Według niego nie przeszło: ${pl(count, "polecenie", "polecenia", "poleceń")}`,
+	reportFailedApproved: "Mimo to dał zgodę. Zanim na niej polegasz, przeczytaj dlaczego.",
 	reportChecks: "Polecenia, które według siebie uruchomił",
 	reportChecksNone: "Nie podał żadnego polecenia.",
 	reportEarlier: "Problemy z wcześniejszych rund",

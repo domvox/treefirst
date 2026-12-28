@@ -145,6 +145,29 @@ describe("the reviewer's setting", () => {
 		await waitFor(() => assert.equal(all('[data-worktrees-reviewer="off"]').length, 1));
 	});
 
+	for (const [language, words] of [
+		["en", /sparse checkout.*Nothing was turned on.*git sparse-checkout disable/],
+		["pl", /częściowy checkout.*Nic nie zostało włączone.*git sparse-checkout disable/],
+	] as const)
+		it(`says in words why a repository with files left out can have no reviewer (${language})`, async () => {
+			const { p } = await open({ setting: SETTING, sparse: true }, { language });
+			await waitFor(() => assert.equal(all("[data-worktrees-reviewer-off]").length, 1));
+			await p.loaded();
+			await p.user.click(button("[data-worktrees-reviewer-settings] > summary"));
+			await p.user.click(document.querySelector("input[data-worktrees-reviewer-runs]")!);
+			await p.user.keyboard("{End}{Backspace}{Backspace}12");
+			await waitFor(() => assert.equal(button("[data-worktrees-reviewer-on]").disabled, false));
+			await p.user.click(button("[data-worktrees-reviewer-on]"));
+			await waitFor(() => assert.match(text("[data-worktrees-reviewer]"), words));
+			const said = all<HTMLElement>("[data-worktrees-reviewer] *").find(
+				(each) => each.children.length === 0 && words.test(each.textContent!),
+			)!;
+			assert.ok(said.getClientRects().length > 0, "it is seen, right under what was pressed");
+			assert.ok(
+				button("[data-worktrees-reviewer-on]").compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING,
+			);
+		});
+
 	it("says why it was not turned on", async () => {
 		const { p } = await open({ setting: SETTING, answer: { kind: "refused", reason: "notOffered" } });
 		await waitFor(() => assert.equal(all("[data-worktrees-reviewer-off]").length, 1));
@@ -441,13 +464,17 @@ describe("a report", () => {
 		const { p } = await open({ ...says, reports: says.asked });
 		await ready();
 		const report = await read(p, "changes");
-		assert.match(report.textContent!, /^What follows are the reviewer's words\. Nothing here checked them\.In short/);
+		assert.match(
+			report.textContent!,
+			/^What follows are the reviewer's words\. Nothing here checked them\.1 command failed, it says/,
+		);
 		assert.deepEqual(
 			[...report.querySelectorAll<HTMLElement>("[data-worktrees-report-part]")].map((each) => [
 				each.dataset.worktreesReportPart,
 				each.querySelector("h6")!.textContent,
 			]),
 			[
+				["failed", "1 command failed, it says"],
 				["summary", "In short"],
 				["problems", "2 problems to fix"],
 				["advice", "Advice, which blocks nothing"],
@@ -467,8 +494,39 @@ describe("a report", () => {
 		assert.equal(report.querySelectorAll("ul > [data-worktrees-finding=advice]").length, 1);
 		assert.deepEqual(
 			[...report.querySelectorAll<HTMLElement>("[data-worktrees-check]")].map((each) => each.dataset.worktreesCheck),
-			["passed", "failed", "notRun"],
+			["failed", "passed", "notRun"],
 		);
+	});
+
+	it("has a command that failed before all else, with why, and says under an approval that it is one all the same", async () => {
+		const checks = [
+			{ command: "npm test", result: "passed" as const, note: "" },
+			{ command: "npm run e2e", result: "failed" as const, note: "The same without this commit" },
+		];
+		const says = sayOf({
+			approved: ["Approved", [{ verdict: { checks } }]],
+			incomplete: ["Not whole", [{ verdict: { checks: checks.slice(1) }, missing: ["unknown"] }]],
+			none: ["Clean", [{}]],
+		});
+		const { p } = await open({ ...says, reports: says.asked });
+		await ready();
+		const report = await read(p, "approved");
+		const part = report.querySelector<HTMLElement>('[data-worktrees-report-part="failed"]')!;
+		assert.equal(report.querySelector("[data-worktrees-report-part]"), part, "before the summary");
+		assert.match(
+			part.textContent!,
+			/^1 command failed, it saysIt approved all the same\. Read why before you rely on it\.failednpm run e2e“The same without this commit”$/,
+		);
+		assert.equal(report.querySelectorAll('[data-worktrees-report-part="checks"] [data-worktrees-check]').length, 1);
+		const red = getComputedStyle(part.querySelector("h6")!).color;
+		assert.notEqual(red, getComputedStyle(report.querySelector('[data-worktrees-report-part="summary"] h6')!).color);
+		// Without an approval none is spoken of; and the only command is not told twice, nor as none.
+		const rest = await read(p, "incomplete");
+		assert.equal(rest.querySelectorAll('[data-worktrees-check="failed"]').length, 1);
+		assert.equal(rest.querySelector("[data-worktrees-failed-approved]"), null);
+		assert.doesNotMatch(rest.textContent!, /names no command|approved/);
+		const clean = await read(p, "none");
+		assert.equal(clean.querySelector('[data-worktrees-report-part="failed"]'), null);
 	});
 
 	it("says what became of earlier problems, and against it that a file did not change", async () => {
