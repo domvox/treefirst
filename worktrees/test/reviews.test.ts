@@ -434,7 +434,7 @@ describe("the owner", () => {
 		const [asked, ...others] = await mine();
 		assert.equal(others.length, 0, "asked again it is the same question");
 		assert.match(asked!.description, /two rounds without progress\.\nOpen problems after each round: 1, 1, 1\./);
-		assert.match(asked!.description, /Zero is shown as free \(readme:1\)/);
+		assert.match(asked!.description, /“Zero is shown as free” \(readme:1\): “Customers see a wrong offer”/);
 		assert.match(asked!.description, /3 of 10 reviews used/);
 		assert.equal((await r.lines(h)).length, 3);
 		await r.reply(asked!.request, "One more round");
