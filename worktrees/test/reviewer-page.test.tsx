@@ -506,7 +506,7 @@ describe("a report", () => {
 		const says = sayOf({
 			approved: ["Approved", [{ verdict: { checks } }]],
 			incomplete: ["Not whole", [{ verdict: { checks: checks.slice(1) }, missing: ["unknown"] }]],
-			none: ["Clean", [{}]],
+			outOfDate: ["Clean", [{}], "moved"],
 		});
 		const { p } = await open({ ...says, reports: says.asked });
 		await ready();
@@ -525,7 +525,7 @@ describe("a report", () => {
 		assert.equal(rest.querySelectorAll('[data-worktrees-check="failed"]').length, 1);
 		assert.equal(rest.querySelector("[data-worktrees-failed-approved]"), null);
 		assert.doesNotMatch(rest.textContent!, /names no command|approved/);
-		const clean = await read(p, "none");
+		const clean = await read(p, "outOfDate");
 		assert.equal(clean.querySelector('[data-worktrees-report-part="failed"]'), null);
 	});
 
