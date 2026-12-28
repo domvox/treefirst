@@ -144,7 +144,7 @@ Open problems after each round: 3, 2, 2, 2.
 Still open:
 - “Zero is free” (“lib/prices.mjs”:41): “Wrong offer”
 Reviewed by Astra at commit 6cf7b7db. 4 of 10 reviews used.
-What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. Once the worker went on or the reviewer was turned off, an answer changes nothing. After you answered, tell the orchestrator to go on.`,
+What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. If the work goes on without your answer, this question lapses, and an answer changes nothing. After you answered, tell the orchestrator to go on.`,
 		);
 		assert.equal(goOn, "One more round");
 	});

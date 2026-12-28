@@ -149,7 +149,7 @@ describe("the reviewer's setting", () => {
 
 	for (const [language, words] of [
 		["en", /sparse checkout.*Nothing was changed.*git sparse-checkout disable/],
-		["pl", /częściowy checkout.*Nic nie zostało włączone.*git sparse-checkout disable/],
+		["pl", /częściowy checkout.*Nic nie zostało zmienione.*git sparse-checkout disable/],
 	] as const)
 		it(`says in words why a repository with files left out can have no reviewer (${language})`, async () => {
 			const { p } = await open({ setting: SETTING, sparse: true }, { language });

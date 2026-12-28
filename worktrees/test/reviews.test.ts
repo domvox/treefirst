@@ -509,8 +509,8 @@ describe("the owner", () => {
 
 describe("a question that needs no answer any more", () => {
 	/** An orchestrator whose worker of `key` changed nothing after round 1, so that its owner is asked. */
-	const asking = async (name: string, key: string) => {
-		const { h, place } = await r.orchestrator(name);
+	const asking = async (name: string, key: string, runs = 10) => {
+		const { h, place } = await r.orchestrator(name, {}, runs);
 		r.reviewers.set(key, (given, at, asked) => (given.earlier.length === 0 ? finds(1) : approves)(given, at, asked));
 		r.workers.set(key, (at, asked) =>
 			asked.said.some(({ text }) => text.includes("A reviewer looked at commit"))
@@ -565,6 +565,27 @@ describe("a question that needs no answer any more", () => {
 				["approved", 0],
 			],
 		);
+	});
+
+	it("as the worker went on, though no round can start for that", async () => {
+		const { h, worker, request } = await asking("Used up", "usedup", 1);
+		git(worker.path, "rm", "--quiet", "readme");
+		git(worker.path, "commit", "--quiet", "-m", "Told in the chat");
+		const answer = await r.ask(h, "usedup");
+		assert.deepEqual(answer.kind === "owner" && [answer.reason, answer.asked], ["runs", false]);
+		assert.deepEqual(await says(h), ["none"]);
+		await r.reply(request, "Stop reviewing this task");
+		assert.equal((await r.marks(h))[0]!.asks, "runs");
+	});
+
+	it("as the reviewer is turned off after two reviews without a verdict: nothing waits for the owner", async () => {
+		const { h } = await r.orchestrator("No verdict, off");
+		r.reviewers.set("noverdict", () => "No verdict.");
+		await r.worked(h, "noverdict");
+		assert.equal(await kind(r.ask(h, "noverdict", 100)), "owner");
+		assert.deepEqual([await says(h), await r.mark(h)], [["open"], "owner"]);
+		await r.setReviewer(h, null);
+		assert.deepEqual([await says(h), await r.mark(h)], [["none"], "noVerdict"]);
 	});
 
 	it("as the reviewer is turned off, or on anew: an answer stops neither, and it is asked anew", async () => {

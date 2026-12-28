@@ -224,7 +224,7 @@ describe("another person's reviewer", () => {
 		return { h, bo: bo.who };
 	};
 	const about = async (key: string, who?: Parameters<R["inbox"]>[0]) =>
-		(await r.inbox(who)).filter(({ description }) => description.includes(`Task ${key} `));
+		(await r.inbox(who)).filter(({ description }) => description.includes(`“Task ${key}”`));
 
 	it("starts nothing on the answer of the one before: its own person is asked", async () => {
 		const { h, bo } = await ofBo("answers");
@@ -515,7 +515,7 @@ describe("a caller that goes right after it asked", () => {
 		await r.worked(h, "goes");
 		assert.equal(await kind(r.ask(h, "goes")), "owner");
 		const [run] = await r.lines(h);
-		const [asked] = (await r.inbox()).filter(({ description }) => description.includes("Task goes "));
+		const [asked] = (await r.inbox()).filter(({ description }) => description.includes("“Task goes”"));
 		await r.reply(asked!.request, null);
 		const { review } = run!;
 		const reviewer = await r.w.t.client({ kind: "worker", session: run!.session as never }, context);
