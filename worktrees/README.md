@@ -301,6 +301,9 @@ itself. A worker nobody asked about shows "Not reviewed".
    this commit. Its report shows both: judge the reason yourself.
 3. The worker gets the problems word for word, as reports and not as orders. The next `ask` reviews its new commit.
 
+**In the pane**, which is in English, German and Polish, what waits for a person stands at the very top and leads to its
+worker. A report's words stand in quotes or on a ground of their own, along one line, under "Nothing here checked them".
+
 **What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
 committed or another message to the worker makes it "Approval out of date", also a message sent while the reviewer is off. It sends, merges and opens nothing, and no
 verdict keeps a person from sending. It is not the forge's review, which the pull request shows.
@@ -382,8 +385,8 @@ What to know:
 - A request placed at the project by an agent whose session you can't see is in your Inbox alone: Metro says nothing of it.
 - At most 16 lines are shown, those that ask first. The rest is counted, and counts as not known.
 - What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
-- Verdicts of this plugin's own [Reviewer](#reviewer) are in the Worktree pane, not on the map: its review station is the
-  forge's.
+- Verdicts of this plugin's own [Reviewer](#reviewer) are in the Worktree pane, with Metro's signs, not on the map: its
+  review station is the forge's.
 - While it reads, "Go on later" may ask you to try again.
 
 ## Same files in two worktrees

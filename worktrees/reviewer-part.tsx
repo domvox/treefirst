@@ -31,7 +31,7 @@ import {
 	type Setting,
 	type SettingAnswer,
 } from "./reviewer-contract.ts";
-import { type RoundCalls, Rounds, type Row, Workers } from "./reviewer-rounds.tsx";
+import { type RoundCalls, Rounds, type Row, type Top, Workers } from "./reviewer-rounds.tsx";
 import { SessionWorkers } from "./workers-contract.ts";
 
 const READ = ["setting", "asked", "about", "does"] as const;
@@ -41,21 +41,23 @@ const READ_WORKERS = ["workers"] as const;
 /** How many reviews are listed; older ones are still stored. */
 const SHOWN = 20;
 
-/** The part for session `session`; `may`: the person may configure its agents; `again`: counts up to read anew. */
+/** The part for session `session`; `may`: the person may configure its agents; `again`: counts up to read anew; `top`: where what waits stands. */
 export function ReviewerPart({
 	session,
 	may,
 	again,
+	top,
 }: {
 	readonly session: SessionId;
 	readonly may: boolean;
 	readonly again: number;
+	readonly top?: Top;
 }) {
 	const hold = useHeld(SessionReviews, { session }, READ);
 	if (hold.kind !== "ready") return null;
 	const { setting, asked, about, does } = hold.held.data;
 	const rows = { setting: setting.rows, asked: asked.rows, about: about.rows, does: does.rows };
-	return <Reviewing again={again} calls={hold.held.plain} may={may} rows={rows} session={session} />;
+	return <Reviewing again={again} calls={hold.held.plain} may={may} rows={rows} session={session} top={top} />;
 }
 
 /** What the reviews' server is asked. */
@@ -75,6 +77,7 @@ function Reviewing({
 	again,
 	rows: { setting, asked, about, does },
 	calls,
+	top,
 }: {
 	readonly session: SessionId;
 	readonly may: boolean;
@@ -86,6 +89,7 @@ function Reviewing({
 		readonly does: readonly ReviewLine[];
 	};
 	readonly calls: Calls;
+	readonly top: Top;
 }) {
 	const { t } = useMessages(messages);
 	const roles = useHeld(SessionWorkers, { session }, READ_ROLE);
@@ -120,6 +124,7 @@ function Reviewing({
 					may={may}
 					runs={runs}
 					session={session}
+					top={top}
 					// Anything a review did, or the agents here, may have changed how it stands.
 					turn={`${again} ${asked.map(({ review, state, sent }) => `${review}${state}${sent}`).join()}`}
 				/>
@@ -355,12 +360,14 @@ function Marks({
 	turn,
 	runs,
 	may,
+	top,
 }: {
 	readonly session: SessionId;
 	readonly calls: Calls;
 	readonly turn: string;
 	readonly runs: readonly ReviewLine[];
 	readonly may: boolean;
+	readonly top: Top;
 }) {
 	const hold = useHeld(SessionWorkers, { session }, READ_WORKERS);
 	const action = useAction();
@@ -395,7 +402,9 @@ function Marks({
 	const state = read === undefined ? "reading" : read.marks === undefined ? "unread" : "read";
 	return (
 		<>
-			{rows.length === 0 ? null : <Workers at={read?.at} calls={calls} may={may} rows={rows} state={state} />}
+			{rows.length === 0 ? null : (
+				<Workers at={read?.at} calls={calls} may={may} rows={rows} state={state} top={top} />
+			)}
 			<Past calls={calls} may={may} runs={others} />
 		</>
 	);

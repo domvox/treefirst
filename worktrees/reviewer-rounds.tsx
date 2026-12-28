@@ -1,11 +1,12 @@
 // How the review of each worker stands, and each worker's rounds under it, the newest first and the older ones folded.
 // How it stands now is only what the server said, with its time; a round is of the past: it names its commit and its sign
 // has no colour. What the reviewer did not get stands in the row itself, unopened, and says that this is no approval.
-// Above them what waits for a person, each leading to its worker's row. A round opens to its report (`reviewer-report.tsx`).
+// Above them, or at the top of the whole pane (`Top`), what waits for a person, each leading to its worker's row. A round opens to its report (`reviewer-report.tsx`).
 
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ConfirmSheet, ErrorLine, useAction, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { messages } from "./messages.ts";
 import { Bang, Drawing, timeOf } from "./metro-line.tsx";
 import { plain } from "./metro-quote.ts";
@@ -21,6 +22,9 @@ export type RoundCalls = {
 	readonly report: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<Review | null>;
 	readonly discard: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<DiscardAnswer>;
 };
+
+/** Where what waits for a person stands: `undefined`, above the workers; `null`, elsewhere, which is not there yet. */
+export type Top = HTMLElement | null | undefined;
 
 /** Each state's word: only one is an approval. */
 const STATES = {
@@ -72,12 +76,14 @@ export function Workers({
 	may,
 	calls,
 	state,
+	top,
 }: {
 	readonly rows: readonly Row[];
 	readonly at: number | undefined;
 	readonly may: boolean;
 	readonly calls: RoundCalls;
 	readonly state: "read" | "reading" | "unread";
+	readonly top: Top;
 }) {
 	const { t, locale } = useMessages(messages);
 	const shown = useRef(new Map<string, HTMLLIElement>());
@@ -90,37 +96,43 @@ export function Workers({
 		row?.scrollIntoView({ block: "nearest" });
 		row?.focus({ preventScroll: true });
 	};
+	const owner =
+		waits.length === 0 ? null : (
+			<section aria-label={t("ownerHeading")} className={styles.owner} data-worktrees-owner={waits.length}>
+				<h4>
+					<Bang />
+					{t("ownerHeading")}
+				</h4>
+				<ul>
+					{waits.map(({ row, what }) => (
+						<li key={row.worker}>
+							<button
+								aria-label={t("ownerGo", plain(row.name), t(what))}
+								className={styles.wait}
+								data-worktrees-owner-go={row.worker}
+								onClick={() => go(row.worker)}
+								type="button"
+							>
+								<span>
+									<b>
+										<bdi>{plain(row.name)}</bdi>
+									</b>
+									<span>{t(what)}</span>
+								</span>
+								<Drawing of="arrow" />
+							</button>
+						</li>
+					))}
+				</ul>
+			</section>
+		);
 	return (
 		<>
-			{waits.length === 0 ? null : (
-				<section aria-label={t("ownerHeading")} className={styles.owner} data-worktrees-owner={waits.length}>
-					<h4>
-						<Bang />
-						{t("ownerHeading")}
-					</h4>
-					<ul>
-						{waits.map(({ row, what }) => (
-							<li key={row.worker}>
-								<button
-									aria-label={t("ownerGo", plain(row.name), t(what))}
-									className={styles.wait}
-									data-worktrees-owner-go={row.worker}
-									onClick={() => go(row.worker)}
-									type="button"
-								>
-									<span>
-										<b>
-											<bdi>{plain(row.name)}</bdi>
-										</b>
-										<span>{t(what)}</span>
-									</span>
-									<Drawing of="arrow" />
-								</button>
-							</li>
-						))}
-					</ul>
-				</section>
-			)}
+			{top === undefined
+				? owner
+				: top !== null && owner !== null
+					? createPortal(<div className={styles.reviewer}>{owner}</div>, top)
+					: null}
 			{state === "unread" ? (
 				<p className={styles.fact} data-worktrees-marks="unread">
 					{t("markUnread")}

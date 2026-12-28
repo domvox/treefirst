@@ -1,4 +1,5 @@
-// The Worktree pane, a side entry of a session view: the worktree the session works in (branch, what it was made from,
+// The Worktree pane, a side entry of a session view: at its very top what of the reviews waits for a person, while
+// something does; the worktree the session works in (branch, what it was made from,
 // folder, and why the base is a local branch when origin could not be read), or that it has none; and then, for a person
 // who may configure the session's agents, making one or attaching an existing branch. Of a worktree git no longer has as
 // it was made (gone from disk, say) it says what is wrong, and offers both again. Under them the branch's pull request
@@ -53,6 +54,7 @@ export function SessionWorktreePane({ session }: { readonly session: SessionId }
 	const again = useReadAgain(state);
 	const leads = useLeads(session);
 	const unsent = useUnsent();
+	const [top, setTop] = useState<HTMLElement | null>(null);
 	const [amiss, askAgain] = useAmiss(hold.kind === "ready" ? hold.held.plain.amiss : undefined, current, at);
 	switch (hold.kind) {
 		case "loading":
@@ -69,6 +71,7 @@ export function SessionWorktreePane({ session }: { readonly session: SessionId }
 	const may = agent.kind === "ready" && agent.held.can.configure !== undefined;
 	return (
 		<div className={styles.pane} data-worktrees-pane="">
+			<div className={styles.top} data-worktrees-top="" ref={setTop} />
 			{current === undefined ? (
 				<RowNote data={{ "data-worktrees-none": "" }} Icon={WarningIcon}>
 					{t(leads ? "noneLeads" : "none")}
@@ -101,7 +104,7 @@ export function SessionWorktreePane({ session }: { readonly session: SessionId }
 				<ResumePart again={again} amiss={amiss !== ""} key={`resume ${current.worktree}`} session={session} />
 			) : null}
 			<WorkersPart may={may} session={session} />
-			<ReviewerPart again={again} may={may} session={session} />
+			<ReviewerPart again={again} may={may} session={session} top={top} />
 			{may ? <RemovalPart onRemoved={askAgain} session={session} /> : null}
 			<RowNote>{t("keepNote")}</RowNote>
 		</div>

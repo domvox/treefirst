@@ -803,6 +803,35 @@ describe("the reviewer's part", () => {
 		assert.deepEqual(document.getAnimations(), []);
 	});
 
+	for (const width of [380, 1280])
+		it(`has what waits for a person at the very top of the whole pane, and leads down to its worker, at ${width} px`, async () => {
+			const says = sayOf({ approved: STATES.approved, changes: STATES.changes, owner: STATES.owner });
+			const { p } = await open({ ...says, pane: true }, { viewport: { width, height: 900, phone: false } });
+			await waitFor(() => assert.equal(all("[data-worktrees-owner]").length, 1));
+			await p.loaded();
+			const pane = document.querySelector<HTMLElement>("[data-worktrees-pane]")!;
+			const [band, workers] = [all<HTMLElement>("[data-worktrees-owner]")[0]!, all("[data-worktrees-workers]")[0]!];
+			assert.ok(pane.firstElementChild!.contains(band), "before all else, for a screen reader as well");
+			assert.ok(band.getBoundingClientRect().bottom <= workers.getBoundingClientRect().top);
+			assert.equal(all("[data-worktrees-reviewer-part] [data-worktrees-owner]").length, 0, "and only there");
+			// The first stop of the keyboard; it leads to the row, which was out of sight.
+			await p.user.keyboard("{Tab}");
+			assert.equal((document.activeElement as HTMLElement).dataset.worktreesOwnerGo, "owner");
+			const row = document.querySelector<HTMLElement>('[data-worktrees-mark="owner"]')!;
+			await p.user.keyboard("{Enter}");
+			assert.equal(document.activeElement, row);
+			const { top, bottom } = row.getBoundingClientRect();
+			assert.ok(top >= 0 && bottom <= window.innerHeight, `${top} to ${bottom}`);
+			assert.ok(document.documentElement.scrollWidth <= width);
+		});
+
+	it("leaves no trace at the top of the pane while nothing waits", async () => {
+		await open({ ...sayOf({ approved: STATES.approved, changes: STATES.changes }), pane: true });
+		await ready();
+		assert.equal(all("[data-worktrees-owner]").length, 0);
+		assert.equal(document.querySelector("[data-worktrees-top]")!.getClientRects().length, 0);
+	});
+
 	it("is all in Polish for whom that is the language, and so is the whole pane around it", async () => {
 		const says = { ...sayOf(STATES), setting: { ...SETTING, runs: 20 } };
 		const { p } = await open({ ...says, reports: says.asked, pane: true }, { language: "pl" });

@@ -13,6 +13,11 @@
 	box-sizing: border-box;
 }
 
+/* Nothing waits: no room for it either. */
+.top:empty {
+	display: none;
+}
+
 .path {
 	font: var(--semantic-typography-code-secondary);
 	overflow-wrap: anywhere;

@@ -13,6 +13,8 @@
 - The gate holds a reviewer's session to reading, `bash` in its unchanged checkout, and handing its verdict in, whatever
   the switch says, for as long as that session exists and this version runs.
 - The person who turned it on is asked in Pi's Inbox when the rounds make no progress.
+- The Worktree pane is in Polish, too. What of the reviews waits for a person stands at its top, and a report says that its
+  words are the reviewer's, which nothing here checked.
 - Metro, a map of a project that only shows: each session with a worktree of its own is a line from its copy over commits,
   pull request, checks and review to the merge. What waits for you stands above it. Open it with "+" in a session, or as a
   view of the project. It says "not known" where git or the forge don't say. In English, German and Polish.
