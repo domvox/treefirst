@@ -258,6 +258,11 @@ describe("a repository with a sparse checkout", () => {
 	it("is not taken for whole while git can't say", async () => {
 		const slow = timingOut(at.shop, (argv) => argv.includes("core.sparseCheckout"));
 		assert.equal(await isSparse(slow, at.shop, context), undefined);
+		// A setting git can't read is none that says no.
+		const other = join(at.dir, "unreadable");
+		git(at.dir, "clone", "--quiet", at.origin, other);
+		git(other, "config", "core.sparseCheckout", "perhaps");
+		assert.equal(await isSparse(env, other, context), undefined);
 	});
 });
 
