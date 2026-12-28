@@ -118,6 +118,8 @@ export const no = (why: string): No => ({ kind: "refused", why: why.slice(0, 200
 /** The locks of session `session`: its role's changes; what is sent under its role, with the last look before it. */
 const roleOf = (session: SessionId) => `role of\n${session}`;
 export const sends = (session: SessionId) => `sends\n${session}`;
+/** What the orchestrator tells one worker, noted and sent; `sends` is taken within it. */
+const told = (worker: WorkerRow["worker"]) => `told\n${worker}`;
 
 /** Serves `SessionWorkers` on `host`, its work in flight in `jobs`. */
 export function serveSessionWorkers(host: FacetHost<PiRoamPrincipal>, jobs: Jobs): void {
@@ -764,12 +766,46 @@ async function message(
 	const signal = root.abortSignal;
 	// To its end whoever was stopped: what is noted has to be what was sent.
 	const toItsEnd = <T>(act: (own: Root) => Promise<T>) => work.host.root(act, BACKGROUND_CONTEXT);
-	const noted = await toItsEnd((own) => noteTask(granted.role, row.worker, { call, text, whole: true }, own));
-	const sent = await deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root);
-	// Surely not sent, it is no part of the task; where that is not known, it is.
-	if (noted && sent.kind === "refused" && !sent.why.endsWith(input.unsure))
-		await toItsEnd(async (own) => (await own.get(ReviewsStore, {})).unnote({ worker: row.worker, call }, own));
-	return sent;
+	return inOrder(work.jobs, row.worker, {
+		note: async () => {
+			if (signal?.aborted === true) return no(STOPPED);
+			return toItsEnd((own) => noteTask(granted.role, row.worker, { call, text, whole: true }, own));
+		},
+		send: () => deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root),
+		// Surely not sent, it is no part of the task; where that is not known, it is.
+		isLost: (sent) => sent.kind === "refused" && !sent.why.endsWith(input.unsure),
+		unnote: () =>
+			toItsEnd(async (own) => (await own.get(ReviewsStore, {})).unnote({ worker: row.worker, call }, own)),
+	});
+}
+
+/**
+ * Notes what worker `worker` is told and sends it, one after the other from the note on: so a reviewer is given all of it
+ * in the order the worker got it. `note` answers whether it was noted now, or why it is not told; `isLost`: it surely did
+ * not arrive, and is no part of the task.
+ */
+export function inOrder(
+	jobs: Pick<Jobs, "lock">,
+	worker: WorkerRow["worker"],
+	{
+		note,
+		send,
+		isLost,
+		unnote,
+	}: {
+		note(): Promise<boolean | No>;
+		send(): Promise<MessageAnswer>;
+		isLost(sent: MessageAnswer): boolean;
+		unnote(): Promise<unknown>;
+	},
+): Promise<MessageAnswer> {
+	return jobs.lock(told(worker), async () => {
+		const noted = await note();
+		if (typeof noted !== "boolean") return noted;
+		const sent = await send();
+		if (noted && isLost(sent)) await unnote();
+		return sent;
+	});
 }
 
 /** A worker that is not there, or not in the worktree made for it: nothing of it is read. */

@@ -111,6 +111,22 @@ export function mainModel(host: Host, session: SessionId, context: Context): Pro
 	);
 }
 
+/** The model somebody gave the main conversation of session `session` itself; `undefined`: it has the one it began with. */
+export function givenModel(host: Host, session: SessionId, context: Context): Promise<ModelChoice | null | undefined> {
+	return withAgent(
+		host,
+		session,
+		async (agent, root) => {
+			const main = await until(agent.main, (key) => key !== null, root);
+			const listed = await agent.settings.watch(root);
+			const own = listed.value.rows.find(({ conversation }) => conversation === main)?.model;
+			await listed.stop();
+			return own;
+		},
+		context,
+	);
+}
+
 /** Moves session `session`'s main conversation, and so its default, to `location`; answers it as the machine spells it. */
 export function moveSession(host: Host, session: SessionId, location: Location, context: Context): Promise<Location> {
 	return withAgent(

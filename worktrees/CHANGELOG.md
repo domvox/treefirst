@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- What is stored of a session goes also when it was removed for good while this plugin was off: once it runs again.
 - Checks a forge skipped, or ended without a verdict (neutral), are no longer told as passed: the pane says how many were
   skipped, and marks nothing as passed when none passed. A record for going on later counts them as nothing.
 

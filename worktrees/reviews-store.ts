@@ -15,11 +15,13 @@ import {
 	and,
 	arr,
 	bool,
+	type Context,
 	type Ctx,
 	EpochMs,
 	epochNow,
 	eq,
 	type FacetHost,
+	gt,
 	int,
 	json,
 	method,
@@ -38,10 +40,12 @@ import {
 	uuidv7,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { Things } from "@earendil-works/pi-roam/v1/server";
 import { parentOf } from "./names.ts";
 import { sessionNow } from "./places.ts";
 import { worktreesPlugin } from "./plugin.ts";
+import { forgetRemoved, type NextSession } from "./removed.ts";
 import { failedIn, heldTo, isJudged } from "./review-rules.ts";
 import { Given, TaskPart } from "./review-subject.ts";
 import {
@@ -180,7 +184,10 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		held: method(obj({ session: str() }), union([Held, nul()])),
 		/** The run session `session` does or did. */
 		doneBy: method(obj({ session: str() }), union([ReviewRow, nul()])),
-		/** A new run's row, which ends the questions about the worker; `null`: the worker has one under way, or the reviewer is not on as `setting` any more. */
+		/**
+		 * A new run's row, which ends the questions about the worker; `null`: the worker has one under way, or the reviewer
+		 * is not on as `setting` any more (`isSame`), or as many as it allows now were started.
+		 */
 		begin: method(NewRun, union([ReviewRow, nul()])),
 		/** What became known of a run under way; `null`: it is over, and stays as it is. */
 		advance: method(
@@ -197,10 +204,16 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 			obj({ review: ReviewId, state: oneOf("void", "failed"), why: NoVerdict, detail: str() }),
 			union([ReviewRow, nul()]),
 		),
-		/** Writes the verdict of a run under way, `approved` as `incomplete` where the reviewer did not get everything; `null`: it was over before, and nothing is kept. */
+		/**
+		 * Writes the verdict of a run under way, given by model `by` in a session that stands in `at`: `approved` as
+		 * `incomplete` where the reviewer did not get everything, and void where that is not the model or the place of the
+		 * run. `null`: it was over before, and nothing is kept.
+		 */
 		judge: method(
 			obj({
 				review: ReviewId,
+				by: ModelChoice,
+				at: str(),
 				state: oneOf("approved", "changes", "failed"),
 				open: int(),
 				fewer: oneOf("first", "yes", "no", "notKnown"),
@@ -471,6 +484,28 @@ const ASKED_READS = [
 /** Run `row`, whole, as people see it. */
 export const reviewOf = ({ line, report }: ReviewRow): Review => ({ ...line, ...report });
 
+type Change = Partial<Omit<StoredRun, "review"> & StoredReport & Omit<ReviewRow, "line" | "report">>;
+
+/** A run whose verdict was given by another model than its own, or from another place. */
+const OTHER = {
+	state: "void",
+	why: "reviewerChanged",
+	detail: "its verdict was given by another model, or from another place",
+	given: null,
+	get endedAt() {
+		return epochNow();
+	},
+} as const;
+
+/** Whether two choices are one model at one level of thinking. */
+export const isModel = (one: ModelChoice, other: ModelChoice): boolean =>
+	(["provider", "model", "thinking"] as const).every((name) => one[name] === other[name]);
+
+/** Whether the reviewer that is on is still the one that was read: the same model in the same person's name. */
+export const isSame = (now: Setting, read: Setting): boolean =>
+	(["setting", "grant", "person"] as const).every((name) => now[name] === read[name]) &&
+	isModel(now.model, read.model);
+
 /** Whether a run is under way. */
 export const isLive = ({ state }: Pick<ReviewLine, "state">): boolean => state === "making" || state === "reviewing";
 
@@ -483,6 +518,8 @@ const asksUnder = (orchestrator: SessionId) => query(Rulings).where((r) => eq(r.
 
 /** Serves `ReviewsStore` on `host`. */
 export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
+	/** Whether what was removed while this did not run is dropped: once in each start is enough. */
+	let isSwept = false;
 	host.serve(ReviewsStore, (_params, self) => {
 		const reviewers = self.table(Reviewers);
 		const tasks = self.table(Tasks);
@@ -495,6 +532,63 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			for await (const row of tx.rows(rulings, asked))
 				if (row.say === "open" && row.request !== but) tx.put(rulings, { ...row, say: "none" });
 		};
+		/** Drops what is stored of session `session`, removed for good. */
+		const forget = (session: SessionId, ctx: Context) =>
+			self.tx(async (tx) => {
+				if ((await tx.get(sessions, { session })) !== undefined) tx.delete(sessions, { session });
+				if ((await tx.get(reviewers, { session })) !== undefined) tx.delete(reviewers, { session });
+				for await (const { review } of tx.rows(runs, ofOrchestrator({ orchestrator: session })))
+					tx.delete(runs, { review });
+				const its = query(Tasks).where((t) => eq(t.orchestrator, session));
+				for await (const { worker, number } of tx.rows(tasks, its)) tx.delete(tasks, { worker, number });
+				for await (const { request } of tx.rows(rulings, asksUnder(session))) tx.delete(rulings, { request });
+				return null;
+			}, ctx);
+		const things = self.get(Things, {});
+		self.open(
+			async (ctx) => {
+				if (isSwept) return;
+				const first =
+					(find: (tx: Tx, last: SessionId) => Promise<string | undefined>): NextSession =>
+					(last, own) =>
+						self.tx((tx) => find(tx, last as SessionId), own);
+				const finds = [
+					first(async (tx, last) => {
+						const next = query(Reviewers)
+							.where((r) => gt(r.session, last))
+							.orderBy((r) => r.session, "asc");
+						return (await tx.page(reviewers, next, 1)).items[0]?.session;
+					}),
+					first(async (tx, last) => {
+						const next = query(Sessions)
+							.where((r) => gt(r.session, last))
+							.orderBy((r) => r.session, "asc");
+						return (await tx.page(sessions, next, 1)).items[0]?.session;
+					}),
+					first(async (tx, last) => {
+						const next = query(Tasks)
+							.where((r) => gt(r.orchestrator, last))
+							.orderBy((r) => r.orchestrator, "asc");
+						return (await tx.page(tasks, next, 1)).items[0]?.orchestrator;
+					}),
+					first(async (tx, last) => {
+						const next = query(Runs)
+							.where((r) => gt(r.orchestrator, last))
+							.orderBy((r) => r.orchestrator, "asc");
+						return (await tx.page(runs, next, 1)).items[0]?.orchestrator;
+					}),
+					first(async (tx, last) => {
+						const next = query(Rulings)
+							.where((r) => gt(r.orchestrator, last))
+							.orderBy((r) => r.orchestrator, "asc");
+						return (await tx.page(rulings, next, 1)).items[0]?.orchestrator;
+					}),
+				];
+				await forgetRemoved(things, finds, forget, ctx);
+				isSwept = true;
+			},
+			() => undefined,
+		);
 		const publicSetting = (row: {
 			setting: SettingId;
 			grant: GrantId;
@@ -557,14 +651,11 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			return ended;
 		};
 		/** Changes run `review` while it is under way; `null`: it is over. */
-		const change = (
-			review: ReviewId,
-			by: Partial<Omit<StoredRun, "review"> & StoredReport & Omit<ReviewRow, "line" | "report">>,
-			ctx: Ctx,
-		) =>
+		const change = (review: ReviewId, what: Change | ((row: StoredRun) => Change), ctx: Ctx) =>
 			self.tx(async (tx) => {
 				const row = await tx.get(runs, { review });
 				if (row === undefined || row.endedAt !== 0) return null;
+				const by = typeof what === "function" ? what(row as StoredRun) : what;
 				// Whoever says it is approved: not where the reviewer did not get everything.
 				const state = heldTo((by.state ?? row.state) as ReviewState, row.missing);
 				const next = { ...row, ...by, state };
@@ -669,7 +760,8 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (made === undefined) return null;
 					const { session: _session, ...of } = made;
 					// Its run gone with its orchestrator, it is over.
-					return { ...of, over: (await tx.get(runs, { review: made.review }))?.endedAt !== 0 };
+					const run = await tx.get(runs, { review: made.review });
+					return { ...of, model: run === undefined ? null : choiceOf(run), over: run?.endedAt !== 0 };
 				}, ctx),
 			doneBy: ({ session }, ctx) =>
 				self.tx(
@@ -679,7 +771,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			begin: ({ setting, subject, folder, ...rest }, ctx) =>
 				self.tx(async (tx) => {
 					const now = await tx.get(reviewers, { session: setting.session });
-					if (now?.setting !== setting.setting) return null;
+					if (now === undefined || !isSame(publicSetting(now), setting)) return null;
 					let used = 0;
 					const its = query(Runs).where((r) => eq(r.setting, setting.setting));
 					for await (const _row of tx.rows(runs, its)) used++;
@@ -721,17 +813,20 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			advance: ({ review, ...known }, ctx) => change(review, known, ctx),
 			end: ({ review, state, why, detail }, ctx) =>
 				change(review, { state, why, detail: detail.slice(0, 1000), given: null, endedAt: epochNow() }, ctx),
-			judge: ({ review, state, left, ...rest }, ctx) =>
+			judge: ({ review, state, left, by, at, ...rest }, ctx) =>
 				change(
 					review,
-					{
-						...rest,
-						state,
-						left: left ?? -1,
-						failedChecks: failedIn(rest.report.checks),
-						given: null,
-						endedAt: epochNow(),
-						...(state === "failed" ? { why: "couldNot", detail: rest.report.summary.slice(0, 1000) } : {}),
+					(row) => {
+						if (!isModel(choiceOf(row), by) || parentOf(row.path) !== at) return OTHER;
+						return {
+							...rest,
+							state,
+							left: left ?? -1,
+							failedChecks: failedIn(rest.report.checks),
+							given: null,
+							endedAt: epochNow(),
+							...(state === "failed" ? { why: "couldNot", detail: rest.report.summary.slice(0, 1000) } : {}),
+						};
 					},
 					ctx,
 				),
@@ -799,17 +894,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (row?.say === "open") tx.put(rulings, { ...row, ...said });
 					return null;
 				}, ctx),
-			forget: ({ session }, ctx) =>
-				self.tx(async (tx) => {
-					if ((await tx.get(sessions, { session })) !== undefined) tx.delete(sessions, { session });
-					if ((await tx.get(reviewers, { session })) !== undefined) tx.delete(reviewers, { session });
-					for await (const { review } of tx.rows(runs, ofOrchestrator({ orchestrator: session })))
-						tx.delete(runs, { review });
-					const its = query(Tasks).where((t) => eq(t.orchestrator, session));
-					for await (const { worker, number } of tx.rows(tasks, its)) tx.delete(tasks, { worker, number });
-					for await (const { request } of tx.rows(rulings, asksUnder(session))) tx.delete(rulings, { request });
-					return null;
-				}, ctx),
+			forget: ({ session }, ctx) => forget(session, ctx),
 		};
 	});
 }

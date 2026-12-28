@@ -313,10 +313,21 @@ verdict keeps a person from sending. It is not the forge's review, which the pul
 
 - a message went to the worker while the reviewer was off, or before it was first turned on,
 - the orchestrator's messages to that worker are longer than 200,000 characters together: the oldest are left out,
-- the project's rules at the base are longer than 60,000 characters: the end is left out.
+- the project's rules at the base are longer than 60,000 characters: the end is left out,
+- the project has rules there that can't be read from the base commit alone: a link that leads out of the repository, to
+  nothing or in a circle, or a file a git filter makes (Git LFS, git-crypt). A link within the repository is followed.
+
+**Which rules it gets:** the one file Pi gives a worker at the top of the repository (`AGENTS.md`, `CLAUDE.md` and so on).
+A file of that kind in a folder below reaches neither the worker nor the reviewer by itself, nor do the repository's skills
+and prompt templates. Name them in the task if they matter.
 
 **It does not know** what a person writes straight to a worker, and nothing here says so: an approval stays then until the
-worker changes something. Have the orchestrator pass on what the review should count.
+worker changes something. Have the orchestrator pass on what the review should count. A message whose arrival at the
+worker is not known counts as sent.
+
+**Change the reviewer in the pane, not in its own session.** Another model or another folder given to that session in the
+middle of a review makes the review void. Another model picked in the pane counts from the next review on; one that has
+begun and has not got its assignment is void, and nothing goes to the model before.
 
 **No reviews with a sparse checkout.** Where the main checkout leaves files out, a commit can't be laid out whole: turning the
 reviewer on is refused, and so is each `ask`, before a review is counted. Files whose line ends don't match
@@ -326,18 +337,22 @@ reviewer on is refused, and so is each `ask`, before a review is counted. Files 
 verdict, or when the worker ended with the same files as were reviewed, the person who turned it on gets a question in Pi's Inbox. A
 yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
 answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
-another one, whose person is asked anew. **A question may outlive its reason:** once the
-orchestrator asked again after the worker went on, the worker was archived, or the reviewer was turned off, it needs no
-answer and one changes nothing, but Pi lets no plugin take it out of the Inbox. Its own text says so. Until the
-orchestrator asks again it still counts, also when the worker went on already. It goes there when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
+another one, whose person is asked anew. **When a question lapses:** that the worker
+changed nothing is no question any more once it changed files and the orchestrator asked again. A limit is: after two
+rounds without progress, five rounds or two reviews without a verdict the question stands until you answer, whatever the
+worker does. Each says so itself. Any of them needs no answer once the worker was archived or the reviewer turned off, and
+an answer then changes nothing. Pi lets no plugin take a question out of the Inbox: it goes when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
 
 **Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
-each, looked at when somebody asks. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
+each, looked at when the orchestrator asks about any worker or somebody opens the pane. A review whose worker was archived,
+removed or moved ends then, too. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
 The model has to be another than the worker's; the pane shows it beside the one new workers start with.
 
 **What is stored while it is on:** task texts, the orchestrator's messages and the findings, in Pi's store. Of a message sent
 while it is off only that there was one, and only for a worker something is stored of already. While a review is under way,
-also all it was given, the project's rules among it. They go when the orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
+also all it was given, the project's rules among it. They go when the orchestrator's session is removed for good; if that happens while this plugin is
+off or back at 0.4.0, as soon as it runs again. **The reviewer's own session keeps** its transcript, with the task, the
+messages and the rules it was assigned, until you remove that session. The code, the task and the messages go to the **second model's provider**.
 
 **Who may read a report:** everyone let in on the orchestrator's, the worker's or the reviewer's session.
 
@@ -403,8 +418,8 @@ What to know:
 - What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
 - Of this plugin's own [Reviewer](#reviewer) the map has only what waits for you: its question, while a decision is still
   needed, and an incomplete review of the commit that is there, until that is approved on the forge or merged. That all its
-  reviews are used up, or that its model can't be used, waits in the orchestrator's Worktree pane alone: "Nothing waits"
-  on the map says nothing of these two. Its verdicts are in that pane, too: the map's review station is the forge's.
+  reviews are used up, or that its model can't be used, waits in the orchestrator's Worktree pane alone, at a worker whose
+  last review left something open: "Nothing waits" on the map says nothing of these two. Its verdicts are in that pane, too: the map's review station is the forge's.
 - A question of the Reviewer that needs no decision any more counts, while Pi still has it in your Inbox, as one without a
   line.
 - While it reads, "Go on later" may ask you to try again.

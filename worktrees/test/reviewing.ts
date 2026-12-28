@@ -26,7 +26,7 @@ import {
 	type Verdict,
 } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
-import { type Asked, httpModels, newest, type Reply, turn } from "./models.ts";
+import { type Asked, httpModels, type Model, newest, type Reply, turn } from "./models.ts";
 import { orchestration, started } from "./orchestration.ts";
 import { git } from "./repositories.ts";
 import { world } from "./world.ts";
@@ -114,21 +114,26 @@ export const finds =
 export async function reviewing({ prompt = false }: { readonly prompt?: boolean } = {}) {
 	const workers = new Map<string, Plays>();
 	const reviewers = new Map<string, Reviews>();
+	const reviews: Model = (asked) => {
+		// Pi has it sum up its own conversation, the assignment in it.
+		if (newest(asked).includes("Keep each section concise.")) return "Summed up.";
+		const given = givenIn(asked);
+		if (given === undefined) return `I got no assignment: ${newest(asked).slice(0, 100)}`;
+		return (reviewers.get(keyIn(given.task)) ?? approves)(given, turn(asked), asked);
+	};
 	const keyIn = (task: string) => /Do ([\w-]+)\./.exec(task)?.[1] ?? "";
 	const models = await httpModels({
 		worker: (asked) => {
 			const task = asked.said.find(({ role, text }) => role === "user" && /Do [\w-]+\./.test(text))?.text ?? "";
 			return (workers.get(keyIn(task)) ?? commitsOnce)(turn(asked), asked);
 		},
-		reviewer: (asked) => {
-			const given = givenIn(asked);
-			if (given === undefined) return `I got no assignment: ${newest(asked).slice(0, 100)}`;
-			return (reviewers.get(keyIn(given.task)) ?? approves)(given, turn(asked), asked);
-		},
+		reviewer: reviews,
+		// Another one a person may pick for it, which answers the same.
+		second: reviews,
 	});
 	const w = await world({ dataDir: models.dataDir, prompt });
 	const choices = await models.choices(w);
-	const [worker, reviewer] = [choices.worker!, choices.reviewer!];
+	const [worker, reviewer, second] = [choices.worker!, choices.reviewer!, choices.second!];
 	const o = orchestration(() => w);
 
 	/** Runs `act` as the agents of `h`'s session, or as `of`'s, on session `of`'s reviews. */
@@ -212,6 +217,7 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		models,
 		worker,
 		reviewer,
+		second,
 		workers,
 		reviewers,
 		agents,
