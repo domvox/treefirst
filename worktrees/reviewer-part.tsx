@@ -281,7 +281,9 @@ function ReviewerSetting({
 			<div className={styles.title}>
 				<h3>{t("reviewerHeading")}</h3>
 				<p data-worktrees-reviewer-used="">
-					{on === undefined ? t("reviewerIsOff") : t("reviewerIsOn", used, on.runs)}
+					{on === undefined
+						? t("reviewerIsOff")
+						: [t("reviewerIsOn", used, on.runs), plain(on.model.model)].join(" · ")}
 				</p>
 			</div>
 			{ownModel ? (
@@ -292,13 +294,16 @@ function ReviewerSetting({
 			{on === undefined ? (
 				body
 			) : (
-				<details data-worktrees-reviewer-settings="">
-					<summary>
-						<Drawing of="chevron" />
-						{t("reviewerSettings")}
-					</summary>
-					{body}
-				</details>
+				<>
+					<p className={styles.note}>{t("reviewerBrief")}</p>
+					<details data-worktrees-reviewer-settings="">
+						<summary>
+							<Drawing of="chevron" />
+							{t("reviewerSettings")}
+						</summary>
+						{body}
+					</details>
+				</>
 			)}
 		</div>
 	);

@@ -175,7 +175,7 @@ const NAMING = problem({
 	line: 1,
 	what: "Nazwa „slowo” mogłaby być dłuższa",
 	consequence: "Czytający może ją pomylić z hasłem.",
-	shown: "Zdanie to rada, nie błąd.",
+	shown: "W src/konto.js ta sama nazwa znaczy hasło klienta.",
 });
 const CHANGES: Told = {
 	verdict: {

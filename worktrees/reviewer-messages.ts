@@ -18,6 +18,7 @@ export const reviewerEn = {
 	reviewerIsOff: "Off",
 	reviewerIsOn: (used: number, most: number) => `On: ${used} of ${most} reviews used`,
 	reviewerSettings: "Settings, cost and limits",
+	reviewerBrief: "The code goes to this model's provider, too, and each review costs.",
 	reviewerWhat:
 		"When this session's agent asks, a fresh session on the model you pick judges one commit of a worker against its task. It never merges, pushes or sends anything: you decide.",
 	reviewerCode: "The code, the task and the messages go to that model's provider, too.",
@@ -150,6 +151,7 @@ export const reviewerDe: typeof reviewerEn = {
 	reviewerIsOff: "Aus",
 	reviewerIsOn: (used: number, most: number) => `An: ${used} von ${most} Reviews verbraucht`,
 	reviewerSettings: "Einstellungen, Kosten und Grenzen",
+	reviewerBrief: "Der Code geht auch an den Anbieter dieses Modells, und jedes Review kostet.",
 	reviewerWhat:
 		"Wenn der Agent dieser Sitzung fragt, beurteilt eine neue Sitzung mit dem Modell deiner Wahl einen Commit eines Workers anhand seiner Aufgabe. Sie führt nichts zusammen, pusht und sendet nichts: Du entscheidest.",
 	reviewerCode: "Code, Aufgabe und Nachrichten gehen auch an den Anbieter dieses Modells.",
@@ -283,6 +285,7 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 	reviewerIsOff: "Wyłączony",
 	reviewerIsOn: (used, most) => `Włączony: wykorzystano ${used} z ${most} recenzji`,
 	reviewerSettings: "Ustawienia, koszt i ograniczenia",
+	reviewerBrief: "Kod trafia też do dostawcy tego modelu, a każda recenzja kosztuje.",
 	reviewerWhat:
 		"Na prośbę agenta tej sesji nowa sesja, na modelu, który wybierzesz, ocenia jeden commit pracownika według jego zadania. Niczego nie scala ani nie wysyła. Decydujesz Ty.",
 	reviewerCode: "Kod, zadanie i wiadomości trafiają też do dostawcy tego modelu.",
