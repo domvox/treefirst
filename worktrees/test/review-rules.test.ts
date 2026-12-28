@@ -187,6 +187,18 @@ describe("a verdict", () => {
 		refused(verdict({ verdict: "cannot", findings: [said(finding(""))] }), /the verdict is `changes`/);
 	});
 
+	it("does not approve with a check it calls failed, unless it says why that does not concern this commit", () => {
+		const check = (result: "passed" | "failed" | "notRun", note = "") => ({ command: "npm test", result, note });
+		refused(verdict({ checks: [check("passed"), check("failed")] }), /`npm test` failed: say in its `note` why/);
+		refused(verdict({ checks: [check("failed", " \n ")] }), /say in its `note` why/);
+		const fine = [check("failed", "It fails on the base, too."), check("notRun"), check("passed")];
+		const answer = judged(verdict({ checks: fine }), 1, [], []);
+		assert.equal(typeof answer !== "string" && answer.state, "approved", String(answer));
+		// What asks for changes, or could not judge, has said enough.
+		for (const given of [{ verdict: "changes", findings: [said(finding(""))] }, { verdict: "cannot" }] as const)
+			assert.notEqual(typeof judged(verdict({ ...given, checks: [check("failed")] } as never), 1, [], []), "string");
+	});
+
 	it("names a file and a line, but for proof that is missing", () => {
 		refused(
 			verdict({ verdict: "changes", findings: [{ ...said(finding("")), file: "", line: 0 }] }),

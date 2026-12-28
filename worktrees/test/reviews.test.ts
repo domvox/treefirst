@@ -235,6 +235,39 @@ describe("a review", () => {
 	});
 });
 
+it("a repository with a sparse checkout has no reviews: said before one is counted or anything is made", async () => {
+	const shop = join(r.w.at.dir, "sparse");
+	git(r.w.at.dir, "clone", "--quiet", r.w.at.origin, shop);
+	const { h } = await r.orchestrator("Sparse", { folder: shop });
+	await r.worked(h, "sparse");
+	git(shop, "sparse-checkout", "set", "app");
+	const trees = r.trees(shop);
+	for (let each = 0; each < 3; each++) refused(await r.ask(h, "sparse"), /sparse checkout.*tell the person/);
+	assert.deepEqual([(await r.lines(h)).length, r.trees(shop)], [0, trees]);
+	await assert.rejects(r.setReviewer(h, { model: r.reviewer, runs: 3 }), /sparse checkout/);
+	assert.equal((await r.setReviewer(h, null)).kind, "off", "off it goes all the same");
+	git(shop, "sparse-checkout", "disable");
+	assert.equal((await r.setReviewer(h)).kind, "on");
+	assert.equal(await kind(r.ask(h, "sparse")), "approved");
+});
+
+it("a check that failed is in the report of an approval, with why it does not count", async () => {
+	const { h } = await r.orchestrator("Failed check");
+	const failed = { command: "npm test", result: "failed", note: "" };
+	let first = "";
+	r.reviewers.set("failedcheck", (_given, at, asked) => {
+		if (at === 1) first = asked.said.findLast(({ role }) => role === "tool")!.text;
+		if (at === 0) return submit({ checks: [failed] });
+		return at === 1 ? submit({ checks: [{ ...failed, note: "It fails on the base, too." }] }) : "ok";
+	});
+	await r.worked(h, "failedcheck");
+	assert.equal(await kind(r.ask(h, "failedcheck")), "approved");
+	assert.match(first, /`npm test` failed: say in its `note` why/);
+	const [line] = await r.lines(h);
+	const report = await r.person(h.session, (reviews, ctx) => reviews.report({ review: line!.review }, ctx));
+	assert.deepEqual(report!.checks, [{ ...failed, note: "It fails on the base, too." }]);
+});
+
 describe("a reviewer that can't be given everything", () => {
 	it("judges what it gets: its findings go to the worker, but nothing it lets pass is approved", async () => {
 		const { h } = await r.orchestrator("Too long");
