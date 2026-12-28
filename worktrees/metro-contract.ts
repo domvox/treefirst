@@ -239,7 +239,9 @@ export type ReviewerAsks = (typeof REVIEWER_ASKS)[number];
 /**
  * One thing that waits for this person, at station `at`. `asked`: an open request of the session's agents that this very
  * person may answer, in its own words (`question`: Pi's question; otherwise it asks for a right, say). `reviewer`: the
- * Reviewer's own question whether it goes on with this worker; only that and why, none of its words. `merge`: approved,
+ * Reviewer's own question whether it goes on with this worker; only that and why, none of its words. `incomplete`: its
+ * review of the last commit here found nothing that blocks, but it did not get everything, so that a person has to judge
+ * the rest; said until that commit is approved on the forge, or merged. `merge`: approved,
  * its checks passed, not merged, all of the last commit here; `unchecked`: the same, but the forge has no checks of it, or
  * all were skipped (the station says which). `into`: the branch that would go into, as the pull request says it.
  * `send`: a draft of a pull request is written, and only a person sends it. `push`: the open pull request lacks commits
@@ -249,6 +251,7 @@ export type ReviewerAsks = (typeof REVIEWER_ASKS)[number];
 export const Wait = union([
 	obj({ kind: lit("asked"), ...AT, request: str({ max: 200 }), question: bool(), text: str({ max: 4000 }) }),
 	obj({ kind: lit("reviewer"), ...AT, request: str({ max: 200 }), why: oneOf(...REVIEWER_ASKS) }),
+	obj({ kind: lit("incomplete"), ...AT }),
 	obj({ kind: lit("merge"), ...NUMBERED, into: Name }),
 	obj({ kind: lit("unchecked"), ...NUMBERED, into: Name }),
 	obj({ kind: lit("send"), ...AT, title: Name }),
@@ -266,6 +269,7 @@ export type Wait = Static<typeof Wait>;
 export const SAYS = [
 	"asked",
 	"reviewer",
+	"incomplete",
 	"merge",
 	"unchecked",
 	"skipped",

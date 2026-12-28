@@ -16,7 +16,7 @@ export function mapIn(world: World, readings: Readings): MetroRead {
 	const lines = world.rows.flatMap((row, i) => {
 		const { placed, working, touchedAt, draft } = trees[i]!;
 		const at = { machine: row.machine, folder: row.path } as unknown as Location;
-		const found = { made: [row], worker: false, unstarted: false, workerAt: 0 };
+		const found = { made: [row], worker: false, unstarted: false, workerAt: 0, orchestrator: null, left: null };
 		const own = ownIn(found, placed ? { at } : "unsaid");
 		const listed = { name: row.session, attention: working ? "working" : "none", touchedAt } as const;
 		live.set(row.session, listed as unknown as SelectionRow);

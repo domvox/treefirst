@@ -75,6 +75,7 @@ function* lines(): Generator<Line> {
 		{ draft: "A draft" },
 		{ asks: [{ request: "r", question: true, text: "Which one?" }] },
 		{ asks: [{ request: "r", question: false, text: "The network" }] },
+		{ left: { commit: HERE, base: gitOf(HERE).from } },
 		...REVIEWER_ASKS.map((reviewer) => ({ asks: [{ request: "r", reviewer }] })),
 	];
 	const checks = [
@@ -156,7 +157,7 @@ describe("Metro's words of a line", () => {
 			[
 				"dwie rundy z rzędu bez postępu",
 				"wiele rund i wciąż nie koniec",
-				"wykonawca skończył bez nowego commita",
+				"pracownik skończył bez nowego commita",
 				"recenzje skończyły się bez werdyktu",
 			].map((why) => ({
 				words: `Recenzent potrzebuje Twojej decyzji: ${why}. Odpowiedz w skrzynce Pi (Inbox).`,

@@ -5,7 +5,16 @@
 import type { EpochMs, SelectionRow, SessionId } from "@earendil-works/pi-roam/v1";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import type { AgentNow, MetroRead } from "./metro-contract.ts";
-import { type End, type GitReading, type LineFacts, mapOf, notKnown, READING, sharedOf } from "./metro-lines.ts";
+import {
+	type End,
+	type GitReading,
+	type Left,
+	type LineFacts,
+	mapOf,
+	notKnown,
+	READING,
+	sharedOf,
+} from "./metro-lines.ts";
 import type { Known } from "./metro-reads.ts";
 import { below } from "./names.ts";
 import type { WorktreeRecord } from "./store.ts";
@@ -16,6 +25,9 @@ export type Found = {
 	readonly worker: boolean;
 	readonly unstarted: boolean;
 	readonly workerAt: number;
+	/** The orchestrator that asked for its reviews, and what is left of them for a person to judge. */
+	readonly orchestrator: SessionId | null;
+	readonly left: Left | null;
 };
 /** Where a session's main conversation works (`null`: nowhere); `unsaid`: it did not say. */
 export type Where = { readonly at: Location | null } | "unsaid";
@@ -93,9 +105,10 @@ export function toldLine({
 	known,
 	may,
 	draft,
+	left = null,
 	...its
 }: Doing &
-	Pick<LineFacts, "session" | "may" | "draft" | "asks"> & {
+	Pick<LineFacts, "session" | "may" | "draft" | "left" | "asks"> & {
 		readonly own: Own;
 		readonly known: Known | undefined;
 	}): ToldLine {
@@ -113,6 +126,7 @@ export function toldLine({
 		parted: said?.parted === true,
 		settled: said?.settled === true,
 		draft: may ? draft : "",
+		left: may ? left : null,
 		busy: said?.busy === true,
 		known: said,
 		repository: row === null || !may ? "" : `${row.machine}\n${row.repository}`,

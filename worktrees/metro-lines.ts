@@ -62,7 +62,8 @@ export const isKnown = <T>(said: T | NotKnown): said is T =>
 
 /**
  * One reading of a worktree, begun at `at`: `commit` with `uncommitted` files, `count` commits on top of `base`, which was
- * origin's default branch all the while, by the name `main` (`""`: not known), and where origin is (`origin`).
+ * origin's default branch all the while, by the name `main` (`""`: not known), and where origin is (`origin`). `from`: where
+ * the two part, `""` while not known.
  */
 export type GitRead = {
 	readonly kind: "read";
@@ -71,6 +72,7 @@ export type GitRead = {
 	readonly uncommitted: number;
 	readonly base: string | undefined;
 	readonly main: string;
+	readonly from: string;
 	readonly count: number | NotKnown;
 	readonly origin: Address | NotKnown;
 };
@@ -111,6 +113,9 @@ export const isStill = (now: GitRead, then: GitRead): boolean =>
 const isSameOrigin = ({ origin: one }: GitRead, { origin: other }: GitRead): boolean =>
 	"url" in one && "url" in other && one.url === other.url;
 
+/** The commit whose review by this plugin's Reviewer is `incomplete`, and where it left origin's default branch then. */
+export type Left = { readonly commit: string; readonly base: string };
+
 /** An open request that the person may answer: one of the session's agents, or the Reviewer's own about it. */
 export type Ask =
 	| { readonly request: string; readonly question: boolean; readonly text: string }
@@ -120,7 +125,7 @@ export type Ask =
  * All that is known of one session. `may`: whether the person has both rights there: without, nothing of git, the forge,
  * the draft or shared files counts. `parted`: something else was seen here since the forge was asked, or was asked of it.
  * `settled`: both readings were begun after the agent last stopped. `draft`: the title of its
- * pull request's draft, `""` for none. `createdAt`: when its worktree, or the worker, was made.
+ * pull request's draft, `""` for none. `left`: what this plugin's Reviewer could not judge whole. `createdAt`: when its worktree, or the worker, was made.
  */
 export type LineFacts = {
 	readonly session: SessionId;
@@ -136,6 +141,7 @@ export type LineFacts = {
 	readonly parted: boolean;
 	readonly settled: boolean;
 	readonly draft: string;
+	readonly left?: Left | null;
 	readonly asks: readonly Ask[];
 	readonly shared: SharedFact;
 	readonly busy: boolean;
@@ -332,8 +338,8 @@ const hereOf = (stations: Stations): StationName =>
 
 /** What waits for the person, in the contract's order: each on known facts alone, but for `look`. */
 function waitsOf(facts: LineFacts, stations: Stations, tree: TreeFact, here: StationName): Wait[] {
-	const { asks, may, agent, settled, draft, git, forge } = facts;
-	const { copy, commits, pull, checks, review } = stations;
+	const { asks, may, agent, settled, draft, git, forge, left = null } = facts;
+	const { copy, commits, pull, checks, review, merged } = stations;
 	const waits: Wait[] = asks.map((ask) => {
 		const its = { at: here, request: ask.request.slice(0, 200) };
 		if ("reviewer" in ask) return { kind: "reviewer", ...its, why: ask.reviewer };
@@ -343,6 +349,10 @@ function waitsOf(facts: LineFacts, stations: Stations, tree: TreeFact, here: Sta
 	// What was read while the agent worked says nothing of how it left it, nor what does not belong together.
 	const atRest = agent !== "working" && settled && isWhole(facts);
 	const clean = tree.kind === "read" && tree.uncommitted === 0;
+	// It is of git alone: the forge need not be known, only not say that a person judged it since.
+	const isJudged = review.kind === "approved" || merged.kind === "merged";
+	const isLeft = left !== null && git.kind === "read" && git.commit === left.commit && git.from === left.base;
+	if (agent !== "working" && settled && clean && isLeft && !isJudged) waits.push({ kind: "incomplete", at: here });
 	if (atRest && clean && pull.kind === "open" && pull.stands === "same" && !pull.draft && review.kind === "approved") {
 		const its = { at: "merged", number: pull.number, url: pull.url, into: pull.into } as const;
 		if (checks.kind === "passed") waits.push({ kind: "merge", ...its });

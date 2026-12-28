@@ -324,6 +324,35 @@ describe("19: checks of a reading that is not whole", () => {
 	});
 });
 
+describe("a review by the Reviewer that is incomplete", () => {
+	const FROM = gitOf(HERE).from;
+	const of = (more: Partial<LineFacts> = {}, git: Reads = {}, forge: Says = {}) =>
+		waitsIn(
+			factsOf(1, gitOf(HERE, { count: 1, ...git }), forgeOf(HERE, forge), {
+				left: { commit: HERE, base: FROM },
+				...more,
+			}),
+		);
+
+	it("waits for a person while its commit is what is here, and nobody judged it on the forge", () => {
+		assert.deepEqual(of(), ["incomplete"]);
+		assert.deepEqual(of({}, {}, { pull: notKnown("noSignIn"), whole: notKnown("noSignIn") }), ["incomplete"]);
+		const pull = pullOf(7, "Seven", HERE);
+		const reviews = { commit: HERE, reviews: [reviewOf(HERE)] };
+		for (const [what, waits] of Object.entries({
+			"no right": of({ may: false }),
+			"its agent works": of({ agent: "working" }),
+			"read before it stopped": of({ settled: false }),
+			"another commit": of({ left: { commit: OTHER, base: FROM } }),
+			"part of it landed since": of({}, { from: OTHER }),
+			"not committed": of({}, { uncommitted: 1 }),
+			"approved on the forge": of({}, {}, { pull, reviews, checks: { passed: 0, failed: 1, pending: 0 } }),
+			merged: of({}, {}, { pull: { ...pull, state: "merged" } }),
+		}))
+			assert.deepEqual(waits, [], what);
+	});
+});
+
 describe("24: what is of another commit", () => {
 	it("is said to be so, whichever of the two is the older one", () => {
 		const pull = pullOf(17, "Dokumentacja", OTHER);
