@@ -39,6 +39,7 @@ const LINE: ReviewLine = {
 	task: "0".repeat(64) as ReviewLine["task"],
 	taskWhole: true,
 	missing: [],
+	failedChecks: 0,
 	previous: "" as ReviewLine["previous"],
 	rules: [],
 	state: "approved",
@@ -58,6 +59,7 @@ const mark = (state: ReviewMark["state"], over: Partial<ReviewMark> = {}): Revie
 	state,
 	commit: (state === "none" ? "" : COMMIT) as ReviewMark["commit"],
 	missing: state === "incomplete" ? ["unknown"] : [],
+	failedChecks: 0,
 	round: state === "none" ? 0 : 2,
 	open: 0,
 	asks: null,
@@ -146,7 +148,7 @@ describe("the reviewer's setting", () => {
 	});
 
 	for (const [language, words] of [
-		["en", /sparse checkout.*Nothing was turned on.*git sparse-checkout disable/],
+		["en", /sparse checkout.*Nothing was changed.*git sparse-checkout disable/],
 		["pl", /częściowy checkout.*Nic nie zostało włączone.*git sparse-checkout disable/],
 	] as const)
 		it(`says in words why a repository with files left out can have no reviewer (${language})`, async () => {

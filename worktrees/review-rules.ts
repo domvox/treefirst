@@ -4,6 +4,7 @@
 // go on for ever. `judged` holds a verdict to the blockers known before it: the reviewer says what became of each, the
 // server counts, and names what is new.
 
+import { plain } from "./metro-quote.ts";
 import {
 	type Finding,
 	type FindingId,
@@ -73,9 +74,11 @@ export function next(runs: readonly Run[], ruled: readonly Ruled[], now: Now): N
 		if (stalledIn(rounds.map(({ open }) => open)) >= MAX_STALLED) return { kind: "owner", reason: "stalled" };
 		if (rounds.length >= MAX_ROUNDS) return { kind: "owner", reason: "rounds" };
 	}
-	if (newest.sent < 1 + yes(newest.review, "sameCommit")) return { kind: "send" };
+	// It went on by itself, whatever the owner says of that it did not.
+	const moved = newest.sent > 0 && now.ended && newest.tree !== now.tree;
+	if (!moved && newest.sent < 1 + yes(newest.review, "sameCommit")) return { kind: "send" };
 	if (!now.ended) return { kind: "fixing" };
-	if (newest.tree === now.tree) return { kind: "owner", reason: "sameCommit" };
+	if (!moved) return { kind: "owner", reason: "sameCommit" };
 	return { kind: "start", round: rounds.length + 1 };
 }
 
@@ -163,7 +166,7 @@ export function judged(
 	if (verdict.verdict === "approve" && open > 0)
 		return `${open} problems that block are open, so the verdict can't be \`approve\``;
 	// Whether that holds is for a person to say, who finds it in the report: that it is said is what can be asked for.
-	const failed = verdict.checks.find(({ result, note }) => result === "failed" && note.trim() === "");
+	const failed = verdict.checks.find(({ result, note }) => result === "failed" && !isSeen(note));
 	if (verdict.verdict === "approve" && failed !== undefined)
 		return `\`${failed.command.slice(0, 200)}\` failed: say in its \`note\` why that does not concern this commit, or don't approve`;
 	if (verdict.verdict === "changes" && open === 0)
@@ -172,26 +175,39 @@ export function judged(
 	return { state: verdict.verdict === "approve" ? "approved" : "changes", open, fewer, findings };
 }
 
+/** Whether anything of `text` can be seen: `plain` keeps the joiners and what picks an emoji's look, which show nothing. */
+const isSeen = (text: string): boolean =>
+	plain(text)
+		.replace(/\u200c|\u200d|\ufe0e|\ufe0f/gu, "")
+		.trim() !== "";
+
+/** How many of `checks` the reviewer called failed. */
+export const failedIn = (checks: Verdict["checks"]): number =>
+	checks.filter(({ result }) => result === "failed").length;
+
 /** The worker's work as git has it now; `clean`: it stands as it was made, with nothing uncommitted. */
 export type Stands = Pick<Run, "commit" | "base" | "task"> & { readonly clean: boolean };
 
 /**
  * One worker's review in short, but for whose it is. `waits`: why the owner is asked now, if a question is open, or what
  * of their setting is used up. `now` undefined: how the worktree is can't be read. Approved is said only of what is read.
+ * `isAsking`: with the reviewer off, or the worker gone, nothing waits for the owner.
  */
 export function markOf(
-	runs: readonly (Run & Pick<ReviewLine, "round" | "startedAt" | "endedAt" | "missing">)[],
+	runs: readonly (Run & Pick<ReviewLine, "round" | "startedAt" | "endedAt" | "missing" | "failedChecks">)[],
 	ruled: readonly Ruled[],
 	waits: OwnerReason | undefined,
 	now: Stands | undefined,
-): Pick<ReviewMark, "state" | "missing" | "commit" | "round" | "open" | "asks" | "at"> {
+	isAsking = true,
+): Pick<ReviewMark, "state" | "missing" | "failedChecks" | "commit" | "round" | "open" | "asks" | "at"> {
 	const last = runs.at(-1);
 	const none = { state: "none", commit: "", round: 0, open: 0, asks: null, at: null } as const;
-	if (last === undefined) return { ...none, missing: [] };
+	if (last === undefined) return { ...none, missing: [], failedChecks: 0 };
 	const { commit, round, open, startedAt, endedAt } = last;
 	const mark = (state: ReviewMark["state"], asks: OwnerReason | null = null) => ({
 		state,
 		missing: [...last.missing],
+		failedChecks: last.failedChecks,
 		commit: commit as ReviewMark["commit"],
 		round,
 		open,
@@ -207,7 +223,7 @@ export function markOf(
 	}
 	// Whether the worker is done with what it was sent only its own process can say: without that nothing else is asked.
 	const asks = next(runs, ruled, { commit, tree: last.tree, base: last.base, task: last.task, ended: false });
-	if (asks.kind === "owner") return mark("owner", asks.reason);
-	if (waits !== undefined) return mark("owner", waits);
+	if (isAsking && asks.kind === "owner") return mark("owner", asks.reason);
+	if (isAsking && waits !== undefined) return mark("owner", waits);
 	return mark(last.state === "changes" ? "changes" : "noVerdict");
 }

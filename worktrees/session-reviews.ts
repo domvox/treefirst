@@ -33,6 +33,7 @@ import {
 	type Reference,
 	type SessionId,
 	sessionOf,
+	until,
 	uuidv7,
 	type WorkspaceId,
 	withAbortSignal,
@@ -97,7 +98,16 @@ import {
 	type SubmitAnswer,
 	type Verdict,
 } from "./reviewer-contract.ts";
-import { type AskedRow, isLive, type ReviewRow, ReviewsStore, reviewOf, settingOf } from "./reviews-store.ts";
+import {
+	type AskedRow,
+	isLive,
+	isPlaced,
+	type ReviewRow,
+	ReviewsStore,
+	reviewOf,
+	settingOf,
+	stillAsked,
+} from "./reviews-store.ts";
 import { type Host, isWorking, mainModel, ticksOn } from "./session.ts";
 import {
 	authority,
@@ -119,7 +129,6 @@ import {
 } from "./session-workers.ts";
 import { admitPresent, wordsOf } from "./session-worktree.ts";
 import { WorktreeStore } from "./store.ts";
-import type { WorkerId } from "./workers-contract.ts";
 import { type WorkerRow, WorkersStore } from "./workers-store.ts";
 
 /** How long a session's process may take to start and answer, and how long a reviewer's gate may say no at first. */
@@ -134,6 +143,9 @@ const QUIET_MS = 60_000;
 
 /** How many of a session's newest entries are looked at for its answers. */
 const ENTRIES = 100;
+
+/** How many open questions of an orchestrator are waited for: one per worker at most. */
+const QUESTIONS = 100;
 
 /** How long a list of models may take to come. */
 const MODELS_MS = 30_000;
@@ -235,7 +247,28 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 				const { orchestrator, session: reviewer } = row.line;
 				return [orchestrator as string, row.about, reviewer].includes(session) ? row : null;
 			};
+			const questions = self.liveQuery(reviews.questions.open, { orchestrator: session }, { first: QUESTIONS });
+			// Answered in the Inbox: written down at once, not only as somebody asks how it stands.
+			self.onLive(async (ctx) => {
+				for (;;) {
+					const page = await until(questions, () => true, ctx);
+					const over = new AbortController();
+					const bound = withAbortSignal(over.signal, ctx);
+					try {
+						const answers = page.rows.map(({ request }) =>
+							work().host.root((root) => outcomeOf(request, true, root), bound),
+						);
+						await Promise.race([until(questions, (now) => now !== page, bound), ...answers]);
+					} finally {
+						over.abort();
+					}
+					// Read again, one that was answered is no open one any more.
+					const of = new Set(page.rows.map(({ worker }) => worker));
+					if (of.size > 0) await answerTo(ctx, (own, root) => settledFor(own, of, root));
+				}
+			});
 			return {
+				questions: self.derive([questions], ([{ rows }]) => rows.length),
 				setting: self.list("setting", [[reviews.settings.ofSession, { session }]]).value,
 				asked: self.list("asked", [[reviews.lines.ofOrchestrator, { orchestrator: session }]]).value,
 				about: self.list("about", [[reviews.lines.ofWorker, { about: session }]]).value,
@@ -427,8 +460,10 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	const stopped = await going(root);
 	if (stopped !== undefined) return stopped;
 	if (!row.started) return no(`the worker of ${key} has not got its task yet: start it again with the same key`);
-	if (!(await isOurs(work, row, root)))
+	if (!(await isOurs(work, row, root))) {
+		await reviews.endAsks({ worker: row.worker, but: "" }, root);
 		return no(`the worker of ${key} was archived, removed or moved by a person, or its worktree was replaced`);
+	}
 	const { worker } = row;
 	let rows = await reviews.runs({ worker }, root);
 	const last = rows.at(-1);
@@ -437,7 +472,6 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 		if (isLive(now.line)) return { kind: "reviewing", review: now.line };
 		rows = await reviews.runs({ worker }, root);
 	}
-	const asked = askedFor(await settled(work, worker, root), setting.setting);
 	const at = await standsAt(work, granted, row, root);
 	if (at.kind === "no") return no(`the worker of ${key} can't be reviewed now: ${at.why}`);
 	const task = await taskOf(work, row, root);
@@ -449,7 +483,14 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 		task: task.digest,
 		ended: newest === undefined || newest.sentAt === 0 || (await endedSince(work, row, newest.sentAt, root)),
 	};
+	// Read last: what is answered while git is asked still counts.
+	const asked = askedFor(await settled(work, row, root), setting.setting);
 	const then = next(rows.map(runOf), rulings(asked), facts);
+	const after = then.kind === "owner" && then.reason === "noVerdict" ? rows.at(-1) : newest;
+	const its = ({ say, reason, after: of }: AskedRow) =>
+		say === "open" && then.kind === "owner" && reason === then.reason && of === after?.line.review;
+	// It went on, or is stopped: no other question needs an answer. While it is at work it may still change nothing.
+	if (then.kind !== "fixing") await reviews.endAsks({ worker, but: asked.findLast(its)?.request ?? "" }, root);
 	switch (then.kind) {
 		case "running":
 			return { kind: "reviewing", review: rows.at(-1)!.line };
@@ -472,8 +513,7 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 			return sendFindings(work, granted, row, rows, newest!, going, signal, root);
 		case "owner": {
 			if (!isAsked(then.reason)) return { kind: "owner", reason: then.reason, asked: false, why: "" };
-			const after = then.reason === "noVerdict" ? rows.at(-1)! : newest!;
-			return askOwner(work, { row, rows, asked, after, setting }, then.reason, root);
+			return askOwner(work, { row, rows, asked, after: after!, setting }, then.reason, root);
 		}
 		case "start":
 			return startRun(work, { granted, setting, row, rows, at, task, round: then.round }, going, signal, root);
@@ -578,14 +618,28 @@ async function sendFindings(
 	return { kind: "changes", review: { ...line, sent: line.sent + 1 }, sure: true };
 }
 
-/** What became of each open question about `worker`, written down; all of them, oldest first. */
-async function settled(work: Reviewing, worker: WorkerId, root: Root): Promise<readonly AskedRow[]> {
-	const { reviews } = work;
-	for (const { request, say, reason, asked } of await reviews.rulings({ worker }, root)) {
-		if (say !== "open") continue;
-		const held = await root.get(RequestOutcomeOf, { request: request as never });
-		const outcome = held.outcome.value;
+/** What became of request `request`; `isOver`: once that is known. */
+async function outcomeOf(request: string, isOver: boolean, root: Root) {
+	const held = await root.get(RequestOutcomeOf, { request: request as never });
+	try {
+		return isOver ? await until(held.outcome, ({ kind }) => kind !== "open", root) : held.outcome.value;
+	} finally {
 		held.release();
+	}
+}
+
+/** What became of each open question about the worker of `row`, written down; all of them, oldest first. */
+async function settled(work: Reviewing, row: WorkerRow, root: Root): Promise<readonly AskedRow[]> {
+	const { reviews } = work;
+	const { worker } = row;
+	for (const each of await reviews.rulings({ worker }, root)) {
+		if (each.say !== "open") continue;
+		const { request, reason, asked } = each;
+		if (!(await stillAsked(each, row, root))) {
+			await reviews.rule({ request, say: "none", person: "" }, root);
+			continue;
+		}
+		const outcome = await outcomeOf(request, false, root);
 		if (outcome.kind === "open") continue;
 		const rule = (how: "goOn" | "stop" | "none", person = "") => reviews.rule({ request, say: how, person }, root);
 		if (outcome.kind === "resolved") {
@@ -597,6 +651,16 @@ async function settled(work: Reviewing, worker: WorkerId, root: Root): Promise<r
 		else await rule("none");
 	}
 	return reviews.rulings({ worker }, root);
+}
+
+/** Writes down what became of every open question about `workers`; one whose task was forgotten is asked nothing. */
+async function settledFor(work: Reviewing, workers: ReadonlySet<WorkerRow["worker"]>, root: Root): Promise<void> {
+	const rows = await work.store.rows({ orchestrator: work.session }, root);
+	for (const worker of workers) {
+		const row = rows.find((each) => each.worker === worker);
+		if (row === undefined) await work.reviews.endAsks({ worker, but: "" }, root);
+		else await settled(work, row, root);
+	}
 }
 
 /** Asks the person who turned the reviewer on, once, whether it goes on. */
@@ -634,9 +698,8 @@ async function askOwner(
 		open: open.map(({ finding }) => finding),
 		lost: lately.map(({ line: { why, detail } }) => {
 			const reason = LOST[why as keyof typeof LOST];
-			// Its summary is the one detail a reviewer writes itself.
-			if (why === "couldNot") return { why: reason, said: detail };
-			return { why: detail === "" ? reason : `${reason}: ${detail}`, said: "" };
+			// The reviewer's own summary, or what may name files of the commit.
+			return { why: reason, said: detail };
 		}),
 		model: model.model,
 		commit,
@@ -1089,7 +1152,7 @@ async function marks(
 		if (gone?.aborted === true) break;
 		const rows = await reviews.runs({ worker: row.worker }, root);
 		const last = rows.at(-1);
-		const all = await settled(work, row.worker, root);
+		const all = await settled(work, row, root);
 		// Off, how it stood under the last one is still how it stands: the last to start a run, or to ask a question.
 		const latest = all.at(-1);
 		const off = latest !== undefined && latest.at > (last?.line.startedAt ?? 0) ? latest.setting : last?.line.setting;
@@ -1107,11 +1170,14 @@ async function marks(
 				// No Use of the machine, or it is lost: not known.
 				root.abortSignal?.throwIfAborted();
 			}
-		const open = asked.findLast(({ say, after }) => say === "open" && after === last?.line.review);
-		const waits = open?.reason ?? (usedUp ? "runs" : undefined);
+		const waits = asked.findLast(({ say }) => say === "open")?.reason ?? (usedUp ? "runs" : undefined);
+		const isAsking = setting !== null && (await isPlaced(row, root));
 		const lines = rows.map(({ line }) => line);
 		const about = { worker: row.worker, session: row.session };
-		const mark = (read: boolean) => ({ ...about, ...markOf(lines, rulings(asked), waits, read ? now : undefined) });
+		const mark = (read: boolean) => ({
+			...about,
+			...markOf(lines, rulings(asked), waits, read ? now : undefined, isAsking),
+		});
 		found.push({ row, read: now !== undefined, mark });
 	}
 	// Reading takes a while: what git said is told only to whom may still use the machine it was read on.

@@ -191,6 +191,9 @@ describe("a verdict", () => {
 		const check = (result: "passed" | "failed" | "notRun", note = "") => ({ command: "npm test", result, note });
 		refused(verdict({ checks: [check("passed"), check("failed")] }), /`npm test` failed: say in its `note` why/);
 		refused(verdict({ checks: [check("failed", " \n ")] }), /say in its `note` why/);
+		for (const unseen of ["\u200b", "\u200d", "\u200c \ufe0f", "\u2060\u00ad", "\u3164", "\u202e"])
+			refused(verdict({ checks: [check("failed", unseen)] }), /say in its `note` why/);
+		assert.equal(typeof verdict({ checks: [check("failed", "👨‍👩‍👧")] }), "object", "one that shows");
 		const fine = [check("failed", "It fails on the base, too."), check("notRun"), check("passed")];
 		const answer = judged(verdict({ checks: fine }), 1, [], []);
 		assert.equal(typeof answer !== "string" && answer.state, "approved", String(answer));
@@ -278,7 +281,14 @@ it("knows the problems of this piece of work: closed only by `fixed`, open again
 });
 
 describe("the mark a view shows", () => {
-	const line = (each: Run) => ({ ...each, missing: [], round: 1, startedAt: 1 as never, endedAt: 2 as never });
+	const line = (each: Run) => ({
+		...each,
+		missing: [],
+		failedChecks: 0,
+		round: 1,
+		startedAt: 1 as never,
+		endedAt: 2 as never,
+	});
 	const at = { commit: "c", base: BASE, task: TASK, clean: true };
 	const state = (runs: readonly Run[], stands: Parameters<typeof markOf>[3] = at, ruled: readonly Ruled[] = []) =>
 		markOf(runs.map(line), ruled, undefined, stands).state;
@@ -304,6 +314,17 @@ describe("the mark a view shows", () => {
 			}
 		}
 		assert.deepEqual([heldTo("approved", []), heldTo("changes", ["unknown"])], ["approved", "changes"]);
+	});
+
+	it("says how many checks the newest run called failed, whatever its state", () => {
+		for (const said of ["approved", "changes"] as const) {
+			const runs = [
+				{ ...line(run("changes", 1, "b")), failedChecks: 5 },
+				{ ...line(run(said, 0, "c")), failedChecks: 2 },
+			];
+			assert.equal(markOf(runs, [], undefined, at).failedChecks, 2);
+		}
+		assert.equal(markOf([], [], undefined, at).failedChecks, 0);
 	});
 
 	it("says each other state as it is, and never approved", () => {

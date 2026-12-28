@@ -323,10 +323,12 @@ reviewer on is refused, and so is each `ask`, before a review is counted. Files 
 `.gitattributes` look changed to git from the start: such a review ends as "not held", and does count.
 
 **When it stops and asks you.** After two rounds in a row without fewer open problems, five rounds, two reviews without a
-verdict, or when the worker ended without changing anything, the person who turned it on gets a question in Pi's Inbox. A
+verdict, or when the worker ended with the same files as were reviewed, the person who turned it on gets a question in Pi's Inbox. A
 yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
 answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
-another one, whose person is asked anew. Turning it on takes it over from another person, whose reviews under way end.
+another one, whose person is asked anew. **A question may outlive its reason:** once the worker went on, was archived,
+or the reviewer was turned off, it needs no answer and one changes nothing, but Pi lets no plugin take it out of the Inbox.
+Its own text says that it lapses then. It goes there when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
 
 **Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
 each, looked at when somebody asks. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
@@ -363,6 +365,8 @@ pull request, checks, review and merge. An orchestrator's workers are there from
   whether it goes on with a worker, an approved pull request whose checks passed, a draft to send, commits to push, an
   agent that stopped with an error, a worktree to repair. A question or request without a line, as an orchestrator's own,
   is counted there and is in your Inbox. "Nothing waits" is said only when none is open and that is known of every line.
+  Of the Reviewer it knows only the question in your Inbox. Reviews that are used up, a model that can't be used, or a
+  review that did not get everything wait for you, too: those stand in the orchestrator's Worktree pane alone.
 - **It only shows.** Metro sends, merges, fetches and changes nothing. A line leads to its session, a pull request to the
   forge.
 - **It says what it knows.** "Not yet", "not known", "out of date" and "failed" each have a sign of their own. An approval

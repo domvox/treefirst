@@ -12,6 +12,7 @@
 // It checks no caller: `SessionReviews` does.
 
 import {
+	and,
 	arr,
 	bool,
 	type Ctx,
@@ -39,8 +40,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { parentOf } from "./names.ts";
+import { sessionNow } from "./places.ts";
 import { worktreesPlugin } from "./plugin.ts";
-import { heldTo } from "./review-rules.ts";
+import { failedIn, heldTo, isJudged } from "./review-rules.ts";
 import { Given, TaskPart } from "./review-subject.ts";
 import {
 	Check,
@@ -58,6 +60,7 @@ import {
 	SettingId,
 } from "./reviewer-contract.ts";
 import { GrantId, type Role, WorkerId } from "./workers-contract.ts";
+import type { WorkerRow } from "./workers-store.ts";
 
 /** What a verdict says beside its state. */
 const Report = obj({
@@ -92,7 +95,11 @@ const PRIVATE = {
 export const ReviewRow = obj({ line: ReviewLine, report: Report, ...PRIVATE });
 export type ReviewRow = Static<typeof ReviewRow>;
 
-/** A question the owner was asked after `after`. `say`: `open` until it is known; `none`: it ended without an answer. */
+/**
+ * A question the owner was asked after `after`. `say`: `open` while it needs an answer (`stillAsked`); `none`: it ended
+ * without one, or something else decided it first. Pi lets no plugin take a request back, so that one stays open in the
+ * Inbox: here it is over, in the very write that made it needless, and what is answered to it later changes nothing.
+ */
 const Asked = obj({
 	request: str(),
 	worker: WorkerId,
@@ -147,11 +154,13 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 			ofReviewer: obj({ session: str() }),
 		}),
 		setting: method(obj({ session: SessionId }), union([Setting, nul()])),
-		/** Turns it on, and ends the runs under way of any other turning on; answers those. */
+		/** The questions about the workers of `orchestrator` that need an answer. */
+		questions: queries(Asked, { open: obj({ orchestrator: SessionId }) }),
+		/** Turns it on, and ends the runs under way and the questions of any other turning on; answers those runs. */
 		turnOn: method(Setting, arr(ReviewRow)),
 		/**
-		 * Turns the reviewer of `session` off, with `grant` only that of this giving of the role, and ends its runs under way;
-		 * answers those. Safe to repeat.
+		 * Turns the reviewer of `session` off, with `grant` only that of this giving of the role, and ends its runs under way
+		 * and its questions; answers those runs. Safe to repeat.
 		 */
 		turnOff: method(obj({ session: SessionId, grant: opt(GrantId) }), arr(ReviewRow)),
 		/** Notes a part of what `worker` was asked; `false`: one of the same call is noted, and stays. */
@@ -171,7 +180,7 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		held: method(obj({ session: str() }), union([Held, nul()])),
 		/** The run session `session` does or did. */
 		doneBy: method(obj({ session: str() }), union([ReviewRow, nul()])),
-		/** A new run's row; `null`: the worker has one under way, or the reviewer is not on as `setting` any more. */
+		/** A new run's row, which ends the questions about the worker; `null`: the worker has one under way, or the reviewer is not on as `setting` any more. */
 		begin: method(NewRun, union([ReviewRow, nul()])),
 		/** What became known of a run under way; `null`: it is over, and stays as it is. */
 		advance: method(
@@ -217,7 +226,10 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		),
 		/** The questions asked about `worker`, oldest first. */
 		rulings: method(obj({ worker: WorkerId }), arr(Asked)),
+		/** Writes down question `asked`: as over, where something decided it since. */
 		ask: method(Asked),
+		/** Ends the questions about `worker` that need an answer, but for request `but`. */
+		endAsks: method(obj({ worker: WorkerId, but: str() })),
 		/** What became of question `request`; when it was asked stays, and with it which is the newest. */
 		rule: method(obj({ request: str(), say: oneOf("goOn", "stop", "none"), person: str() })),
 		/** Forgets session `session`, removed for good, as an orchestrator and as a reviewer. Safe to repeat. */
@@ -289,6 +301,7 @@ const Runs = worktreesPlugin.table("reviews", {
 		sent: int(),
 		/** -1: not known. */
 		left: int(),
+		failedChecks: int(),
 		checkout: str(),
 		startedAt: EpochMs,
 		/** 0: it is under way. */
@@ -387,6 +400,7 @@ function lineOf(row: StoredRun): ReviewLine {
 		fewer: row.fewer as ReviewLine["fewer"],
 		sent: row.sent,
 		left: row.left < 0 ? null : row.left,
+		failedChecks: row.failedChecks,
 		checkout: row.checkout as ReviewLine["checkout"],
 		startedAt: row.startedAt,
 		endedAt: row.endedAt === 0 ? null : (row.endedAt as EpochMs),
@@ -421,6 +435,7 @@ const LINE_READS = [
 	"fewer",
 	"sent",
 	"left",
+	"failedChecks",
 	"checkout",
 	"startedAt",
 	"endedAt",
@@ -440,11 +455,31 @@ const rowOf = (row: StoredRun & StoredReport & Omit<ReviewRow, "line" | "report"
 	given: row.given,
 });
 
+const ASKED_READS = [
+	"request",
+	"worker",
+	"setting",
+	"asked",
+	"after",
+	"reason",
+	"number",
+	"say",
+	"person",
+	"at",
+] as const;
+
 /** Run `row`, whole, as people see it. */
 export const reviewOf = ({ line, report }: ReviewRow): Review => ({ ...line, ...report });
 
 /** Whether a run is under way. */
 export const isLive = ({ state }: Pick<ReviewLine, "state">): boolean => state === "making" || state === "reviewing";
+
+/** The questions asked about `worker`, oldest first, and those of all workers of `orchestrator`. */
+const asksOf = (worker: WorkerId) =>
+	query(Rulings)
+		.where((r) => eq(r.worker, worker))
+		.orderBy((r) => r.at, "asc");
+const asksUnder = (orchestrator: SessionId) => query(Rulings).where((r) => eq(r.orchestrator, orchestrator));
 
 /** Serves `ReviewsStore` on `host`. */
 export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
@@ -455,6 +490,11 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 		const rulings = self.table(Rulings);
 		const sessions = self.table(Sessions);
 		type Tx = Parameters<Parameters<typeof self.tx>[0]>[0];
+		/** Ends the questions of `asked` that need an answer, but for `but`: whatever is answered to them now changes nothing. */
+		const endAsks = async (tx: Tx, asked: ReturnType<typeof asksOf>, but = ""): Promise<void> => {
+			for await (const row of tx.rows(rulings, asked))
+				if (row.say === "open" && row.request !== but) tx.put(rulings, { ...row, say: "none" });
+		};
 		const publicSetting = (row: {
 			setting: SettingId;
 			grant: GrantId;
@@ -499,6 +539,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Runs)
 				.where((r) => eq(r.worker, worker))
 				.orderBy((r) => r.startedAt, "asc");
+		const runsAbout = (tx: Tx, worker: WorkerId) => all(tx, aboutWorker(worker));
 		/** Ends the runs under way of `orchestrator` that `which` picks, as turned off; answers them. */
 		const endRuns = async (
 			tx: Tx,
@@ -547,6 +588,17 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 				{ map: (row) => lineOf(row as StoredRun), reads: [...LINE_READS] },
 				{ ofOrchestrator, ofWorker, ofReviewer },
 			),
+			questions: self.queries(
+				rulings,
+				{
+					map: ({ orchestrator: _orchestrator, ...row }) => row as AskedRow,
+					reads: [...ASKED_READS, "orchestrator"],
+				},
+				{
+					open: ({ orchestrator }: { orchestrator: SessionId }) =>
+						query(Rulings).where((r) => and(eq(r.orchestrator, orchestrator), eq(r.say, "open"))),
+				},
+			),
 			setting: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(reviewers, { session });
@@ -554,13 +606,18 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			turnOn: ({ model, ...rest }, ctx) =>
 				self.tx(async (tx) => {
+					const before = await tx.get(reviewers, { session: rest.session });
+					if (before?.setting !== rest.setting) await endAsks(tx, asksUnder(rest.session));
 					tx.put(reviewers, { ...rest, provider: model.provider, model: model.model, thinking: model.thinking });
 					return endRuns(tx, rest.session, (run) => run.setting !== rest.setting);
 				}, ctx),
 			turnOff: ({ session, grant }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(reviewers, { session });
-					if (row !== undefined && (grant === undefined || row.grant === grant)) tx.delete(reviewers, { session });
+					if (row !== undefined && (grant === undefined || row.grant === grant)) {
+						tx.delete(reviewers, { session });
+						await endAsks(tx, asksUnder(session));
+					}
 					return endRuns(tx, session, (run) => grant === undefined || run.grant === grant);
 				}, ctx),
 			note: ({ worker, orchestrator, part }, ctx) =>
@@ -627,7 +684,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					const its = query(Runs).where((r) => eq(r.setting, setting.setting));
 					for await (const _row of tx.rows(runs, its)) used++;
 					if (used >= now.runs) return null;
-					for (const { line } of await all(tx, aboutWorker(rest.worker))) if (isLive(line)) return null;
+					for (const { line } of await runsAbout(tx, rest.worker)) if (isLive(line)) return null;
 					const review = uuidv7() as ReviewId;
 					const row = {
 						...rest,
@@ -647,6 +704,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						fewer: "notKnown",
 						sent: 0,
 						left: -1,
+						failedChecks: 0,
 						checkout: "none",
 						startedAt: epochNow(),
 						endedAt: 0,
@@ -657,6 +715,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						report: NO_REPORT,
 					};
 					tx.put(runs, row);
+					await endAsks(tx, asksOf(rest.worker));
 					return rowOf(row as Parameters<typeof rowOf>[0]);
 				}, ctx),
 			advance: ({ review, ...known }, ctx) => change(review, known, ctx),
@@ -669,6 +728,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						...rest,
 						state,
 						left: left ?? -1,
+						failedChecks: failedIn(rest.report.checks),
 						given: null,
 						endedAt: epochNow(),
 						...(state === "failed" ? { why: "couldNot", detail: rest.report.summary.slice(0, 1000) } : {}),
@@ -709,10 +769,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			rulings: ({ worker }, ctx) =>
 				self.tx(async (tx) => {
 					const found: AskedRow[] = [];
-					const its = query(Rulings)
-						.where((r) => eq(r.worker, worker))
-						.orderBy((r) => r.at, "asc");
-					for await (const { orchestrator: _orchestrator, ...row } of tx.rows(rulings, its))
+					for await (const { orchestrator: _orchestrator, ...row } of tx.rows(rulings, asksOf(worker)))
 						found.push(row as AskedRow);
 					return found;
 				}, ctx),
@@ -721,7 +778,19 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					const run = await tx.get(runs, { review: asked.after });
 					// The same question asked again keeps what is known of it.
 					if (run === undefined || (await tx.get(rulings, { request: asked.request })) !== undefined) return null;
-					tx.put(rulings, { ...asked, orchestrator: run.orchestrator });
+					const on = await tx.get(reviewers, { session: run.orchestrator });
+					const all = await runsAbout(tx, asked.worker);
+					const later = all.slice(all.findIndex(({ line }) => line.review === asked.after) + 1);
+					// Written down only after something decided it: turned off, given anew, or the next round.
+					const over =
+						on?.setting !== asked.setting || later.some(({ line }) => isLive(line) || isJudged(line.state));
+					const say = over && asked.say === "open" ? "none" : asked.say;
+					tx.put(rulings, { ...asked, say, orchestrator: run.orchestrator });
+					return null;
+				}, ctx),
+			endAsks: ({ worker, but }, ctx) =>
+				self.tx(async (tx) => {
+					await endAsks(tx, asksOf(worker), but);
 					return null;
 				}, ctx),
 			rule: ({ request, ...said }, ctx) =>
@@ -738,13 +807,26 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						tx.delete(runs, { review });
 					const its = query(Tasks).where((t) => eq(t.orchestrator, session));
 					for await (const { worker, number } of tx.rows(tasks, its)) tx.delete(tasks, { worker, number });
-					const asked = query(Rulings).where((r) => eq(r.orchestrator, session));
-					for await (const { request } of tx.rows(rulings, asked)) tx.delete(rulings, { request });
+					for await (const { request } of tx.rows(rulings, asksUnder(session))) tx.delete(rulings, { request });
 					return null;
 				}, ctx),
 		};
 	});
 }
+
+/** Whether worker `row` is where its orchestrator left it, right below the project: archived, removed or moved it is not. */
+export const isPlaced = async (row: Pick<WorkerRow, "session" | "project">, root: Ctx<PiRoamPrincipal>) =>
+	row.session !== "" && (await sessionNow(row.session, root))?.parent === row.project;
+
+/**
+ * Whether question `asked` about worker `row` still needs an answer. Everyone who shows or counts one asks this: that it
+ * is open in the Inbox does not say so.
+ */
+export const stillAsked = async (
+	asked: Pick<AskedRow, "say">,
+	row: Pick<WorkerRow, "session" | "project">,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<boolean> => asked.say === "open" && (await isPlaced(row, root));
 
 /** The reviewer that is on under `role`, or none: one of an earlier giving of the role is none. */
 export async function settingOf(

@@ -2,7 +2,8 @@
 // whole rules and the whole task.
 // Hundreds of histories from a seed each: messages noted, sent, taken back, sent again by the same or another call; the
 // steps of a review with anything between them; its verdict; the reviewer turned off and on; the worker's commits, there
-// and back; and Pi stopped, so that only what is stored is left. The real store and the very functions the server uses,
+// and back; the owner asked, and any question ever asked answered at any time, for Pi keeps each in the Inbox: a late answer
+// never changes an approval; and Pi stopped, so that only what is stored is left. The real store and the very functions the server uses,
 // without its sessions and git: those take seconds a history, and are what `reviews-stale.test.ts` is for. What was given
 // is read back from the assignment's own text, and what is true is kept apart, by this test.
 
@@ -11,14 +12,15 @@ import { after, before, it } from "node:test";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
+	epochNow,
 	type PiRoamPrincipal,
 	type Reference,
 } from "@earendil-works/pi-roam/v1";
-import { markOf, next } from "../review-rules.ts";
+import { markOf, next, type Ruled } from "../review-rules.ts";
 import { assignmentOf, givenOf, type Task, taskFrom, taskIsWhole } from "../review-subject.ts";
 import { MESSAGES_MAX, RULES_MAX } from "../review-task.ts";
 import type { ReviewId, Setting } from "../reviewer-contract.ts";
-import { isLive, noteTask, ReviewsStore } from "../reviews-store.ts";
+import { type AskedRow, isLive, noteTask, ReviewsStore } from "../reviews-store.ts";
 import { type World, world } from "./world.ts";
 
 const SEEDS = 400;
@@ -64,7 +66,7 @@ async function history(
 	seed: number,
 	store: Reference<typeof ReviewsStore>,
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<number> {
+): Promise<{ readonly approvals: number; readonly late: number }> {
 	const chance = random(seed);
 	const pick = <T>(from: readonly T[]): T => from[Math.floor(chance() * from.length)]!;
 	const role = { session: `seeded-${seed}`, grant: `grant-${seed}` } as never as {
@@ -91,6 +93,21 @@ async function history(
 		| { readonly commit: string; readonly base: string; readonly task: Task; readonly unseen: readonly string[] }
 		| undefined;
 	let back: { readonly call: string; readonly text: string } | undefined;
+
+	/** The questions Pi has in the Inbox: `asked` was raised, and is written down only a step later, or never. */
+	const inbox: AskedRow[] = [];
+	let raised: AskedRow | undefined;
+	let isAsked = false;
+	/** Its first review finds something, so that the owner is asked. */
+	let isFirst = false;
+	/** How many answers came after an approval. */
+	let late = 0;
+	const ruled = async (): Promise<Ruled[]> => {
+		const setting = await store.setting({ session: role.session }, ctx);
+		return (await store.rulings({ worker }, ctx)).flatMap(({ setting: of, after, reason, say }) =>
+			of === setting?.setting && (say === "goOn" || say === "stop") ? [{ after, reason, say }] : [],
+		);
+	};
 
 	const unseen = () => asked.filter(({ seen }) => !seen).map(({ call }) => call);
 	const runs = () => store.runs({ worker }, ctx);
@@ -144,9 +161,31 @@ async function history(
 			const { commit: at, base: from, task } = read;
 			const then = next(
 				rows.map(({ line }) => line),
-				[],
+				await ruled(),
 				{ commit: at, tree: at, base: from, task: task.digest, ended: true },
 			);
+			if (then.kind === "send") {
+				const { review } = rows.at(-1)!.line;
+				await store.sending({ review, at: 1 }, ctx);
+				await store.sent({ review, arrived: true }, ctx);
+			}
+			// Asked once: the same question again is the same one.
+			if (then.kind === "owner" && (await store.rulings({ worker }, ctx)).every(({ say }) => say !== "open")) {
+				const { review } = (
+					then.reason === "noVerdict" ? rows.at(-1) : rows.findLast(({ line }) => line.state === "changes")
+				)!.line;
+				const about = { worker, setting: setting.setting, asked: "p", after: review, reason: then.reason };
+				raised = {
+					...about,
+					request: `ask-${seed}-${++count}`,
+					number: 0,
+					say: "open",
+					person: "",
+					at: epochNow(),
+				};
+				inbox.push(raised);
+			}
+			isAsked = then.kind === "owner";
 			if (then.kind !== "start") return then.kind;
 			const rules = rulesOf(from);
 			const cut = rules.length > RULES_MAX;
@@ -193,10 +232,34 @@ async function history(
 		submit: async () => {
 			const row = await live();
 			if (row === undefined || row.line.state !== "reviewing") return "nothing";
-			const state = chance() < 0.9 ? "approved" : "failed";
+			const state = isFirst
+				? "changes"
+				: chance() < 0.6
+					? "approved"
+					: pick(["failed", "changes", "changes"] as const);
 			const report = { summary: "", unverified: "", checks: [], earlier: [], findings: [] };
-			await store.judge({ review: row.line.review, state, open: 0, fewer: "first", left: 0, report }, ctx);
+			const open = state === "changes" ? 1 : 0;
+			await store.judge({ review: row.line.review, state, open, fewer: "first", left: 0, report }, ctx);
 			return state;
+		},
+		written: async () => {
+			if (raised !== undefined) await store.ask(raised, ctx);
+			raised = undefined;
+		},
+		answer: async () => {
+			const one = inbox.length === 0 ? undefined : pick(inbox);
+			if (one === undefined) return "nothing";
+			const say = pick(["goOn", "stop", "none"] as const);
+			const before = await stands();
+			await store.rule({ request: one.request, say, person: "p" }, ctx);
+			if (before.state === "approved") late++;
+			if (before.state === "approved" || before.state === "outOfDate")
+				assert.deepEqual(
+					await stands(),
+					before,
+					`seed ${seed}: a late ${say} to ${one.request} changed an approval, after\n${log.join("\n")}`,
+				);
+			return `${one.request} ${say}`;
 		},
 		commit: async () => {
 			commit = pick([hex("c", ++count), hex("c", 0), commit]);
@@ -207,14 +270,22 @@ async function history(
 			out = [];
 			facts = undefined;
 			back = undefined;
+			raised = undefined;
 		},
 	};
 
+	const stands = async () =>
+		markOf(
+			(await runs()).map(({ line }) => line),
+			await ruled(),
+			undefined,
+			{ ...(await now()), clean: true },
+		);
 	/** Says how it stands, as a person sees it; that it is approved has to be true. */
 	const check = async (): Promise<boolean> => {
 		const rows = await runs();
 		const lines = rows.map(({ line }) => line);
-		if (markOf(lines, [], undefined, { ...(await now()), clean: true }).state !== "approved") return false;
+		if ((await stands()).state !== "approved") return false;
 		const given = told.get(lines.at(-1)!.review);
 		assert.deepEqual(
 			given,
@@ -242,18 +313,33 @@ async function history(
 	// taken back and said again, which leaves everything as it was but for what the reviewer was given.
 	const review = ["look", "begin", "assign", "submit"] as const;
 	const often = [...review, ...review, ...review, "note", "takenBack", "note", "takenBack"] as const;
+	/** The step a review is at: now and then nothing comes between them, so that many rounds and questions come. */
+	const due = async (): Promise<keyof typeof steps> => {
+		const row = await live();
+		if (row !== undefined) return row.line.state === "making" ? "assign" : "submit";
+		if (isAsked || (inbox.length > 0 && (await stands()).state === "approved"))
+			return pick(["written", "answer", "commit", "look", "begin"]);
+		return facts === undefined ? "look" : "begin";
+	};
 	let approvals = 0;
+	if (seed % 2 === 0) {
+		isFirst = true;
+		for (const name of ["look", "begin", "assign", "submit", "look", "begin", "look", "begin"] as const)
+			log.push(`${name} ${(await steps[name]()) ?? ""}`);
+		isFirst = false;
+		assert.equal(inbox.length, 1);
+	}
 	for (let step = 0; step < STEPS; step++) {
-		const name = pick([...names, ...often]);
+		const name = chance() < 0.5 ? await due() : pick([...names, ...often]);
 		if (name === "on" && on) continue;
 		log.push(`${name} ${(await steps[name]()) ?? ""}`);
 		if (await check()) approvals++;
 	}
 	// Left alone, it comes to an end, and that one counts: no history leaves it unapproved for good.
-	if (!on) await steps.on();
+	if (!on || (await stands()).state === "stopped") await steps.on();
 	await steps.restart();
 	const last = (await runs()).at(-1)?.line.state;
-	if (last !== "failed") {
+	if (last !== "failed" && last !== "changes") {
 		for (const name of ["assign", "submit", "look", "begin", "assign"] as const)
 			log.push(`${name} ${await steps[name]()}`);
 		const row = await live();
@@ -267,24 +353,27 @@ async function history(
 		if ((await runs()).at(-1)!.line.state === "approved")
 			assert.equal(await check(), true, `seed ${seed}: never approved\n${log.join("\n")}`);
 		// What is no approval has a reason, by what is true; one that ended without a verdict says nothing.
-		else if ((await runs()).at(-1)!.line.state !== "failed") {
+		else if (!["failed", "changes"].includes((await runs()).at(-1)!.line.state)) {
 			const { line } = (await runs()).at(-1)!;
 			const long = asked.reduce((all, { text }) => all + text.length, 0) > MESSAGES_MAX;
 			const lacks = unseen().length > 0 || long || rulesOf(base) === LONG_RULES;
 			assert.deepEqual([line.state, lacks], ["incomplete", true], `seed ${seed}: ${line.state}\n${log.join("\n")}`);
 		}
 	}
-	return approvals;
+	return { approvals, late };
 }
 
 it(`${SEEDS} histories: approved is what the reviewer was given, and nothing else`, async () => {
 	const wrong: string[] = [];
 	let approvals = 0;
+	let late = 0;
 	await w.t.host.root(async (ctx) => {
 		const store = await ctx.get(ReviewsStore, {});
 		for (let seed = 1; seed <= SEEDS; seed++)
 			try {
-				approvals += await history(seed, store, ctx);
+				const of = await history(seed, store, ctx);
+				approvals += of.approvals;
+				late += of.late;
 			} catch (error) {
 				if (!(error instanceof assert.AssertionError)) throw error;
 				wrong.push(error.message);
@@ -292,4 +381,5 @@ it(`${SEEDS} histories: approved is what the reviewer was given, and nothing els
 	}, context);
 	assert.equal(wrong.length, 0, `${wrong.length} of ${SEEDS} histories; the first:\n${wrong[0]}`);
 	assert.ok(approvals > SEEDS, `it was approved after ${approvals} steps: too few to say anything`);
+	assert.ok(late > SEEDS / 10, `${late} answers came after an approval: too few to say anything`);
 });
