@@ -3,7 +3,7 @@
 // state here is made up. For the part's page tests, and for looking at them.
 
 import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { judged, knownOf, markOf, type Ruled } from "../review-rules.ts";
+import { failedIn, judged, knownOf, markOf, type Ruled } from "../review-rules.ts";
 import type {
 	Finding,
 	Missing,
@@ -118,6 +118,7 @@ export function reviewsOf(id: string, told: readonly Told[]): readonly Review[] 
 			task: "0".repeat(64) as Review["task"],
 			taskWhole: !missing.some((each) => each !== "rulesCut"),
 			missing: [...missing],
+			failedChecks: judges ? failedIn(full.checks) : 0,
 			previous: (done.at(-1)?.commit ?? "") as Review["previous"],
 			rules: [...rules],
 			state,

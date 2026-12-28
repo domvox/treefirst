@@ -266,6 +266,15 @@ it("a check that failed is in the report of an approval, with why it does not co
 	const [line] = await r.lines(h);
 	const report = await r.person(h.session, (reviews, ctx) => reviews.report({ review: line!.review }, ctx));
 	assert.deepEqual(report!.checks, [{ ...failed, note: "It fails on the base, too." }]);
+	// Said before anybody opens the report: in its row, in the worker's, and to the orchestrator.
+	const [mark] = await r.marks(h);
+	assert.deepEqual([line!.failedChecks, mark!.state, mark!.failedChecks], [1, "approved", 1]);
+	const ask = "return JSON.stringify(await tools.domko__worktrees__reviews__ask({ key: 'failedcheck' }));";
+	const { text } = await call(h, "codemode", { code: ask });
+	assert.match(
+		text,
+		/"state":"approved".*"failedChecks":1,"note":"for this very commit and task, with 1 check called failed and explained/,
+	);
 });
 
 describe("a reviewer that can't be given everything", () => {

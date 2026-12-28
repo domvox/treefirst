@@ -40,7 +40,7 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { parentOf } from "./names.ts";
 import { worktreesPlugin } from "./plugin.ts";
-import { heldTo } from "./review-rules.ts";
+import { failedIn, heldTo } from "./review-rules.ts";
 import { Given, TaskPart } from "./review-subject.ts";
 import {
 	Check,
@@ -289,6 +289,7 @@ const Runs = worktreesPlugin.table("reviews", {
 		sent: int(),
 		/** -1: not known. */
 		left: int(),
+		failedChecks: int(),
 		checkout: str(),
 		startedAt: EpochMs,
 		/** 0: it is under way. */
@@ -387,6 +388,7 @@ function lineOf(row: StoredRun): ReviewLine {
 		fewer: row.fewer as ReviewLine["fewer"],
 		sent: row.sent,
 		left: row.left < 0 ? null : row.left,
+		failedChecks: row.failedChecks,
 		checkout: row.checkout as ReviewLine["checkout"],
 		startedAt: row.startedAt,
 		endedAt: row.endedAt === 0 ? null : (row.endedAt as EpochMs),
@@ -421,6 +423,7 @@ const LINE_READS = [
 	"fewer",
 	"sent",
 	"left",
+	"failedChecks",
 	"checkout",
 	"startedAt",
 	"endedAt",
@@ -647,6 +650,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						fewer: "notKnown",
 						sent: 0,
 						left: -1,
+						failedChecks: 0,
 						checkout: "none",
 						startedAt: epochNow(),
 						endedAt: 0,
@@ -669,6 +673,7 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 						...rest,
 						state,
 						left: left ?? -1,
+						failedChecks: failedIn(rest.report.checks),
 						given: null,
 						endedAt: epochNow(),
 						...(state === "failed" ? { why: "couldNot", detail: rest.report.summary.slice(0, 1000) } : {}),

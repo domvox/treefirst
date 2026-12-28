@@ -278,7 +278,14 @@ it("knows the problems of this piece of work: closed only by `fixed`, open again
 });
 
 describe("the mark a view shows", () => {
-	const line = (each: Run) => ({ ...each, missing: [], round: 1, startedAt: 1 as never, endedAt: 2 as never });
+	const line = (each: Run) => ({
+		...each,
+		missing: [],
+		failedChecks: 0,
+		round: 1,
+		startedAt: 1 as never,
+		endedAt: 2 as never,
+	});
 	const at = { commit: "c", base: BASE, task: TASK, clean: true };
 	const state = (runs: readonly Run[], stands: Parameters<typeof markOf>[3] = at, ruled: readonly Ruled[] = []) =>
 		markOf(runs.map(line), ruled, undefined, stands).state;
@@ -304,6 +311,17 @@ describe("the mark a view shows", () => {
 			}
 		}
 		assert.deepEqual([heldTo("approved", []), heldTo("changes", ["unknown"])], ["approved", "changes"]);
+	});
+
+	it("says how many checks the newest run called failed, whatever its state", () => {
+		for (const said of ["approved", "changes"] as const) {
+			const runs = [
+				{ ...line(run("changes", 1, "b")), failedChecks: 5 },
+				{ ...line(run(said, 0, "c")), failedChecks: 2 },
+			];
+			assert.equal(markOf(runs, [], undefined, at).failedChecks, 2);
+		}
+		assert.equal(markOf([], [], undefined, at).failedChecks, 0);
 	});
 
 	it("says each other state as it is, and never approved", () => {

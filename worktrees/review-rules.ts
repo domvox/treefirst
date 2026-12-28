@@ -172,6 +172,10 @@ export function judged(
 	return { state: verdict.verdict === "approve" ? "approved" : "changes", open, fewer, findings };
 }
 
+/** How many of `checks` the reviewer called failed. */
+export const failedIn = (checks: Verdict["checks"]): number =>
+	checks.filter(({ result }) => result === "failed").length;
+
 /** The worker's work as git has it now; `clean`: it stands as it was made, with nothing uncommitted. */
 export type Stands = Pick<Run, "commit" | "base" | "task"> & { readonly clean: boolean };
 
@@ -180,18 +184,19 @@ export type Stands = Pick<Run, "commit" | "base" | "task"> & { readonly clean: b
  * of their setting is used up. `now` undefined: how the worktree is can't be read. Approved is said only of what is read.
  */
 export function markOf(
-	runs: readonly (Run & Pick<ReviewLine, "round" | "startedAt" | "endedAt" | "missing">)[],
+	runs: readonly (Run & Pick<ReviewLine, "round" | "startedAt" | "endedAt" | "missing" | "failedChecks">)[],
 	ruled: readonly Ruled[],
 	waits: OwnerReason | undefined,
 	now: Stands | undefined,
-): Pick<ReviewMark, "state" | "missing" | "commit" | "round" | "open" | "asks" | "at"> {
+): Pick<ReviewMark, "state" | "missing" | "failedChecks" | "commit" | "round" | "open" | "asks" | "at"> {
 	const last = runs.at(-1);
 	const none = { state: "none", commit: "", round: 0, open: 0, asks: null, at: null } as const;
-	if (last === undefined) return { ...none, missing: [] };
+	if (last === undefined) return { ...none, missing: [], failedChecks: 0 };
 	const { commit, round, open, startedAt, endedAt } = last;
 	const mark = (state: ReviewMark["state"], asks: OwnerReason | null = null) => ({
 		state,
 		missing: [...last.missing],
+		failedChecks: last.failedChecks,
 		commit: commit as ReviewMark["commit"],
 		round,
 		open,
