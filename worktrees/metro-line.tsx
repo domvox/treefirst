@@ -190,19 +190,20 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 	);
 }
 
-/** What `wait` is about, a text of an agent's as a quote of its own direction, which ends where the page says. */
+/** What `wait` is about, another's text as a quote of its own direction, which ends where the page says. */
 export function WaitText({ line, wait, rooms }: { readonly line: Line; readonly wait: Wait; readonly rooms?: Rooms }) {
 	const { t } = useTexts();
-	const { words, quote } = waitWords(t, line, wait, rooms);
+	const { words, quote, rest } = waitWords(t, line, wait, rooms);
 	if (quote === undefined) return <span>{words}</span>;
 	return (
 		<span>
-			{words}{" "}
+			<span className={styles.speaks}>{words}</span>{" "}
 			<q className={styles.quote} data-metro-quote="">
 				{t("metroQuoteOpens")}
 				<bdi>{quote}</bdi>
 				{t("metroQuoteEnds")}
 			</q>
+			{rest === undefined ? null : ` ${rest}`}
 		</span>
 	);
 }

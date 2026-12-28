@@ -277,7 +277,7 @@ for (const [width, viewport] of WIDTHS)
 				const quote = the("[data-metro-quote]", wait);
 				assert.match(
 					quote.parentElement!.textContent!,
-					own ? /^Szkic PR od agenta czeka, aż go wyślesz: „/ : /^Agent pyta: „/,
+					own ? /^Szkic PR „[^„”]+” czeka, aż go wyślesz\.$/ : /^Agent pyta: „[^„”]+”$/,
 				);
 				assert.match(quote.textContent!, /^„[^„”]+”$/);
 				const inner = the("bdi", quote);
@@ -387,11 +387,18 @@ describe("Metro's colours", () => {
 			const grounds = [paints(board).backgroundColor, paints(details).backgroundColor];
 			assert.notEqual(grounds[0], grounds[1], "two grounds");
 			assert.equal(light(grounds[0]!) > 0.5, colorScheme === "light", "of the theme asked for");
+			// What another wrote is of another colour than Metro's own words beside it, and as easy to read.
+			const quote = the("[data-metro-wait=asked] [data-metro-quote]");
+			const own = the("span", quote.parentElement!);
+			assert.notEqual(paints(quote).color, paints(own).color);
+			assert.ok(Number(paints(own).fontWeight) > Number(paints(quote).fontWeight));
+			const ticket = paints(quote.closest("button")!).backgroundColor;
 			const badges = lines().map((line) => the("[class*=badge]", line));
 			const colours = badges.map((badge) => paints(badge).backgroundColor);
 			assert.equal(new Set(colours).size, 8);
 			const failed = paints(the("[data-sign=failed]")).color;
 			const found = [
+				contrast(paints(quote).color, ticket),
 				...badges.map((badge) => contrast(paints(badge).backgroundColor, paints(badge).color)),
 				...[...colours, failed].flatMap((colour) => grounds.map((ground) => contrast(colour, ground))),
 			];

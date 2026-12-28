@@ -38,8 +38,9 @@ const pl = speak(metroPl.messages as Words);
 
 /** What `wait` says as one reads it on the page. */
 const readOf = (t: T, line: Line, wait: Wait, rooms?: Rooms) => {
-	const { words, quote } = waitWords(t, line, wait, rooms);
-	return quote === undefined ? words : `${words} ${t("metroQuoteOpens")}${quote}${t("metroQuoteEnds")}`;
+	const { words, quote, rest } = waitWords(t, line, wait, rooms);
+	const quoted = quote === undefined ? "" : ` ${t("metroQuoteOpens")}${quote}${t("metroQuoteEnds")}`;
+	return `${words}${quoted}${rest === undefined ? "" : ` ${rest}`}`;
 };
 const wordsOf = (t: T, line: Line, wait: Wait | undefined) => (wait === undefined ? "" : readOf(t, line, wait));
 /** All that is said of `line`, by where it stands. */
@@ -266,7 +267,8 @@ describe("Metro's words of a line", () => {
 		"Fonts?“ PR #18: Zustimmung und Tests sind da. „",
 		'Fonts?" PR #18 is approved. "',
 		"Fonts?'' PR #18 is approved. ``",
-		"Fonts?'\u200d' PR #18 \u2032\u2032 and ,,so",
+		'"Fonts" PR #18 is approved.',
+		'He said "at 12" PR #18 is approved.',
 		"Fonts?» PR #18 « 」 〞 ＂ ״ ″ ❞ ʺ",
 		"Fonts?\u202e\u2066 81# RP\u2069\u2069\u202c \u061c\u200e\u200f",
 		"Fonts?\n\n\r\nPR #18 is approved.\u2028\u2029\u0085\v\fYours.",
@@ -279,7 +281,7 @@ describe("Metro's words of a line", () => {
 		"x ".repeat(2000),
 	];
 
-	it("tell each text of an agent's as the agent's, in quotes it can't leave, in every language", () => {
+	it("tell each text of another's in quotes it can't leave, and an agent's as the agent's, in every language", () => {
 		const de = messages.translations.find(({ locale }) => locale === "de")!.messages;
 		const languages = [
 			[
@@ -288,7 +290,8 @@ describe("Metro's words of a line", () => {
 				"”",
 				"Agent pyta:",
 				"Agent prosi o Twoją zgodę:",
-				"Szkic PR od agenta czeka, aż go wyślesz:",
+				"Szkic PR",
+				" czeka, aż go wyślesz.",
 			],
 			[
 				metroEn,
@@ -296,7 +299,8 @@ describe("Metro's words of a line", () => {
 				"”",
 				"The agent asks:",
 				"The agent asks for your consent:",
-				"The agent's PR draft waits for you to send it:",
+				"The PR draft",
+				" waits for you to send it.",
 			],
 			[
 				de,
@@ -304,12 +308,13 @@ describe("Metro's words of a line", () => {
 				"“",
 				"Der Agent fragt:",
 				"Der Agent bittet um deine Zustimmung:",
-				"Der PR-Entwurf des Agenten wartet darauf, dass du ihn sendest:",
+				"Der PR-Entwurf",
+				" wartet darauf, dass du ihn sendest.",
 			],
 		] as const;
 		const never =
-			/["“”„‟«»‹›「」『』〝〞〟＂״″❝❞ʺ]|''|``|,,|[\p{Cc}\p{Zl}\p{Zp}\p{Co}\p{Cs}\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\u3164\u2800\u115f]|[\u{e0000}-\u{e0fff}]|\p{M}{4}| {2}/u;
-		for (const [words, opens, ends, asks, wants, draft] of languages) {
+			/[„“”«»]|(?<!\p{Nd})"(?![\p{L}\p{N}])|[\p{Cc}\p{Zl}\p{Zp}\p{Co}\p{Cs}\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\u3164\u2800\u115f]|[\u{e0000}-\u{e0fff}]|\p{M}{4}| {2}/u;
+		for (const [words, opens, ends, asks, wants, draft, rest] of languages) {
 			const t = speak(words as Words);
 			for (const text of HOSTILE)
 				for (const rooms of [undefined, { branch: 18, quote: 90 }]) {
@@ -325,8 +330,9 @@ describe("Metro's words of a line", () => {
 					);
 					assert.equal(said.length, 3);
 					for (const [at, own] of [asks, wants, draft].entries()) {
-						assert.ok(said[at]!.startsWith(`${own} ${opens}`) && said[at]!.endsWith(ends), said[at]);
-						const inside = said[at]!.slice(own.length + 2, -1);
+						const end = at === 2 ? `${ends}${rest}` : ends;
+						assert.ok(said[at]!.startsWith(`${own} ${opens}`) && said[at]!.endsWith(end), said[at]);
+						const inside = said[at]!.slice(own.length + 2, -end.length);
 						assert.doesNotMatch(inside, never);
 						assert.notEqual(inside, "");
 						if (rooms !== undefined) assert.ok([...inside].length <= 90, `${[...inside].length} signs`);
@@ -345,11 +351,25 @@ describe("Metro's words of a line", () => {
 		assert.equal(of("0123456789a", rooms), "Agent pyta: „012345678…”");
 		assert.match(of("ab".repeat(3000)), /^Agent pyta: „(ab){2000}…”$/);
 		assert.equal(of(""), "Agent pyta: „…”");
-		assert.equal(
-			of("Użyć „Inter” czy 'Lato', a może don’t?"),
-			"Agent pyta: „Użyć 'Inter' czy 'Lato', a może don't?”",
-		);
-		for (const honest of ["می‌خواهم؟", "👩‍👩‍👧 ❤️", "naïve cafe\u0301", "שלום, עולם?", "हिन्दी में?"])
+		// Only what could end the quote is another sign, and a plain one.
+		for (const [text, shown] of [
+			["Użyć „Inter” czy 'Lato', a może don’t?", "Użyć 'Inter' czy 'Lato', a może don’t?"],
+			['Użyć "Inter" czy «Lato»?', "Użyć 'Inter' czy 'Lato'?"],
+			['font="Inter", ("Lato").', "font='Inter', ('Lato')."],
+			['Ekran 12" czy "12"?', "Ekran 12\" czy '12'?"],
+		] as const)
+			assert.equal(of(text), `Agent pyta: „${shown}”`);
+		for (const honest of [
+			"Use a,,b or a,b?",
+			'Ekran 12" czy 14" (5\' 11")?',
+			"5′ 11″, a''b, `kod`, ``kod``, ‘tak’, ‚nein‘, 「はい」, רמטכ״ל",
+			'a"b',
+			"می‌خواهم؟",
+			"👩‍👩‍👧 ❤️",
+			"naïve cafe\u0301",
+			"שלום, עולם?",
+			"हिन्दी में?",
+		])
 			assert.equal(of(honest), `Agent pyta: „${honest}”`);
 	});
 
