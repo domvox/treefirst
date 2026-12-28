@@ -105,7 +105,13 @@ export async function sshServer(dir: string): Promise<SshServer> {
 		if (child?.pid === undefined || child.exitCode !== null) return;
 		const ended = once(child, "exit");
 		// The connections' processes leave its process group: each is found below it, and stopped first.
-		for (const pid of [...below(child.pid), child.pid]) process.kill(pid, "SIGKILL");
+		for (const pid of [...below(child.pid), child.pid])
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch (error) {
+				// Gone by itself since it was listed: that is what was wanted.
+				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+			}
 		await ended;
 	};
 	await start();
