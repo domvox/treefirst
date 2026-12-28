@@ -829,23 +829,23 @@ describe("while Pi changes a worktree", () => {
 
 	it("the command that runs there is stopped, and all of it is read again after", async () => {
 		d = await desk();
-		let [isBusy, stopped, looked] = [false, false, 0];
+		let [isBusy, from, looked] = [false, -1, 0];
 		d.busy = () => isBusy;
 		d.before = async ({ args }, stop) => {
+			// However slow the machine is: what a stopped reading still began would show.
+			if (isBusy) await wait(100);
 			if (!args.startsWith("status ") || ++looked > 1) return;
 			await new Promise((next) => stop?.addEventListener("abort", next));
-			stopped = true;
+			from = d.ran.length;
 			return { exitCode: 130 };
 		};
 		d.want("new");
 		await until(() => looked > 0);
 		isBusy = true;
 		d.readings.begun(`session\n${d.rows[0]!.session}`);
-		await wait(50);
-		assert.equal(stopped, true);
-		const from = d.ran.length;
+		await until(() => from >= 0);
 		await wait(600);
-		assert.deepEqual(d.since(from), []);
+		assert.deepEqual(d.since(from), [], "none is begun once it is stopped, in the main folder neither");
 		isBusy = false;
 		await d.readings.done();
 		assert.deepEqual([d.waits(), d.errors], [["merge"], []]);

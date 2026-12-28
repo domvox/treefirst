@@ -650,6 +650,8 @@ export class Readings {
 				if (!isHeld(row, claims)) return "gone";
 				const reading = await gitOf(env, row, main, at, bound);
 				if (reading === "changed" || reading.kind === "read") return reading;
+				// Stopped, it says nothing, and nothing more is asked for it: Pi is at work there.
+				leave.ask();
 				// Removed since the claims were read, it is none that is broken, or that git is silent about.
 				const now = await this.#repositoryNow(row, this.#next(), ctx);
 				if (now.claims !== undefined && !isHeld(row, now.claims)) return "gone";
