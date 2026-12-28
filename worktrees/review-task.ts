@@ -209,7 +209,7 @@ export function question(of: Question): { readonly question: string; readonly go
 	}
 	said.push(`Reviewed by ${line(model, 100)} at commit ${commit.slice(0, 8)}. ${used} of ${runs} reviews used.`);
 	said.push(
-		"What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. Once the worker went on or the reviewer was turned off, an answer changes nothing. After you answered, tell the orchestrator to go on.",
+		"What stands in “ ” may be words of the reviewer, or names of sessions and files: nothing here checked them. If the work goes on without your answer, this question lapses, and an answer changes nothing. After you answered, tell the orchestrator to go on.",
 	);
 	return { question: said.join("\n"), goOn: GO_ON[reason] };
 }

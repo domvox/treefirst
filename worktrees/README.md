@@ -328,7 +328,7 @@ yes gives one more try; no, or declining, ends the reviews of that worker. After
 answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
 another one, whose person is asked anew. **A question may outlive its reason:** once the worker went on, was archived,
 or the reviewer was turned off, it needs no answer and one changes nothing, but Pi lets no plugin take it out of the Inbox.
-It goes there when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
+Its own text says that it lapses then. It goes there when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
 
 **Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
 each, looked at when somebody asks. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
