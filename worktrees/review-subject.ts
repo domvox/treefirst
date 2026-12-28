@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { arr, bool, int, nul, obj, oneOf, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import type { ProjectRules } from "./review-checkout.ts";
 import { assignment, fitting } from "./review-task.ts";
 import { Finding, type Missing, type ReviewLine } from "./reviewer-contract.ts";
 
@@ -57,13 +58,14 @@ export function taskFrom(first: string, parts: readonly TaskPart[]): Task {
 /** What of `task` and of the project's rules a run is given, and what is `missing` of them. */
 export function givenOf(
 	task: Task,
-	projectRules: Given["projectRules"],
+	{ rules: projectRules, unread }: Pick<ProjectRules, "rules" | "unread">,
 ): { readonly given: Pick<Given, "task" | "messages" | "projectRules">; readonly missing: Missing[] } {
 	const { messages, whole } = fitting(task.messages);
 	const missing: Missing[] = [];
 	if (!task.whole) missing.push("unknown");
 	if (!whole) missing.push("messagesCut");
 	if (projectRules?.cut === true) missing.push("rulesCut");
+	if (unread) missing.push("rulesUnread");
 	return { given: { task: task.text ?? "", messages: [...messages], projectRules }, missing };
 }
 
@@ -73,12 +75,20 @@ export const taskIsWhole = (missing: readonly Missing[]): boolean =>
 
 /** The assignment of the run whose row has `line` and `given`. */
 export function assignmentOf(line: ReviewLine, given: Given): string {
-	const { path, commit, base, previous, taskWhole, rules } = line;
+	const { path, commit, base, previous, taskWhole, rules, missing } = line;
 	const { task, messages, projectRules } = given;
 	const earlier = given.earlier.map(({ finding, commit: foundIn, open, touched }) => {
 		const { finding: name, kind, file, line: at, what, consequence, shown } = finding;
 		return { finding: name, kind, file, line: at, what, consequence, shown, commit: foundIn, open, touched };
 	});
-	const of = { path, commit, base, previous, taskWhole, rulesChanged: rules };
+	const of = {
+		path,
+		commit,
+		base,
+		previous,
+		taskWhole,
+		rulesChanged: rules,
+		rulesUnread: missing.includes("rulesUnread"),
+	};
 	return assignment({ ...of, task, messages, projectRules, earlier });
 }

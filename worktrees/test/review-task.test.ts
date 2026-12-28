@@ -28,6 +28,7 @@ const of: Assignment = {
 	messages: [],
 	taskWhole: true,
 	projectRules: null,
+	rulesUnread: false,
 	rulesChanged: [],
 	earlier: [],
 };

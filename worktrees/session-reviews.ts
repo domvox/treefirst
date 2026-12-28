@@ -806,9 +806,9 @@ async function startRun(
 		if (above !== undefined) return no(instructing(above));
 		const changed = await changedBetween(env, row.path, base, commit, root);
 		if (changed === undefined) return no(`what the worker of ${key} changed can't be read now`);
-		rules = changed.filter(instructs).slice(0, 100);
 		const projectRules = await rulesAt(env, row.path, base, root);
-		if (projectRules !== null && "kind" in projectRules) return no(`${projectRules.why} now: ask again`);
+		if ("kind" in projectRules) return no(`${projectRules.why} now: ask again`);
+		rules = changed.filter((path) => instructs(path) || path === projectRules.at).slice(0, 100);
 		const earlier: Given["earlier"] = [];
 		for (const { finding, commit: foundIn, open } of knownOf(roundsOf(rows))) {
 			const touched = await touchedSince(env, row.path, foundIn, commit, finding.file, root);

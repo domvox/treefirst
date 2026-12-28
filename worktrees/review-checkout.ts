@@ -120,24 +120,124 @@ export async function changedBetween(
 	return succeeded(asked) ? asked.stdout.split("\0").filter((each) => each !== "") : undefined;
 }
 
-/** The project's rules as commit `base` has them at its top: the first of Pi's files there that is a plain one. */
+/** How many links one name may lead through: more than anybody needs, and an end to a circle. */
+const LINKS_MAX = 16;
+
+/** More than this of a file git is not asked for: it is no text anybody hands on. */
+const RULES_BYTES = 1_000_000;
+
+/**
+ * The project's rules a reviewer is given. `at`: the file they stand in, which a link may lead to (`""`: none). `unread`:
+ * there are some that a worker gets, or may get, and these lack.
+ */
+export type ProjectRules = {
+	readonly rules: { readonly file: string; readonly text: string; readonly cut: boolean } | null;
+	readonly at: string;
+	readonly unread: boolean;
+};
+
+/**
+ * The project's rules as commit `base` has them at its top, by what Pi does in a worker's folder: the first of `RULES`
+ * that reads as a file, through links, too, and in the spelling the disk takes for the same. Read from that commit alone.
+ * What Pi may read there and this can't, a link out of the repository, to nothing or in a circle, a submodule, a file a
+ * filter makes, is never told as no rules: `unread`.
+ */
 export async function rulesAt(
 	env: ExecutionEnv,
 	cwd: string,
 	base: string,
 	context: Context,
-): Promise<{ readonly file: string; readonly text: string; readonly cut: boolean } | null | NoAnswer> {
-	const listed = await git(env, cwd, ["--literal-pathspecs", "ls-tree", "-z", base, "--", ...RULES], context);
-	if (!succeeded(listed)) return no("the project's rules can't be read");
-	const plain = listed.stdout.split("\0").flatMap((entry) => {
-		const [, blob, name] = /^100\d{3} blob (\S+)\t(.+)$/s.exec(entry) ?? [];
-		return blob === undefined || name === undefined ? [] : [{ blob, name }];
-	});
-	const file = RULES.flatMap((name) => plain.filter((each) => each.name === name))[0];
-	if (file === undefined) return null;
-	const read = await git(env, cwd, ["cat-file", "blob", file.blob], context);
-	if (!succeeded(read)) return no("the project's rules can't be read");
-	return { file: file.name, text: read.stdout.slice(0, RULES_MAX), cut: read.stdout.length > RULES_MAX };
+): Promise<ProjectRules | NoAnswer> {
+	const unreadable = no("the project's rules can't be read");
+	const asked = (args: readonly string[]) => git(env, cwd, args, context);
+	const folds = await asked(["config", "--type=bool", "--get", "core.ignoreCase"]);
+	if (folds.kind !== "ran") return unreadable;
+	const plainly = (name: string) => (folds.stdout.trim() === "true" ? name.toLowerCase() : name);
+	const trees = new Map<string, readonly Entry[] | undefined>();
+	const entriesOf = async (tree: string): Promise<readonly Entry[] | undefined> => {
+		if (!trees.has(tree)) trees.set(tree, entriesIn(await asked(["ls-tree", "-z", tree])));
+		return trees.get(tree);
+	};
+	const top = await entriesOf(base);
+	if (top === undefined) return unreadable;
+	const named = (entries: readonly Entry[], name: string) =>
+		entries.filter((each) => plainly(each.name) === plainly(name));
+	/** The file `name` leads to in the commit; `undefined`: none of it, or this can't say. */
+	const led = async (name: string): Promise<{ readonly blob: string; readonly path: string } | undefined> => {
+		const folders: { readonly tree: string; readonly name: string }[] = [{ tree: base, name: "" }];
+		let steps = [name];
+		for (let links = 0; steps.length > 0; ) {
+			const [step = "", ...rest] = steps;
+			steps = rest;
+			if (step === "" || step === ".") continue;
+			if (step === "..") {
+				if (folders.length === 1) return undefined;
+				folders.pop();
+				continue;
+			}
+			const [entry, ...others] = named((await entriesOf(folders.at(-1)!.tree)) ?? [], step);
+			if (entry === undefined || others.length > 0) return undefined;
+			if (entry.type === "tree") folders.push({ tree: entry.id, name: entry.name });
+			else if (entry.type !== "blob") return undefined;
+			else if (entry.mode !== "120000") {
+				const path = [...folders.slice(1).map((each) => each.name), entry.name].join("/");
+				return rest.length === 0 ? { blob: entry.id, path } : undefined;
+			} else {
+				const target = await asked(["cat-file", "blob", entry.id]);
+				if (!succeeded(target) || target.stdout.startsWith("/") || ++links > LINKS_MAX) return undefined;
+				steps = [...target.stdout.split("/"), ...rest];
+			}
+		}
+		return undefined;
+	};
+	let unread = false;
+	for (const file of RULES) {
+		if (named(top, file).length === 0) continue;
+		const found = await led(file);
+		const text = found && (await textOf(asked, base, found));
+		if (text === undefined) {
+			// Pi goes on to the next name where this is no file, and so does this; but nobody here knows that it is none.
+			unread = true;
+			continue;
+		}
+		// An empty file is the one Pi takes, and gives nothing of.
+		const rules = text === "" ? null : { file, text: text.slice(0, RULES_MAX), cut: text.length > RULES_MAX };
+		return { rules, at: found!.path, unread };
+	}
+	return { rules: null, at: "", unread };
+}
+
+type Entry = { readonly mode: string; readonly type: string; readonly id: string; readonly name: string };
+
+/** What `git ls-tree -z` listed; `undefined`: it did not. */
+const entriesIn = (listed: Ran): readonly Entry[] | undefined =>
+	succeeded(listed)
+		? listed.stdout.split("\0").flatMap((entry) => {
+				const [, mode, type, id, name] = /^(\d+) (\S+) (\S+)\t(.+)$/s.exec(entry) ?? [];
+				return mode === undefined || type === undefined || id === undefined || name === undefined
+					? []
+					: [{ mode, type, id, name }];
+			})
+		: undefined;
+
+/** The text of file `of` as commit `base` lays it out, where that is what git keeps of it; `undefined`: it may not be. */
+async function textOf(
+	asked: (args: readonly string[]) => Promise<Ran>,
+	base: string,
+	{ blob, path }: { readonly blob: string; readonly path: string },
+): Promise<string | undefined> {
+	// Git LFS keeps a pointer, git-crypt a cipher: what a filter makes of it is not asked for, as that runs a program.
+	const kinds = ["filter", "working-tree-encoding", "--", path];
+	let set = await asked(["check-attr", "-z", `--source=${base}`, ...kinds]);
+	// Git before 2.40 knows no source: by the files that are there now.
+	if (!succeeded(set)) set = await asked(["check-attr", "-z", ...kinds]);
+	if (!succeeded(set)) return undefined;
+	const values = set.stdout.split("\0").filter((_, at) => at % 3 === 2);
+	if (values.some((value) => value !== "unspecified" && value !== "unset")) return undefined;
+	const size = await asked(["cat-file", "-s", blob]);
+	if (!succeeded(size) || Number(size.stdout) > RULES_BYTES) return undefined;
+	const read = await asked(["cat-file", "blob", blob]);
+	return succeeded(read) ? read.stdout.replace(/^\ufeff/, "") : undefined;
 }
 
 /**

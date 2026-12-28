@@ -189,7 +189,10 @@ async function history(
 			if (then.kind !== "start") return then.kind;
 			const rules = rulesOf(from);
 			const cut = rules.length > RULES_MAX;
-			const { given, missing: lacks } = givenOf(task, { file: "AGENTS.md", text: rules.slice(0, RULES_MAX), cut });
+			const { given, missing: lacks } = givenOf(task, {
+				rules: { file: "AGENTS.md", text: rules.slice(0, RULES_MAX), cut },
+				unread: false,
+			});
 			const run = await store.begin(
 				{
 					setting,

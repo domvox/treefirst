@@ -85,9 +85,10 @@ export type Setting = Static<typeof Setting>;
 
 /**
  * What a reviewer did not get of what its commit has to hold to: messages sent while no reviewer was on, whose words nobody
- * kept (`unknown`); the oldest messages (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length.
+ * kept (`unknown`); the oldest messages (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length;
+ * or rules the worker may have got and git alone does not give (`rulesUnread`).
  */
-export const Missing = oneOf("unknown", "messagesCut", "rulesCut");
+export const Missing = oneOf("unknown", "messagesCut", "rulesCut", "rulesUnread");
 export type Missing = Static<typeof Missing>;
 
 /**
@@ -103,7 +104,7 @@ const SUBJECT = {
 	base: Commit,
 	task: Digest,
 	taskWhole: bool(),
-	missing: arr(Missing, { max: 3 }),
+	missing: arr(Missing, { max: 4 }),
 	previous: CommitOrNone,
 	rules: arr(Path, { max: 100 }),
 };
@@ -333,7 +334,7 @@ export const ReviewMark = obj({
 		"stopped",
 		"notKnown",
 	),
-	missing: arr(Missing, { max: 3 }),
+	missing: arr(Missing, { max: 4 }),
 	/** How many checks the reviewer called failed in the run this is of. */
 	failedChecks: int({ min: 0 }),
 	commit: CommitOrNone,
