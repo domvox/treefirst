@@ -8,7 +8,7 @@ import type { ReviewLine, ReviewMark } from "./reviewer-contract.ts";
 
 /**
  * How a worker's review stands (`ReviewMark`), or `reading`: it was not said yet. `caveat`: approved, with a command that
- * failed by the reviewer's own word, or of which that is not known.
+ * failed by the reviewer's own word.
  */
 export type Stands = ReviewMark["state"] | "reading" | "caveat";
 

@@ -5,12 +5,12 @@
 
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ConfirmSheet, ErrorLine, useAction, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { messages } from "./messages.ts";
 import { Bang, Drawing, timeOf } from "./metro-line.tsx";
 import { plain } from "./metro-quote.ts";
-import { isJudged } from "./review-rules.ts";
+import { isClear, isJudged } from "./review-rules.ts";
 import styles from "./reviewer.module.css";
 import type { DiscardAnswer, OwnerReason, Review, ReviewLine, ReviewMark } from "./reviewer-contract.ts";
 import { verbatim } from "./reviewer-quote.ts";
@@ -60,55 +60,19 @@ export type Row = {
 	readonly runs: readonly ReviewLine[];
 };
 
-/** How many commands failed by the word of the report of an approval; `undefined`: there is none to ask of. */
-export type Failed = number | "reading" | "unread" | undefined;
-
-/**
- * That of `run`, where it is an approval. A list has none of it, and a person should not have to open the report to learn of
- * it, so the report is read for it, once; again when they come back to the page where that failed.
- */
-export function useFailed(run: ReviewLine | undefined, report: RoundCalls["report"]): Failed {
-	const action = useAction();
-	const [read, setRead] = useState<{ readonly of: string; readonly failed: Failed }>();
-	const of = run?.state === "approved" ? run.review : undefined;
-	const failed = of === undefined ? undefined : read?.of === of ? read.failed : "reading";
-	/** The review whose report is being read, or was: nobody asks for it twice, but where it could not be read. */
-	const asking = useRef<string>(undefined);
-	const look = useEffectEvent(async () => {
-		if (of === undefined || typeof failed === "number" || asking.current === of) return;
-		asking.current = of;
-		const done = await action.overlap((ctx) => report({ review: of }, ctx));
-		const found = done.kind === "done" ? done.value : null;
-		if (found === null && asking.current === of) asking.current = undefined;
-		// Whatever is asked for by now, this is of the review it was asked of.
-		setRead({ of, failed: found?.checks.filter(({ result }) => result === "failed").length ?? "unread" });
-	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: another review is another report.
-	useEffect(() => {
-		const again = () => void look();
-		again();
-		window.addEventListener("focus", again);
-		return () => window.removeEventListener("focus", again);
-	}, [of]);
-	return failed;
-}
-
-/** That in words; nothing where none failed. */
-function FailedLine({ failed }: { readonly failed: Failed }) {
+/** How many checks the reviewer itself called failed, before anybody opens its report; nothing where none did. */
+function FailedLine({ count }: { readonly count: number }) {
 	const { t } = useMessages(messages);
-	if (failed === undefined || failed === 0) return null;
+	if (count === 0) return null;
 	return (
-		<p className={typeof failed === "number" ? styles.failing : undefined} data-worktrees-failed={failed}>
-			{typeof failed === "number"
-				? t("runFailedCommands", failed)
-				: t(failed === "reading" ? "runCommandsReading" : "runCommandsUnread")}
+		<p className={styles.failing} data-worktrees-failed={count}>
+			{t("runFailedCommands", count)}
 		</p>
 	);
 }
 
-/** The sign of an approval that counts now, by what is known of its commands: the plain tick only where none failed. */
-const approvalSign = (failed: Failed): Stands =>
-	failed === 0 ? "approved" : failed === "reading" ? "reading" : "caveat";
+/** The sign of an approval that counts now: the plain tick only where the reviewer called no check failed. */
+const approvalSign = (failed: number): Stands => (failed === 0 ? "approved" : "caveat");
 
 /** Whether a past approval still counts: only what the server says of the work as it is makes it `now`. */
 export type Counts = "now" | "old" | "unsure";
@@ -242,13 +206,12 @@ function WorkerRow({
 					? "markWhyNotKnown"
 					: undefined;
 	const newest = runs[0];
-	const failed = useFailed(newest, calls.report);
 	const counts: Counts = state === "approved" ? "now" : state === "outOfDate" ? "old" : "unsure";
 	// The round right under it says so already.
 	const said = mark === undefined || (newest?.round === mark.round && newest.commit === mark.commit);
 	return (
 		<li className={styles.worker} data-worktrees-mark={state} ref={ref} tabIndex={-1}>
-			<ReviewSign state={state === "approved" ? approvalSign(failed) : state} />
+			<ReviewSign state={state === "approved" ? approvalSign(mark?.failedChecks ?? 0) : state} />
 			<div className={styles.stands}>
 				<h4>
 					<bdi>{plain(name)}</bdi>
@@ -256,7 +219,7 @@ function WorkerRow({
 				<p className={styles.word} data-worktrees-mark-word="">
 					{t(word)}
 				</p>
-				{state === "approved" ? <FailedLine failed={failed} /> : null}
+				{state === "approved" ? <FailedLine count={mark?.failedChecks ?? 0} /> : null}
 				{mark === undefined || mark.open === 0 ? null : <p>{t("markOpen", mark.open)}</p>}
 				{mark === undefined || mark.round === 0 || said ? null : (
 					<p>{t("markRound", mark.round, mark.commit.slice(0, 8))}</p>
@@ -266,14 +229,7 @@ function WorkerRow({
 				{why === undefined ? null : <p>{t(why)}</p>}
 			</div>
 			{runs.length === 0 ? null : (
-				<Rounds
-					calls={calls}
-					counts={counts}
-					failed={failed}
-					label={t("roundsOf", plain(name))}
-					may={may}
-					runs={runs}
-				/>
+				<Rounds calls={calls} counts={counts} label={t("roundsOf", plain(name))} may={may} runs={runs} />
 			)}
 		</li>
 	);
@@ -294,7 +250,7 @@ function Missed({ missing }: { readonly missing: ReviewLine["missing"] }) {
 
 /**
  * The reviews `runs`, newest first; those before the newest are folded, and count no more. `counts`: whether the newest
- * does, where it is an approval; `failed`: what is known of its commands.
+ * does, where it is an approval.
  */
 export function Rounds({
 	runs,
@@ -302,20 +258,17 @@ export function Rounds({
 	calls,
 	label,
 	counts,
-	failed,
 }: {
 	readonly runs: readonly ReviewLine[];
 	readonly may: boolean;
 	readonly calls: RoundCalls;
 	readonly label: string;
 	readonly counts: Counts;
-	readonly failed: Failed;
 }) {
 	const { t } = useMessages(messages);
-	const round = (run: ReviewLine, its: Counts, failing: Failed): ReactNode => (
+	const round = (run: ReviewLine, its: Counts): ReactNode => (
 		<Round
 			counts={its}
-			failed={failing}
 			discard={(ctx) => calls.discard({ review: run.review }, ctx)}
 			key={run.review}
 			may={may}
@@ -327,14 +280,14 @@ export function Rounds({
 	if (newest === undefined) return null;
 	return (
 		<div className={styles.rounds} data-worktrees-reviews-list={runs.length}>
-			<ol aria-label={label}>{round(newest, counts, failed)}</ol>
+			<ol aria-label={label}>{round(newest, counts)}</ol>
 			{older.length === 0 ? null : (
 				<details data-worktrees-older={older.length}>
 					<summary>
 						<Drawing of="chevron" />
 						{t("roundsOlder", older.length)}
 					</summary>
-					<ol>{older.map((run) => round(run, "old", undefined))}</ol>
+					<ol>{older.map((run) => round(run, "old"))}</ol>
 				</details>
 			)}
 		</div>
@@ -365,11 +318,9 @@ function Round({
 	report,
 	discard,
 	counts,
-	failed,
 }: {
 	readonly run: ReviewLine;
 	readonly counts: Counts;
-	readonly failed: Failed;
 	readonly may: boolean;
 	readonly report: (ctx: Context) => Promise<Review | null>;
 	readonly discard: (ctx: Context) => Promise<DiscardAnswer>;
@@ -382,7 +333,21 @@ function Round({
 	const [shown, setShown] = useState<Review>();
 	const [said, setSaid] = useState("");
 	const [asked, setAsked] = useState(false);
-	const { state, commit, round, model, why, detail, session, checkout, startedAt, endedAt, missing, rules } = run;
+	const {
+		state,
+		commit,
+		round,
+		model,
+		why,
+		detail,
+		session,
+		checkout,
+		startedAt,
+		endedAt,
+		missing,
+		rules,
+		failedChecks,
+	} = run;
 	const approval = state === "approved";
 	const title = t("round", round, t(approval ? APPROVED[counts] : RUNS[state]));
 	const name = `${title}, ${commit.slice(0, 8)}`;
@@ -441,7 +406,10 @@ function Round({
 			data-open={open ? "" : undefined}
 			data-worktrees-review={state}
 		>
-			<ReviewSign past state={approval ? (counts === "now" ? approvalSign(failed) : PAST[counts]) : ENDED[state]} />
+			<ReviewSign
+				past
+				state={approval ? (counts === "now" ? approvalSign(failedChecks) : PAST[counts]) : ENDED[state]}
+			/>
 			<div className={styles.roundBody}>
 				<div className={styles.roundHead}>
 					<h5>{title}</h5>
@@ -467,7 +435,7 @@ function Round({
 					{[t("runBy", commit.slice(0, 8), plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(" · ")}
 				</p>
 				{/* Of one that counts now the worker's own words say it, right above. */}
-				{counts === "now" ? null : <FailedLine failed={failed} />}
+				{isClear(state) && !(approval && counts === "now") ? <FailedLine count={failedChecks} /> : null}
 				{why === "none" ? null : <p>{t(`why_${why}`)}</p>}
 				{why === "none" || plain(detail) === "" ? null : why === "couldNot" ? (
 					// Its own word for it, which its report has as well.

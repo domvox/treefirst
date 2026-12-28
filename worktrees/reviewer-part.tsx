@@ -31,7 +31,7 @@ import {
 	type Setting,
 	type SettingAnswer,
 } from "./reviewer-contract.ts";
-import { type RoundCalls, Rounds, type Row, type Top, useFailed, Workers } from "./reviewer-rounds.tsx";
+import { type RoundCalls, Rounds, type Row, type Top, Workers } from "./reviewer-rounds.tsx";
 import { SessionWorkers } from "./workers-contract.ts";
 
 const READ = ["setting", "asked", "about", "does"] as const;
@@ -147,14 +147,13 @@ function Own({
 	readonly may: boolean;
 	readonly calls: RoundCalls;
 }) {
-	const failed = useFailed(runs[0], calls.report);
 	if (runs.length === 0) return null;
 	return (
 		<section aria-label={label}>
 			<h4 className={styles.group}>{label}</h4>
 			<div className={styles.board}>
 				{/* How the work stands is not said here, so neither is that an approval of it still counts. */}
-				<Rounds calls={calls} counts="unsure" failed={failed} label={label} may={may} runs={runs} />
+				<Rounds calls={calls} counts="unsure" label={label} may={may} runs={runs} />
 			</div>
 		</section>
 	);

@@ -52,7 +52,7 @@ function lineOf(review: ReviewLine | Review): ReviewLine {
 /** The part over what `says` says; what the page asked its server to do. */
 export async function open(says: Says = {}, options: ComponentPageOptions = {}) {
 	const calls: unknown[] = [];
-	/** The reviews whose report the page asked for. */
+	/** The reviews whose report the page asked for: none before a person opened it. */
 	const reads: string[] = [];
 	/** The page's own project, which its person may see: a role's models are asked for there. */
 	let project = ROLE.project;

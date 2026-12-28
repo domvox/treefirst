@@ -431,7 +431,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroWaitRounds:
 		"Recenzent potrzebuje Twojej decyzji: wiele rund i wciąż nie koniec. Odpowiedz w skrzynce Pi (Inbox).",
 	metroWaitSameCommit:
-		"Recenzent potrzebuje Twojej decyzji: wykonawca skończył bez nowego commita. Odpowiedz w skrzynce Pi (Inbox).",
+		"Recenzent potrzebuje Twojej decyzji: pracownik skończył bez nowego commita. Odpowiedz w skrzynce Pi (Inbox).",
 	metroWaitNoVerdict:
 		"Recenzent potrzebuje Twojej decyzji: recenzje skończyły się bez werdyktu. Odpowiedz w skrzynce Pi (Inbox).",
 	metroQuoteOpens: "„",

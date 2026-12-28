@@ -275,42 +275,43 @@ describe("how a worker's review stands", () => {
 
 	it("says beside an approval, unopened, that a command failed by the reviewer's own word, and has no plain tick then", async () => {
 		const failed = { command: "npm run e2e", result: "failed" as const, note: "The same without this commit" };
-		const fine = { ...failed, result: "passed" as const };
+		const [bad, fine] = [
+			{ verdict: { checks: [failed] } },
+			{ verdict: { checks: [{ ...failed, result: "passed" as const }] } },
+		];
 		const says = sayOf({
-			approved: ["Failed", [{ verdict: { checks: [failed, failed, fine] } }]],
-			outOfDate: ["Failed before", [{ verdict: { checks: [failed] } }], "moved"],
-			incomplete: ["Not asked", [{ missing: ["unknown"] }]],
+			approved: ["Failed", [bad, { verdict: { checks: [failed, failed] } }]],
+			outOfDate: ["Failed before", [bad], "moved"],
+			incomplete: ["Not whole", [{ ...bad, missing: ["unknown"] }]],
+			notKnown: ["Fine", [fine], "unread"],
 		});
 		const { p, reads } = await open(says);
 		await ready();
+		const failures = (state: string) =>
+			[...rowOf(state).querySelectorAll<HTMLElement>("[data-worktrees-failed]")].map((each) => each.textContent);
 		assert.match(rowOf("approved").textContent!, /Reviewer approved2 commands failed/);
-		assert.match(rowOf("outOfDate").textContent!, /approved, but out of date.*1 command failed/);
-		assert.equal(rowOf("approved").querySelector("[data-worktrees-report-text]"), null);
+		// Once for the worker as it stands, and once for the older round in its fold.
+		assert.deepEqual(failures("approved"), ["2 commands failed", "1 command failed"]);
 		assert.deepEqual(
-			[...rowOf("approved").querySelectorAll<HTMLElement>("[data-worktrees-review-sign]")].map(
-				(each) => each.dataset.worktreesReviewSign,
-			),
-			["caveat", "caveat"],
+			[failures("outOfDate"), failures("incomplete"), failures("notKnown")],
+			[["1 command failed"], ["1 command failed"], []],
 		);
-		assert.equal(rowOf("approved").querySelector("[data-sign=ticked]"), null);
-		assert.deepEqual([...new Set(reads)].sort(), ["approved-1", "outOfDate-1"], "only of approvals");
-		// The page's test build mounts everything twice. Coming back to the page asks for nothing that is known.
-		const before = reads.length;
-		assert.ok(before <= 4, `${reads}`);
-		for (let at = 0; at < 3; at++) window.dispatchEvent(new Event("focus"));
-		await p.loaded();
-		assert.equal(reads.length, before);
-		// It is asked for again as its report is opened, and says the same there.
-		await p.loaded();
+		const signs = [...rowOf("approved").querySelectorAll<HTMLElement>("[data-worktrees-review-sign]")];
+		assert.deepEqual(
+			signs.map((each) => each.dataset.worktreesReviewSign),
+			["caveat", "caveat", "outOfDate"],
+		);
+		// Told from the plain tick without its colour: an open ring, with a mark beside it.
+		const ring = signs[0]!.firstElementChild!;
+		assert.equal(
+			getComputedStyle(ring).backgroundColor,
+			getComputedStyle(document.querySelector("[data-worktrees-review-sign=notKnown]")!.firstElementChild!)
+				.backgroundColor,
+		);
+		assert.notEqual(getComputedStyle(ring, "::after").content, "none");
+		assert.equal(all("[data-sign=ticked]").length, 0);
+		assert.deepEqual(reads, [], "no report was read for it");
 		assert.match((await read(p, "approved")).textContent!, /2 commands failed, it says.*approved all the same/);
-	});
-
-	it("has no plain tick either where the report of an approval can't be read", async () => {
-		const says = sayOf({ approved: STATES.approved });
-		await open({ ...says, report: null });
-		await ready();
-		await waitFor(() => assert.match(rowOf("approved").textContent!, /Not known whether a command failed/));
-		assert.equal(rowOf("approved").querySelector("[data-sign=ticked]"), null);
 	});
 
 	it("says what waits for a person above all, and leads to its worker", async () => {
@@ -494,11 +495,7 @@ async function read(p: Awaited<ReturnType<typeof open>>["p"], id: string, at = 0
 		return shown;
 	});
 }
-const ready = () =>
-	waitFor(() => {
-		assert.equal(all('[data-worktrees-marks="read"]').length, 1);
-		assert.equal(all('[data-worktrees-failed="reading"]').length, 0);
-	});
+const ready = () => waitFor(() => assert.equal(all('[data-worktrees-marks="read"]').length, 1));
 
 describe("a worker's rounds", () => {
 	it("stand newest first, the older ones folded, each with its commit", async () => {
