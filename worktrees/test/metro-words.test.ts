@@ -157,7 +157,7 @@ describe("Metro's words of a line", () => {
 			[
 				"dwie rundy z rzędu bez postępu",
 				"wiele rund i wciąż nie koniec",
-				"pracownik skończył bez nowego commita",
+				"pracownik skończył z tymi samymi plikami, które oceniono",
 				"recenzje skończyły się bez werdyktu",
 			].map((why) => ({
 				words: `Recenzent potrzebuje Twojej decyzji: ${why}. Odpowiedz w skrzynce Pi (Inbox).`,
