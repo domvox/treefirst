@@ -1,0 +1,401 @@
+// How the review of each worker stands, and each worker's rounds under it, the newest first and the older ones folded.
+// How it stands now is only what the server said, with its time; a round is of the past: it names its commit and its sign
+// has no colour. What the reviewer did not get stands in the row itself, unopened, and says that this is no approval.
+// Above them what waits for a person, each leading to its worker's row. A round opens to its report (`reviewer-report.tsx`).
+
+import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ConfirmSheet, ErrorLine, useAction, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, useId, useRef, useState } from "react";
+import { messages } from "./messages.ts";
+import { Bang, Drawing, timeOf } from "./metro-line.tsx";
+import { plain } from "./metro-quote.ts";
+import styles from "./reviewer.module.css";
+import type { DiscardAnswer, OwnerReason, Review, ReviewLine, ReviewMark } from "./reviewer-contract.ts";
+import { verbatim } from "./reviewer-quote.ts";
+import { Report } from "./reviewer-report.tsx";
+import { ENDED, ReviewSign, type Stands } from "./reviewer-sign.tsx";
+
+/** What a round is asked for. */
+export type RoundCalls = {
+	readonly report: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<Review | null>;
+	readonly discard: (args: { readonly review: ReviewLine["review"] }, ctx: Context) => Promise<DiscardAnswer>;
+};
+
+/** Each state's word: only one is an approval. */
+const STATES = {
+	reading: "markReading",
+	none: "markNone",
+	reviewing: "markReviewing",
+	approved: "markApproved",
+	incomplete: "markIncomplete",
+	outOfDate: "markOutOfDate",
+	changes: "markChanges",
+	noVerdict: "markNoVerdict",
+	owner: "markOwner",
+	stopped: "markStopped",
+	notKnown: "markNotKnown",
+} as const satisfies Record<Stands, string>;
+
+const ASKS = {
+	stalled: "asksInbox",
+	rounds: "asksInbox",
+	sameCommit: "asksInbox",
+	noVerdict: "asksInbox",
+	runs: "asksRuns",
+	model: "asksModel",
+} as const satisfies Record<OwnerReason, string>;
+
+/** A worker as its row shows it: `mark` `undefined`: nothing is said of it (`reading`: so far). */
+export type Row = {
+	readonly worker: string;
+	readonly name: string;
+	readonly mark: ReviewMark | undefined;
+	readonly reading: boolean;
+	readonly runs: readonly ReviewLine[];
+};
+
+/** What waits for a person of `mark`, in a sentence; `undefined`: nothing does. */
+const waitOf = (mark: ReviewMark | undefined) =>
+	mark === undefined
+		? undefined
+		: mark.asks !== null
+			? (`owner_${mark.asks}` as const)
+			: mark.state === "incomplete"
+				? ("owner_incomplete" as const)
+				: undefined;
+
+/** The workers `rows`, and above them what waits for a person. `at`: when how they stand was read. */
+export function Workers({
+	rows,
+	at,
+	may,
+	calls,
+	state,
+}: {
+	readonly rows: readonly Row[];
+	readonly at: number | undefined;
+	readonly may: boolean;
+	readonly calls: RoundCalls;
+	readonly state: "read" | "reading" | "unread";
+}) {
+	const { t, locale } = useMessages(messages);
+	const shown = useRef(new Map<string, HTMLLIElement>());
+	const waits = rows.flatMap((row) => {
+		const what = waitOf(row.mark);
+		return what === undefined ? [] : [{ row, what }];
+	});
+	const go = (worker: string) => {
+		const row = shown.current.get(worker);
+		row?.scrollIntoView({ block: "nearest" });
+		row?.focus({ preventScroll: true });
+	};
+	return (
+		<>
+			{waits.length === 0 ? null : (
+				<section aria-label={t("ownerHeading")} className={styles.owner} data-worktrees-owner={waits.length}>
+					<h4>
+						<Bang />
+						{t("ownerHeading")}
+					</h4>
+					<ul>
+						{waits.map(({ row, what }) => (
+							<li key={row.worker}>
+								<button
+									aria-label={t("ownerGo", plain(row.name), t(what))}
+									className={styles.wait}
+									data-worktrees-owner-go={row.worker}
+									onClick={() => go(row.worker)}
+									type="button"
+								>
+									<span>
+										<b>
+											<bdi>{row.name}</bdi>
+										</b>
+										<span>{t(what)}</span>
+									</span>
+									<Drawing of="arrow" />
+								</button>
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+			{state === "unread" ? (
+				<p className={styles.fact} data-worktrees-marks="unread">
+					{t("markUnread")}
+				</p>
+			) : null}
+			<ul className={styles.board} data-worktrees-marks={state === "unread" ? undefined : state}>
+				{rows.map((row) => (
+					<WorkerRow
+						calls={calls}
+						key={row.worker}
+						may={may}
+						ref={(found: HTMLLIElement | null) => {
+							if (found === null) shown.current.delete(row.worker);
+							else shown.current.set(row.worker, found);
+						}}
+						row={row}
+					/>
+				))}
+			</ul>
+			{state === "read" && at !== undefined ? (
+				<p className={styles.note} data-worktrees-marks-at="">
+					{t("markAt", timeOf(at, locale))}
+				</p>
+			) : null}
+		</>
+	);
+}
+
+/** One worker: its sign, how its review stands and why, and its rounds. */
+function WorkerRow({
+	row,
+	may,
+	calls,
+	ref,
+}: {
+	readonly row: Row;
+	readonly may: boolean;
+	readonly calls: RoundCalls;
+	readonly ref: (found: HTMLLIElement | null) => void;
+}) {
+	const { t } = useMessages(messages);
+	const { name, mark, reading, runs } = row;
+	const state: Stands = mark?.state ?? (reading ? "reading" : "notKnown");
+	const missing = mark?.missing ?? [];
+	// What was no approval is no old one either.
+	const word = state === "outOfDate" && missing.length > 0 ? "markOldIncomplete" : STATES[state];
+	const why =
+		mark === undefined
+			? undefined
+			: state === "outOfDate"
+				? "markWhyOutOfDate"
+				: state === "notKnown"
+					? "markWhyNotKnown"
+					: undefined;
+	const newest = runs[0];
+	// The round right under it says so already.
+	const said = mark === undefined || (newest?.round === mark.round && newest.commit === mark.commit);
+	return (
+		<li className={styles.worker} data-worktrees-mark={state} ref={ref} tabIndex={-1}>
+			<ReviewSign state={state} />
+			<div className={styles.stands}>
+				<h4>
+					<bdi>{name}</bdi>
+				</h4>
+				<p className={styles.word} data-worktrees-mark-word="">
+					{t(word)}
+				</p>
+				{mark === undefined || mark.open === 0 ? null : <p>{t("markOpen", mark.open)}</p>}
+				{mark === undefined || mark.round === 0 || said ? null : (
+					<p>{t("markRound", mark.round, mark.commit.slice(0, 8))}</p>
+				)}
+				{mark === undefined || mark.asks === null ? null : <p>{t(ASKS[mark.asks])}</p>}
+				{state === "incomplete" ? <Missed missing={missing} /> : null}
+				{why === undefined ? null : <p>{t(why)}</p>}
+			</div>
+			{runs.length === 0 ? null : <Rounds calls={calls} label={t("roundsOf", plain(name))} may={may} runs={runs} />}
+		</li>
+	);
+}
+
+/** What the reviewer did not get, a line each, and who has to judge that. */
+function Missed({ missing }: { readonly missing: ReviewLine["missing"] }) {
+	const { t } = useMessages(messages);
+	return (
+		<div className={styles.missed} data-worktrees-missing={missing.join(" ")}>
+			{missing.map((each) => (
+				<p key={each}>{t(`missing_${each}`)}</p>
+			))}
+			<p>{t("missingJudge")}</p>
+		</div>
+	);
+}
+
+/** The reviews `runs`, newest first; those before the newest are folded. */
+export function Rounds({
+	runs,
+	may,
+	calls,
+	label,
+}: {
+	readonly runs: readonly ReviewLine[];
+	readonly may: boolean;
+	readonly calls: RoundCalls;
+	readonly label: string;
+}) {
+	const { t } = useMessages(messages);
+	const round = (run: ReviewLine): ReactNode => (
+		<Round
+			discard={(ctx) => calls.discard({ review: run.review }, ctx)}
+			key={run.review}
+			may={may}
+			report={(ctx) => calls.report({ review: run.review }, ctx)}
+			run={run}
+		/>
+	);
+	const [newest, ...older] = runs;
+	if (newest === undefined) return null;
+	return (
+		<div className={styles.rounds} data-worktrees-reviews-list={runs.length}>
+			<ol aria-label={label}>{round(newest)}</ol>
+			{older.length === 0 ? null : (
+				<details data-worktrees-older={older.length}>
+					<summary>
+						<Drawing of="chevron" />
+						{t("roundsOlder", older.length)}
+					</summary>
+					<ol>{older.map(round)}</ol>
+				</details>
+			)}
+		</div>
+	);
+}
+
+const RUNS = {
+	making: "runMaking",
+	reviewing: "runReviewing",
+	approved: "runApproved",
+	incomplete: "runIncomplete",
+	changes: "runChanges",
+	void: "runVoid",
+	failed: "runFailed",
+} as const;
+
+/** One review: how it ended on its commit; opened, its report and what can be done with it. */
+function Round({
+	run,
+	may,
+	report,
+	discard,
+}: {
+	readonly run: ReviewLine;
+	readonly may: boolean;
+	readonly report: (ctx: Context) => Promise<Review | null>;
+	readonly discard: (ctx: Context) => Promise<DiscardAnswer>;
+}) {
+	const { t, locale } = useMessages(messages);
+	const links = useLinks();
+	const action = useAction();
+	const panel = useId();
+	const [open, setOpen] = useState(false);
+	const [shown, setShown] = useState<Review>();
+	const [said, setSaid] = useState("");
+	const [asked, setAsked] = useState(false);
+	const { state, commit, round, model, why, detail, session, checkout, startedAt, endedAt, missing, rules } = run;
+	const title = state === "making" ? t("runMaking") : t(RUNS[state], commit.slice(0, 8));
+	const name = `${t("round", round)}. ${title}`;
+	const over = endedAt !== null;
+	const flip = async () => {
+		setSaid("");
+		if (open) return setOpen(false);
+		setOpen(true);
+		if (shown !== undefined) return;
+		const done = await action.run(report);
+		if (done.kind !== "done") return;
+		if (done.value === null) setSaid(t("reportGone"));
+		else setShown(done.value);
+	};
+	const remove = async (ctx: Context) => {
+		const answer = await discard(ctx);
+		setSaid(
+			answer.kind === "removed"
+				? ""
+				: t(answer.kind === "kept" ? "discardKept" : "discardUnclear", answer.detail).trim(),
+		);
+	};
+	const link =
+		session === "" ? null : (
+			<a
+				className={styles.pill}
+				data-worktrees-reviewer-session=""
+				href={links.href({ kind: "workspace", workspace: session as unknown as WorkspaceId })}
+			>
+				{t("openReviewer")}
+				<Drawing of="arrow" />
+			</a>
+		);
+	return (
+		<li className={styles.round} data-open={open ? "" : undefined} data-worktrees-review={state}>
+			<ReviewSign past state={ENDED[state]} />
+			<div className={styles.roundBody}>
+				<div className={styles.roundHead}>
+					<div>
+						<h5>
+							<span>{t("round", round)}</span> {title}
+						</h5>
+						<p className={styles.note}>
+							{[t("runBy", plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(" · ")}
+						</p>
+					</div>
+					{over ? (
+						<button
+							aria-busy={action.pending}
+							aria-controls={open ? panel : undefined}
+							aria-expanded={open}
+							aria-label={t("reportOf", t(open ? "reportHide" : "reportRead"), name)}
+							className={styles.pill}
+							data-worktrees-report=""
+							onClick={() => void flip()}
+							type="button"
+						>
+							{t(open ? "reportHide" : "reportRead")}
+							<Drawing of="chevron" />
+						</button>
+					) : (
+						link
+					)}
+				</div>
+				{why === "none" ? null : <p>{t(`why_${why}`)}</p>}
+				{why === "none" || plain(detail) === "" ? null : (
+					<p>
+						<bdi className={styles.verbatim}>{verbatim(detail, 1000)}</bdi>
+					</p>
+				)}
+				{missing.length === 0 ? null : <Missed missing={missing} />}
+				{rules.length === 0 ? null : (
+					<p className={styles.warn} data-worktrees-review-rules="">
+						{t("reportRules")} <bdi className={styles.verbatim}>{plain(rules.join(", "))}</bdi>
+					</p>
+				)}
+				{open ? (
+					<div className={styles.panel} id={panel}>
+						{action.pending && shown === undefined ? <p className={styles.note}>{t("loading")}</p> : null}
+						{shown === undefined ? null : <Report review={shown} />}
+						<div className={styles.acts}>
+							{link}
+							{may && (checkout === "there" || checkout === "notKnown") ? (
+								<button
+									aria-label={t("reportOf", t("discardAct"), name)}
+									className={styles.pill}
+									data-worktrees-discard=""
+									onClick={() => setAsked(true)}
+									type="button"
+								>
+									{t("discardAct")}
+								</button>
+							) : null}
+						</div>
+					</div>
+				) : null}
+				{said === "" ? null : (
+					<output className={styles.fact} data-worktrees-review-said="">
+						{said}
+					</output>
+				)}
+				<ErrorLine text={action.error} />
+			</div>
+			{asked ? (
+				<ConfirmSheet
+					act={t("discardAct")}
+					data={{ "data-worktrees-discard-sheet": "" }}
+					onClose={() => setAsked(false)}
+					onConfirm={remove}
+					text={t("discardText")}
+					title={t("discardTitle", name)}
+				/>
+			) : null}
+		</li>
+	);
+}
