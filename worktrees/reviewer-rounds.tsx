@@ -72,14 +72,14 @@ export function useFailed(run: ReviewLine | undefined, report: RoundCalls["repor
 	const [read, setRead] = useState<{ readonly of: string; readonly failed: Failed }>();
 	const of = run?.state === "approved" ? run.review : undefined;
 	const failed = of === undefined ? undefined : read?.of === of ? read.failed : "reading";
-	/** The review whose report is being read: nobody asks for it twice. */
+	/** The review whose report is being read, or was: nobody asks for it twice, but where it could not be read. */
 	const asking = useRef<string>(undefined);
 	const look = useEffectEvent(async () => {
 		if (of === undefined || typeof failed === "number" || asking.current === of) return;
 		asking.current = of;
 		const done = await action.overlap((ctx) => report({ review: of }, ctx));
-		if (asking.current === of) asking.current = undefined;
 		const found = done.kind === "done" ? done.value : null;
+		if (found === null && asking.current === of) asking.current = undefined;
 		// Whatever is asked for by now, this is of the review it was asked of.
 		setRead({ of, failed: found?.checks.filter(({ result }) => result === "failed").length ?? "unread" });
 	});

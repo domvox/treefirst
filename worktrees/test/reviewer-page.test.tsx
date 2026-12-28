@@ -291,7 +291,13 @@ describe("how a worker's review stands", () => {
 			["caveat", "caveat"],
 		);
 		assert.equal(rowOf("approved").querySelector("[data-sign=ticked]"), null);
-		assert.deepEqual([...reads].sort(), ["approved-1", "outOfDate-1"], "only of approvals, and once");
+		assert.deepEqual([...new Set(reads)].sort(), ["approved-1", "outOfDate-1"], "only of approvals");
+		// The page's test build mounts everything twice. Coming back to the page asks for nothing that is known.
+		const before = reads.length;
+		assert.ok(before <= 4, `${reads}`);
+		for (let at = 0; at < 3; at++) window.dispatchEvent(new Event("focus"));
+		await p.loaded();
+		assert.equal(reads.length, before);
 		// It is asked for again as its report is opened, and says the same there.
 		await p.loaded();
 		assert.match((await read(p, "approved")).textContent!, /2 commands failed, it says.*approved all the same/);
