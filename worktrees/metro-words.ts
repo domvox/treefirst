@@ -37,6 +37,7 @@ export const MARK_WORDS = {
 const SAYS = {
 	asked: "metroSayAsked",
 	reviewer: "metroSayReviewer",
+	incomplete: "metroSayIncomplete",
 	merge: "metroSayMerge",
 	unchecked: "metroSayUnchecked",
 	skipped: "metroSaySkipped",
@@ -137,6 +138,8 @@ export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): W
 			};
 		case "reviewer":
 			return { words: t(REVIEWER[wait.why]) };
+		case "incomplete":
+			return { words: t("metroWaitIncomplete") };
 		case "merge": {
 			const partly = partlyOf(line);
 			if (partly === undefined) return { words: t("metroWaitMerge", wait.number, into) };

@@ -130,9 +130,12 @@ export async function gitOf(
 			? notKnown("noBase")
 			: ((await countOf(env, repository, ["rev-list", "--count", look.commit, `^${base}`], context)) ??
 				notKnown("gitSilent"));
+	const parted =
+		base === undefined ? undefined : await git(env, repository, ["merge-base", base, look.commit], context);
+	const from = parted !== undefined && succeeded(parted) ? parted.stdout.trim() : "";
 	const now = await originBranch(env, repository, context);
 	if (now?.commit !== base || (now?.name ?? "") !== main) return "changed";
-	return { kind: "read", at, ...look, base, main, count, origin };
+	return { kind: "read", at, ...look, base, main, from, count, origin };
 }
 
 /**

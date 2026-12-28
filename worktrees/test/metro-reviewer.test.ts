@@ -16,7 +16,8 @@ import { type PagePerson, person } from "@earendil-works/pi-roam/v1/testing";
 import type { MetroRead } from "../metro-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
 import { type Metro, openMetro } from "./metro-world.ts";
-import { type R, reviewing } from "./reviewing.ts";
+import { commit } from "./repositories.ts";
+import { approves, finds, type R, reviewing } from "./reviewing.ts";
 import type { Placed } from "./world.ts";
 
 let r: R;
@@ -110,6 +111,84 @@ describe("the Reviewer's question", () => {
 		const map = await mine.until((each) => kindsIn(each, worker.session)?.includes("reviewer") === true, "found");
 		const [wait] = lineIn(map, worker.session)!.waits;
 		assert.deepEqual([wait?.kind === "reviewer" && wait.why, map.unplaced], ["stalled", 0]);
+	});
+});
+
+describe("a question that stands no more", () => {
+	/** A worker that changed nothing after the problems, so that the owner is asked, and the map that says so. */
+	const unchanged = async (name: string, key: string) => {
+		const { h, place } = await r.orchestrator(name);
+		const worker = await r.worked(h, key);
+		r.reviewers.set(key, finds(1));
+		r.workers.set(key, () => "I disagree.");
+		assert.equal((await r.ask(h, key)).kind, "changes");
+		await r.done(h, key);
+		const answer = await r.ask(h, key);
+		assert.deepEqual(answer.kind === "owner" && [answer.reason, answer.asked], ["sameCommit", true]);
+		const mine = await open(place);
+		const waits = (map: MetroRead) => kindsIn(map, worker.session)?.includes("reviewer") === true;
+		await mine.until(waits, "the wait");
+		const inInbox = async () => (await r.inbox()).filter(({ workspace }) => (workspace as string) === h.session);
+		return { h, place, worker, mine, waits, inInbox, request: (await inInbox())[0]!.request };
+	};
+
+	it("is no wait once the work is approved after it, by itself; answered late it changes nothing more", async () => {
+		const { h, worker, mine, waits, inInbox, request } = await unchanged("Overtaken", "overtaken");
+		await commit(worker.path, "asked-in-the-chat");
+		r.reviewers.set("overtaken", approves);
+		assert.equal((await r.ask(h, "overtaken")).kind, "approved");
+		// While Pi has it in the Inbox it counts there, and nowhere else.
+		const map = await mine.until((each) => !waits(each), "no decision is needed");
+		assert.notEqual(lineIn(map, worker.session)!.says, "reviewer");
+		const left = (await inInbox()).length;
+		await mine.until((each) => each.unplaced === left, "as many as the Inbox has");
+		if (left > 0) await r.reply(request, null);
+		await mine.until((each) => each.unplaced === 0 && !waits(each), "answered late");
+	});
+
+	it("is no wait once the reviewer is turned off, nor for the next turning on", async () => {
+		const { h, mine, waits, inInbox } = await unchanged("Turned off", "turnedoff");
+		await r.setReviewer(h, null);
+		await mine.until((map) => !waits(map), "off");
+		await r.setReviewer(h);
+		const left = (await inInbox()).length;
+		const map = await mine.until((each) => each.unplaced === left, "on anew");
+		assert.equal(waits(map), false);
+	});
+});
+
+describe("a review the reviewer could not finish", () => {
+	it("waits at the line of its very commit for a person to judge, and for nobody without the rights", async () => {
+		const { h, place } = await r.orchestrator("Gap on the map");
+		const worker = await r.worked(h, "gapmap");
+		await r.setReviewer(h, null);
+		await r.o.message(h, "gapmap", "unseen");
+		await r.done(h, "gapmap");
+		await r.setReviewer(h);
+		const bo = await person(r.w.t, { name: "Bo", in: [place.workspace], role: "participant" }, context);
+		const [mine, his] = [await open(place), await open(place, bo)];
+		await mine.settled();
+		assert.equal((await r.ask(h, "gapmap")).kind, "incomplete");
+		const map = await mine.until(
+			(each) => kindsIn(each, worker.session)?.includes("incomplete") === true,
+			"the wait",
+		);
+		assert.deepEqual([lineIn(map, worker.session)!.says, lineIn(map, worker.session)!.turn], ["incomplete", "you"]);
+		assert.deepEqual(kindsIn(await his.settled(), worker.session), []);
+		// Whoever has them is told, but not of an orchestrator they can't see.
+		const di = await person(r.w.t, { name: "Di", in: [place.workspace], role: "editor" }, context);
+		const hers = await open(place, di);
+		await hers.until((each) => kindsIn(each, worker.session)?.includes("incomplete") === true, "hers, too");
+		await r.w.as(async (ctx) => {
+			const held = withTicks(await ctx.get(Workspace, { workspace: h.workspace }), "share")!;
+			await held.setPrivate({ private: true }, ctx);
+		});
+		await hers.until((each) => kindsIn(each, worker.session)?.length === 0, "hidden");
+		await commit(worker.path, "goes-on");
+		// What was read this moment is not read again.
+		await new Promise((next) => setTimeout(next, 5500));
+		await mine.look(true);
+		await mine.until((each) => kindsIn(each, worker.session)?.length === 0, "another commit");
 	});
 });
 

@@ -20,6 +20,7 @@ export const gitOf = (at: string, more: Reads = {}): GitRead => ({
 	at: AT,
 	base: "ba5e".padEnd(40, "0"),
 	main: "main",
+	from: "f40a".padEnd(40, "0"),
 	count: 0,
 	origin: ORIGIN,
 	...more,

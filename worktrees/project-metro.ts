@@ -20,6 +20,7 @@ import {
 	type PiRoamPrincipal,
 	Question,
 	RequestInbox,
+	reportError,
 	SelectionList,
 	type SessionId,
 	sessionOf,
@@ -37,9 +38,10 @@ import type { WorktreeId } from "./contract.ts";
 import { DraftStore } from "./drafts.ts";
 import { mayUse } from "./machine.ts";
 import { messages } from "./messages.ts";
-import { type MetroMap, MOST_LINES, ProjectMetro, REVIEWER_ASKS } from "./metro-contract.ts";
-import { type Ask, READING } from "./metro-lines.ts";
+import { type MetroMap, MOST_LINES, ProjectMetro } from "./metro-contract.ts";
+import { type Ask, type Left, READING } from "./metro-lines.ts";
 import { type Known, MetroReads, type Mode, serveMetroReads, type ToldJobs } from "./metro-reads.ts";
+import { asksNow, leftOf, ReviewsChanged, serveReviewsChanged } from "./metro-reviews.ts";
 import {
 	type Doing,
 	doingOf,
@@ -73,9 +75,6 @@ const GRACE_MS = 300;
 /** The Inbox's page, and how many of them are read. */
 const PAGE = 100;
 const PAGES = 20;
-/** When a question is looked for again that may be the Reviewer's. */
-const LATE_MS = [200, 1000, 5000];
-
 /**
  * An open request the person may answer. `of`: the session at whose line it shows, as `ask`; without them it shows at
  * none. `through`: the sessions it belongs to, and `workspace` where it is placed: it is told of while one of them is there.
@@ -92,6 +91,7 @@ type Open = {
 export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJobs): void {
 	serveSelections(host, [Sessions]);
 	serveMetroReads(host, jobs);
+	serveReviewsChanged(host);
 	host.serve(
 		ProjectMetro,
 		({ project }, principal, _admitted, self) => {
@@ -125,8 +125,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 			const agents = new Map<SessionId, Doing>();
 			let open: readonly Open[] | undefined;
 			let areAsksOld = true;
-			/** How often a question was looked for among the Reviewer's without being there. */
-			const tries = new Map<string, number>();
+			/** Whose reviews are followed. */
+			const followed = new Set<SessionId>();
 			let mode: Mode = "new";
 
 			/** Whether the person has both rights at `session`; what can't be told is a no. */
@@ -141,11 +141,38 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					return false;
 				}
 			};
+			/** Looks at the reviews `orchestrator` asked for again whenever one changes, for this object's life. */
+			const follow = (orchestrator: SessionId): void => {
+				const ctx = live;
+				if (ctx === undefined || followed.has(orchestrator)) return;
+				followed.add(orchestrator);
+				const watching = async () => {
+					const changed = await ctx.get(ReviewsChanged, { orchestrator });
+					const said = await changed.said.watch(ctx);
+					const look = async () => {
+						areAsksOld = true;
+						for (const [session, its] of found) if (its.orchestrator === orchestrator) stale.add(session);
+						again();
+					};
+					said.start(look);
+					// What changed before it was followed.
+					await look();
+					await untilAborted(ctx);
+				};
+				void watching().catch((error: unknown) => {
+					followed.delete(orchestrator);
+					if (ctx.abortSignal?.aborted !== true)
+						reportError("worktrees: Metro can't follow the reviews", error, ctx);
+				});
+			};
 			const findOf = async (session: SessionId, ctx: Ctx): Promise<Found> => {
 				const made = (await store.rows({ session }, ctx)).filter(({ ready }) => ready);
 				const worker = await workers.workerOf({ session }, ctx);
 				const unstarted = worker?.started === false;
-				return { made, worker: worker !== null, unstarted, workerAt: worker?.createdAt ?? 0 };
+				const orchestrator = worker?.orchestrator ?? null;
+				if (orchestrator !== null) follow(orchestrator);
+				const left = worker === null ? null : await leftOf(reviews, worker, ctx);
+				return { made, worker: worker !== null, unstarted, workerAt: worker?.createdAt ?? 0, orchestrator, left };
 			};
 			/** Asks `session` where it works; the map is told once it has said, or has not in time. */
 			const locate = (session: SessionId): void => {
@@ -184,11 +211,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				for (let page = 0; page < PAGES; page++) {
 					const { rows, next } = await inbox.actionablePage({ limit: PAGE, ...(after && { after }) }, ctx);
 					for (const row of rows) if (row.canAnswer) all.unshift(await openOf(row, ctx));
-					if (next === undefined) {
-						for (const request of tries.keys())
-							if (!all.some((each) => each.request === request)) tries.delete(request);
-						return all;
-					}
+					if (next === undefined) return all;
 					after = next;
 				}
 				return undefined;
@@ -216,26 +239,13 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				ctx: Ctx,
 			): Promise<Pick<Open, "of" | "ask" | "through"> | undefined> => {
 				const its = await workers.rows({ orchestrator }, ctx);
-				for (const { worker, session } of its) {
-					const ruling = (await reviews.rulings({ worker }, ctx)).find((each) => each.request === request);
-					const reviewer = REVIEWER_ASKS.find((each) => each === ruling?.reason);
-					if (reviewer === undefined) continue;
-					const of = session as SessionId;
-					return { of, ask: { request, reviewer }, through: [of, orchestrator] };
-				}
-				// It is written down which one is its question right after it is asked.
-				const tried = tries.get(request) ?? 0;
-				if (its.length > 0 && tried < LATE_MS.length && live !== undefined) {
-					tries.set(request, tried + 1);
-					void sleep(LATE_MS[tried]!, live).then(
-						() => {
-							areAsksOld = true;
-							again();
-						},
-						() => {},
-					);
-				}
-				return undefined;
+				const { host } = runtime.value;
+				const asks = await host.root((root) => asksNow(reviews, request, its, root), ctx);
+				if (its.length > 0) follow(orchestrator);
+				// None of the Reviewer's: it may be written down as one yet, and then its reviews changed. `null`: one that needs
+				// no answer any more, though Pi still has it open. Neither is a wait at a line.
+				if (asks === undefined || asks === null) return undefined;
+				return { of: asks.of, ask: { request, reviewer: asks.why }, through: [asks.of, orchestrator] };
 			};
 
 			/** Looks up what is not known any more, and tells the map; then wishes for what is to be read. */
@@ -274,6 +284,10 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 					// Tried again with the next telling.
 					areAsksOld ||= open === undefined;
 				}
+				const leftAt = (session: SessionId): Left | null => {
+					const { orchestrator = null, left = null } = found.get(session) ?? {};
+					return orchestrator !== null && there.has(orchestrator) ? left : null;
+				};
 				const asksOf = (session: SessionId): readonly Ask[] =>
 					(open ?? []).flatMap(({ of, ask }) => (of === session && ask !== undefined ? [ask] : []));
 				const all = rows.flatMap((row, i) => {
@@ -329,6 +343,8 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 						toldLine({
 							...its,
 							own,
+							// Of an orchestrator the person can't see they are told nothing.
+							left: leftAt(its.session),
 							draft: title,
 							may: mayRead,
 							known: own.row === null ? undefined : known.get(own.row.worktree),
@@ -360,6 +376,7 @@ export function serveProjectMetro(host: FacetHost<PiRoamPrincipal>, jobs: ToldJo
 				const stop = jobs.follow(() => undefined, ends);
 				await untilAborted(ctx).finally(() => {
 					live = undefined;
+					followed.clear();
 					stop();
 				});
 			});

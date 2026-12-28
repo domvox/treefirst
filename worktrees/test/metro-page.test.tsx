@@ -217,7 +217,7 @@ for (const [width, viewport] of WIDTHS)
 				says: "reviewer",
 				turn: "you",
 			});
-			const { page } = await metro(mapOf([worker]), { viewport, language: "pl" });
+			const { page, tell } = await metro(mapOf([worker]), { viewport, language: "pl" });
 			await drawn(1);
 			const wait = the("[data-metro-wait=reviewer]");
 			assert.equal(
@@ -232,6 +232,15 @@ for (const [width, viewport] of WIDTHS)
 			);
 			await page.user.click(wait);
 			await waitFor(() => assert.match(text("[data-metro-details=s1]"), /dwie rundy z rzędu bez postępu/));
+			assert.deepEqual(overflows(), []);
+			tell(mapOf([{ ...worker, waits: [{ kind: "incomplete", at: "review" }], says: "incomplete" }]));
+			await waitFor(() =>
+				assert.match(
+					text("[data-metro-wait=incomplete]"),
+					/Recenzent nie ocenił wszystkiego\. Resztę oceniasz Ty: zajrzyj do panelu Worktree\.$/,
+				),
+			);
+			assert.match(lineOf("s1").textContent!, /Recenzent nie ocenił wszystkiego/);
 			assert.deepEqual(overflows(), []);
 		});
 

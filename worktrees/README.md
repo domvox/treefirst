@@ -362,11 +362,10 @@ its own. Each session right in the project that has a worktree of its own is a l
 pull request, checks, review and merge. An orchestrator's workers are there from their start.
 
 - **What waits for you** stands above the map: a question or request of an agent, the [Reviewer](#reviewer)'s question
-  whether it goes on with a worker, an approved pull request whose checks passed, a draft to send, commits to push, an
-  agent that stopped with an error, a worktree to repair. A question or request without a line, as an orchestrator's own,
-  is counted there and is in your Inbox. "Nothing waits" is said only when none is open and that is known of every line.
-  Of the Reviewer it knows only the question in your Inbox. Reviews that are used up, a model that can't be used, or a
-  review that did not get everything wait for you, too: those stand in the orchestrator's Worktree pane alone.
+  whether it goes on with a worker, a review of its that is incomplete, an approved pull request whose checks passed, a
+  draft to send, commits to push, an agent that stopped with an error, a worktree to repair. A question or request without
+  a line, as an orchestrator's own, is counted there and is in your Inbox. "Nothing waits" is said only when none is open
+  and that is known of every line.
 - **It only shows.** Metro sends, merges, fetches and changes nothing. A line leads to its session, a pull request to the
   forge.
 - **It says what it knows.** "Not yet", "not known", "out of date" and "failed" each have a sign of their own. An approval
@@ -389,8 +388,12 @@ What to know:
 - A request placed at the project by an agent whose session you can't see is in your Inbox alone: Metro says nothing of it.
 - At most 16 lines are shown, those that ask first. The rest is counted, and counts as not known.
 - What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
-- Verdicts of this plugin's own [Reviewer](#reviewer) are in the Worktree pane, with Metro's signs, not on the map: its
-  review station is the forge's.
+- Of this plugin's own [Reviewer](#reviewer) the map has only what waits for you: its question, while a decision is still
+  needed, and an incomplete review of the commit that is there, until that is approved on the forge or merged. That all its
+  reviews are used up, or that its model can't be used, waits in the orchestrator's Worktree pane alone: "Nothing waits"
+  on the map says nothing of these two. Its verdicts are in that pane, too: the map's review station is the forge's.
+- A question of the Reviewer that needs no decision any more counts, while Pi still has it in your Inbox, as one without a
+  line.
 - While it reads, "Go on later" may ask you to try again.
 
 ## Same files in two worktrees
