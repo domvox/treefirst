@@ -86,7 +86,7 @@ export const panePolish: Omit<Words, keyof typeof metroEn | keyof typeof reviewe
 	agentsOnly: "Z pracownikami sesji pracują tylko jej własni agenci.",
 	personOnlyRole: "Tylko człowiek robi z sesji orkiestratora projektu.",
 	roleHeading: "Orkiestrator",
-	roleLabel: "Ta sesja może uruchamiać pracowników",
+	roleLabel: "Może uruchamiać pracowników",
 	roleLine:
 		"Jej agent sam uruchamia wtedy do 8 kolejnych sesji w tym projekcie, w Twoim imieniu, każdą w nowej kopii i na nowej gałęzi. Każdy pracownik kosztuje tyle, co jego model: 8 naraz to nie limit wydatków. Kto może pisać do tej sesji, może przez nią uruchamiać pracowników i czytać ich odpowiedzi. Po wyłączeniu uruchomieni pracują dalej. Scalanie, wysyłanie i usuwanie zostaje przy ludziach.",
 	roleBy: (name) => `Kto włączył: ${name}. Pracownicy powstają w tym imieniu i na ten koszt.`,

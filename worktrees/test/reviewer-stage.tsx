@@ -3,6 +3,9 @@
 
 import { allow, constant, invalid } from "@earendil-works/pi-roam/v1";
 import type { ComponentPageOptions } from "@earendil-works/pi-roam/v1/testing/component";
+import { SessionWorktree } from "../contract.ts";
+import { SessionLifecycle } from "../lifecycle-contract.ts";
+import { SessionOverlap } from "../overlap-contract.ts";
 import {
 	type DiscardAnswer,
 	type Review,
@@ -14,7 +17,8 @@ import {
 } from "../reviewer-contract.ts";
 import { ReviewerPart } from "../reviewer-part.tsx";
 import { type Role, SessionWorkers, type Worker } from "../workers-contract.ts";
-import { pageWith } from "./page-world.tsx";
+import { SessionWorktreePane } from "../worktree-pane.tsx";
+import { pageWith, sessionIn } from "./page-world.tsx";
 import { ROLE, SESSION } from "./reviewer-fixtures.ts";
 
 export type Says = {
@@ -32,6 +36,8 @@ export type Says = {
 	readonly answer?: SettingAnswer;
 	readonly discard?: DiscardAnswer;
 	readonly workerModel?: Setting["model"];
+	/** The whole Worktree pane of an orchestrator, not the part alone. */
+	readonly pane?: boolean;
 };
 
 /** A review as lists have it: without its report. */
@@ -48,8 +54,26 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 	const some = <T,>(row: T | undefined): T[] => (row === undefined ? [] : [row]);
 	const list = <T,>(rows: readonly T[]) => ({ rows: [...rows], moreAfter: false });
 	const standIns: Parameters<typeof pageWith>[0] = {
-		names: [SessionReviews, SessionWorkers],
+		// What comes after the work has tests of its own: nothing answers it, so it stays out.
+		names: [
+			SessionReviews,
+			SessionWorkers,
+			...(says.pane === true ? [SessionWorktree, SessionLifecycle, SessionOverlap] : []),
+		],
 		serve: (host) => {
+			if (says.pane === true)
+				host.serve(
+					SessionWorktree,
+					() => ({
+						worktrees: constant(list([])),
+						create: async () => ({ kind: "refused", reason: "badRef", detail: "" }),
+						attach: async () => ({ kind: "refused", reason: "badRef", detail: "" }),
+						own: async () => null,
+						amiss: async () => "",
+						where: async () => ({ kind: "notRepository" }),
+					}),
+					{ admit: () => constant(allow({})) },
+				);
 			host.serve(
 				SessionReviews,
 				() => ({
@@ -102,6 +126,11 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 	const polish = options.language === "pl" ? { expectErrors: "Pi has no Polish of its own" } : {};
 	const p = await pageWith(standIns, { builtIns, ...polish, ...options });
 	project = p.team;
+	if (says.pane === true) {
+		const session = await sessionIn(p, "Koordynator sklepu");
+		p.render(<SessionWorktreePane session={session} />);
+		return { p, calls };
+	}
 	p.render(<ReviewerPart again={0} may={says.may ?? true} session={SESSION} />);
 	return { p, calls };
 }

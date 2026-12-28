@@ -745,35 +745,33 @@ describe("the reviewer's part", () => {
 		assert.deepEqual(document.getAnimations(), []);
 	});
 
-	it("is all in Polish for whom that is the language", async () => {
-		for (const [language, words] of [
-			[
-				"pl",
-				[
-					/Recenzent/,
-					/Włączony: wykorzystano 14 z 20 recenzji · astra/,
-					/Czeka na człowieka/,
-					/Zgoda recenzenta/,
-					/Do poprawy/,
-					/Bez zgody, resztę ocenia człowiek/,
-					/Zgoda nieaktualna/,
-					/o ile wiadomo/,
-					/To są słowa recenzenta\. Nikt ich tu nie sprawdził\./,
-					/Skutek/,
-					/Dowód/,
-					/Czego nie sprawdził/,
-				],
-			],
-		] as const) {
-			const says = sayOf(STATES);
-			const { p } = await open({ ...says, setting: { ...SETTING, runs: 20 }, reports: says.asked }, { language });
-			await ready();
-			await read(p, "changes");
-			for (const word of words) assert.match(text("[data-worktrees-reviewer-part]"), word);
-			assert.deepEqual(
-				p.errors.filter((each) => JSON.stringify(each).includes("domko.worktrees")),
-				[],
-			);
-		}
+	it("is all in Polish for whom that is the language, and so is the whole pane around it", async () => {
+		const says = { ...sayOf(STATES), setting: { ...SETTING, runs: 20 } };
+		const { p } = await open({ ...says, reports: says.asked, pane: true }, { language: "pl" });
+		await ready();
+		await read(p, "changes");
+		await p.loaded();
+		for (const word of [
+			/Recenzent/,
+			/Włączony: wykorzystano 14 z 20 recenzji · astra/,
+			/Czeka na człowieka/,
+			/Zgoda recenzenta/,
+			/Do poprawy/,
+			/Bez zgody, resztę ocenia człowiek/,
+			/Zgoda nieaktualna/,
+			/o ile wiadomo/,
+			/To są słowa recenzenta\. Nikt ich tu nie sprawdził\./,
+			/Skutek/,
+			/Dowód/,
+			/Czego nie sprawdził/,
+			/Pracownicy.*Nowa kopia robocza.*Istniejąca gałąź.*Orkiestrator/,
+		])
+			assert.match(text("[data-worktrees-pane]"), word);
+		// What has no Polish is told as an error of the page: of this plugin's own words none is.
+		assert.deepEqual(
+			p.errors.filter((each) => `${JSON.stringify(each)}`.includes("domko.worktrees")),
+			[],
+		);
+		assert.doesNotMatch(text("[data-worktrees-pane]"), /\b(the|worker|review|reviewer|worktree|branch|commit it)\b/i);
 	});
 });
