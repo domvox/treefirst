@@ -1,7 +1,7 @@
 // The reviewer's part on the page of the panel tests (`page-world.tsx`), its server answered by a stand-in that says what
 // the case says and keeps what it was asked.
 
-import { allow, constant, invalid } from "@earendil-works/pi-roam/v1";
+import { allow, constant, invalid, type Writable } from "@earendil-works/pi-roam/v1";
 import type { ComponentPageOptions } from "@earendil-works/pi-roam/v1/testing/component";
 import { SessionWorktree } from "../contract.ts";
 import { SessionLifecycle } from "../lifecycle-contract.ts";
@@ -54,6 +54,16 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 	const calls: unknown[] = [];
 	/** The reviews whose report the page asked for: none before a person opened it. */
 	const reads: string[] = [];
+	/** How each worker's review stands now, and how many questions need an answer: live, as the server has it. */
+	let marks = says.marks === "fails" ? undefined : says.marks;
+	let count = marks?.filter(({ asks }) => asks !== null).length ?? 0;
+	const told = new Set<Writable<number>>();
+	/** A question was answered somewhere else: from now on the marks are `next`. */
+	const answered = (next: readonly ReviewMark[]) => {
+		marks = next;
+		count = next.filter(({ asks }) => asks !== null).length;
+		for (const each of told) each.set(count);
+	};
 	/** The page's own project, which its person may see: a role's models are asked for there. */
 	let project = ROLE.project;
 	const some = <T,>(row: T | undefined): T[] => (row === undefined ? [] : [row]);
@@ -81,43 +91,49 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 				);
 			host.serve(
 				SessionReviews,
-				() => ({
-					setting: constant(list(some(says.setting))),
-					questions: constant(0),
-					asked: constant(list((says.asked ?? []).map(lineOf))),
-					about: constant(list((says.about ?? []).map(lineOf))),
-					does: constant(list((says.does ?? []).map(lineOf))),
-					setReviewer: async ({ on }) => {
-						if (says.sparse === true)
-							throw invalid("args", "worktrees: sparse", { message: messages.message("sparseReviewer") });
-						calls.push(on);
-						return says.answer ?? { kind: "off" };
-					},
-					ask: async () => ({ kind: "refused", why: "" }),
-					submit: async () => ({ kind: "refused", why: "" }),
-					held: async () => null,
-					workerModel: async () => says.workerModel ?? null,
-					report: async ({ review }) => {
-						reads.push(review);
-						if (says.report !== undefined) return says.report;
-						// What is given whole has its report.
-						const all = [
-							...(says.reports ?? []),
-							...(says.asked ?? []),
-							...(says.about ?? []),
-							...(says.does ?? []),
-						];
-						return (all.find((each) => each.review === review && "checks" in each) as Review | undefined) ?? null;
-					},
-					marks: async () => {
-						if (says.marks === "fails") throw invalid("args", "no");
-						return [...(says.marks ?? [])];
-					},
-					discard: async ({ review }) => {
-						calls.push(review);
-						return says.discard ?? { kind: "removed" };
-					},
-				}),
+				(_params, _principal, _admitted, self) => {
+					const asked = self.writable(count);
+					told.add(asked);
+					return {
+						setting: constant(list(some(says.setting))),
+						questions: asked,
+						asked: constant(list((says.asked ?? []).map(lineOf))),
+						about: constant(list((says.about ?? []).map(lineOf))),
+						does: constant(list((says.does ?? []).map(lineOf))),
+						setReviewer: async ({ on }) => {
+							if (says.sparse === true)
+								throw invalid("args", "worktrees: sparse", { message: messages.message("sparseReviewer") });
+							calls.push(on);
+							return says.answer ?? { kind: "off" };
+						},
+						ask: async () => ({ kind: "refused", why: "" }),
+						submit: async () => ({ kind: "refused", why: "" }),
+						held: async () => null,
+						workerModel: async () => says.workerModel ?? null,
+						report: async ({ review }) => {
+							reads.push(review);
+							if (says.report !== undefined) return says.report;
+							// What is given whole has its report.
+							const all = [
+								...(says.reports ?? []),
+								...(says.asked ?? []),
+								...(says.about ?? []),
+								...(says.does ?? []),
+							];
+							return (
+								(all.find((each) => each.review === review && "checks" in each) as Review | undefined) ?? null
+							);
+						},
+						marks: async () => {
+							if (says.marks === "fails") throw invalid("args", "no");
+							return [...(marks ?? [])];
+						},
+						discard: async ({ review }) => {
+							calls.push(review);
+							return says.discard ?? { kind: "removed" };
+						},
+					};
+				},
 				{ admit: () => constant(allow({})) },
 			);
 			const never = async () => ({ kind: "refused" as const, why: "" });
@@ -147,8 +163,8 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 	if (says.pane === true) {
 		const session = await sessionIn(p, "Koordynator sklepu");
 		p.render(<SessionWorktreePane session={session} />);
-		return { p, calls, reads };
+		return { p, calls, reads, answered };
 	}
 	p.render(<ReviewerPart again={0} may={says.may ?? true} session={SESSION} />);
-	return { p, calls, reads };
+	return { p, calls, reads, answered };
 }

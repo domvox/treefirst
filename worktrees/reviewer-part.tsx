@@ -34,7 +34,7 @@ import {
 import { type RoundCalls, Rounds, type Row, type Top, Workers } from "./reviewer-rounds.tsx";
 import { SessionWorkers } from "./workers-contract.ts";
 
-const READ = ["setting", "asked", "about", "does"] as const;
+const READ = ["setting", "asked", "about", "does", "questions"] as const;
 const READ_ROLE = ["role"] as const;
 const READ_WORKERS = ["workers"] as const;
 
@@ -55,9 +55,19 @@ export function ReviewerPart({
 }) {
 	const hold = useHeld(SessionReviews, { session }, READ);
 	if (hold.kind !== "ready") return null;
-	const { setting, asked, about, does } = hold.held.data;
+	const { setting, asked, about, does, questions } = hold.held.data;
 	const rows = { setting: setting.rows, asked: asked.rows, about: about.rows, does: does.rows };
-	return <Reviewing again={again} calls={hold.held.plain} may={may} rows={rows} session={session} top={top} />;
+	return (
+		<Reviewing
+			again={again}
+			calls={hold.held.plain}
+			may={may}
+			questions={questions}
+			rows={rows}
+			session={session}
+			top={top}
+		/>
+	);
 }
 
 /** What the reviews' server is asked. */
@@ -76,6 +86,7 @@ function Reviewing({
 	may,
 	again,
 	rows: { setting, asked, about, does },
+	questions,
 	calls,
 	top,
 }: {
@@ -88,6 +99,8 @@ function Reviewing({
 		readonly about: readonly ReviewLine[];
 		readonly does: readonly ReviewLine[];
 	};
+	/** How many questions about its workers need an answer now. */
+	readonly questions: number;
 	readonly calls: Calls;
 	readonly top: Top;
 }) {
@@ -125,8 +138,8 @@ function Reviewing({
 					runs={runs}
 					session={session}
 					top={top}
-					// Anything a review did, or the agents here, may have changed how it stands.
-					turn={`${again} ${asked.map(({ review, state, sent }) => `${review}${state}${sent}`).join()}`}
+					// Anything a review did, the agents here, or a person who answered elsewhere may have changed how it stands.
+					turn={`${again} ${questions} ${asked.map(({ review, state, sent }) => `${review}${state}${sent}`).join()}`}
 				/>
 			) : null}
 			<Own calls={calls} label={t("roundsAbout")} may={may} runs={newestFirst(about)} />
