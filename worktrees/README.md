@@ -297,7 +297,8 @@ itself. A worker nobody asked about shows "Not reviewed".
 1. The worker has to be idle, with everything committed. The reviewer gets its task, the orchestrator's later messages, the
    earlier problems and the project's rules as they were before the change; never what the worker answered.
 2. It approves, or names problems, each with a file, a line and how it was shown. Only defects, broken rules and missing
-   proof block; advice doesn't.
+   proof block; advice doesn't. It can't approve with a check it calls failed, unless it says why that does not concern
+   this commit. Its report shows both: judge the reason yourself.
 3. The worker gets the problems word for word, as reports and not as orders. The next `ask` reviews its new commit.
 
 **What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
@@ -314,6 +315,10 @@ verdict keeps a person from sending. It is not the forge's review, which the pul
 **It does not know** what a person writes straight to a worker, and nothing here says so: an approval stays then until the
 worker changes something. Have the orchestrator pass on what the review should count.
 
+**No reviews with a sparse checkout.** Where the main checkout leaves files out, a commit can't be laid out whole: turning the
+reviewer on is refused, and so is each `ask`, before a review is counted. Files whose line ends don't match
+`.gitattributes` look changed to git from the start: such a review ends as "not held", and does count.
+
 **When it stops and asks you.** After two rounds in a row without fewer open problems, five rounds, two reviews without a
 verdict, or when the worker ended without changing anything, the person who turned it on gets a question in Pi's Inbox. A
 yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
@@ -328,6 +333,8 @@ The model has to be another than the worker's; the pane shows it beside the one 
 while it is off only that there was one, and only for a worker something is stored of already. While a review is under way,
 also all it was given, the project's rules among it. They go when the orchestrator's session is removed for good. The code, the task and the messages go to the **second model's provider**.
 
+**Who may read a report:** everyone let in on the orchestrator's, the worker's or the reviewer's session.
+
 **The commit gives the reviewer no instructions through Pi.** Its session stands above the checkout, so no `AGENTS.md`, skill,
 prompt template or `.pi/mcp.json` of the commit is loaded, and no review starts while such a file lies in
 `<repository>.worktrees`. A commit that changes such files says so beside its verdict.
@@ -337,7 +344,8 @@ end whether the checkout is still the commit; with a committed file changed the 
 one command, or anything written elsewhere, is not noticed.
 
 A session once made as a reviewer stays one: when its review is over it can only read, also after its orchestrator was
-removed. **Remove checkout** under a finished review takes its folder away, never forced: git refuses with new or changed
+removed. A duplicate a person makes of it is an ordinary session, and so is the reviewer's own while this plugin is off or
+back at 0.4.0. **Remove checkout** under a finished review takes its folder away, never forced: git refuses with new or changed
 files. The files git ignores go with it.
 
 Turning the reviewer or the orchestrator off ends its reviews at once, and a verdict handed in later is not taken.
