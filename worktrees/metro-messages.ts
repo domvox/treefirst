@@ -45,7 +45,7 @@ export const metroEn = {
 		"The reviewer needs your decision: two rounds in a row left no fewer problems. Answer in your Inbox.",
 	metroWaitRounds: "The reviewer needs your decision: many rounds, and still not done. Answer in your Inbox.",
 	metroWaitSameCommit:
-		"The reviewer needs your decision: the worker ended without a new commit. Answer in your Inbox.",
+		"The reviewer needs your decision: the worker ended with the same files as were reviewed. Answer in your Inbox.",
 	metroWaitNoVerdict: "The reviewer needs your decision: reviews ended without a verdict. Answer in your Inbox.",
 	metroQuoteOpens: "“",
 	metroQuoteEnds: "”",
@@ -243,7 +243,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 		"Der Reviewer braucht deine Entscheidung: zwei Runden hintereinander ohne Fortschritt. Antworte im Eingang.",
 	metroWaitRounds: "Der Reviewer braucht deine Entscheidung: viele Runden und noch nicht fertig. Antworte im Eingang.",
 	metroWaitSameCommit:
-		"Der Reviewer braucht deine Entscheidung: Der Worker endete ohne neuen Commit. Antworte im Eingang.",
+		"Der Reviewer braucht deine Entscheidung: Der Worker endete mit denselben Dateien wie geprüft. Antworte im Eingang.",
 	metroWaitNoVerdict: "Der Reviewer braucht deine Entscheidung: Reviews endeten ohne Urteil. Antworte im Eingang.",
 	metroQuoteOpens: "„",
 	metroQuoteEnds: "“",
@@ -436,7 +436,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 	metroWaitRounds:
 		"Recenzent potrzebuje Twojej decyzji: wiele rund i wciąż nie koniec. Odpowiedz w skrzynce Pi (Inbox).",
 	metroWaitSameCommit:
-		"Recenzent potrzebuje Twojej decyzji: pracownik skończył bez nowego commita. Odpowiedz w skrzynce Pi (Inbox).",
+		"Recenzent potrzebuje Twojej decyzji: pracownik skończył z tymi samymi plikami, które oceniono. Odpowiedz w skrzynce Pi (Inbox).",
 	metroWaitNoVerdict:
 		"Recenzent potrzebuje Twojej decyzji: recenzje skończyły się bez werdyktu. Odpowiedz w skrzynce Pi (Inbox).",
 	metroQuoteOpens: "„",

@@ -231,7 +231,7 @@ const NUMBERED = { ...AT, number: int({ min: 1 }), url: str({ max: 2000 }) };
 
 /**
  * Why this plugin's Reviewer asks whether it goes on (`reviewer-contract.ts` has all its reasons): two rounds left no fewer
- * problems, there were as many rounds as it goes, the worker ended without a new commit, or two reviews without a verdict.
+ * problems, there were as many rounds as it goes, the worker ended with the same files, or two reviews without a verdict.
  */
 export const REVIEWER_ASKS = ["stalled", "rounds", "sameCommit", "noVerdict"] as const;
 export type ReviewerAsks = (typeof REVIEWER_ASKS)[number];
