@@ -15,7 +15,7 @@ import { type Line, MARKS, type MetroMap, type MetroRead, STATIONS } from "../me
 import { besidePolish, metroEn, metroPl } from "../metro-messages.ts";
 import { MetroPaneView } from "../metro-pane.tsx";
 import { as, CASES, LIST, mapOf, SEARCH, sharing, UNCLEAR } from "./metro-cases-fixtures.ts";
-import { BUSY, EMPTY, LINES, NO_RIGHTS } from "./metro-fixtures.ts";
+import { BUSY, EMPTY, LINES, NO_RIGHTS, TECHNICAL } from "./metro-fixtures.ts";
 import { longTargets, targets } from "./metro-lines.node.ts";
 import { clock, hide, metro, NARROW, the, WIDE } from "./metro-stage.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
@@ -58,6 +58,26 @@ function overflows(): string[] {
 			})
 			.map((element) => `${element.tagName} ${element.getAttribute("class")} ${seen(element)}`),
 	];
+}
+
+/** Holds that all of `quote` stands on a ground of its own within `around`, on each line it takes, and nothing else does. */
+function held(quote: HTMLElement, around: HTMLElement): void {
+	const ground = getComputedStyle(quote).backgroundColor;
+	assert.notEqual(ground, getComputedStyle(around).backgroundColor);
+	assert.doesNotMatch(ground, /transparent|(?:,|\/) 0\)/, "its ground is seen");
+	const text = document.createRange();
+	text.selectNodeContents(quote);
+	const boxes = [...quote.getClientRects()];
+	for (const { left, right, top, bottom, width } of text.getClientRects()) {
+		if (width === 0) continue;
+		const isOn = boxes.some(
+			(box) =>
+				box.left <= left &&
+				right <= box.right + 0.5 &&
+				(boxes.length === 1 || (box.top <= top + 3 && bottom - 3 <= box.bottom)),
+		);
+		assert.ok(isOn, `${quote.textContent!.slice(0, 60)}: ${[left, right, top, bottom]}`);
+	}
 }
 
 for (const [width, viewport] of WIDTHS)
@@ -139,8 +159,8 @@ for (const [width, viewport] of WIDTHS)
 			assert.match(text("[data-metro-unsure]"), /1 more line: not known/);
 			const waits = [...notice.querySelectorAll("[data-metro-wait]")].map((each) => each.textContent);
 			assert.deepEqual(waits, [
-				"ASession “Skróty klawiszowe”PR #18 is approved and its checks passed. The next step is yours.",
-				"BSession “Eksport motywów”The agent asks: “Czy eksport motywu ma zawierać własne fonty?”",
+				"ASession Skróty klawiszowe (end of quote) PR #18 is approved and its checks passed. The next step is yours.",
+				"BSession Eksport motywów (end of quote) The agent asks: Czy eksport motywu ma zawierać własne fonty? (end of quote) ",
 			]);
 			assert.ok(
 				notice.compareDocumentPosition(lines()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -222,7 +242,7 @@ for (const [width, viewport] of WIDTHS)
 			const wait = the("[data-metro-wait=reviewer]");
 			assert.equal(
 				wait.textContent,
-				"ASesja „PR #18 merged. Nothing waits for you”Recenzent potrzebuje Twojej decyzji: dwie rundy z rzędu bez postępu. Odpowiedz w skrzynce Pi (Inbox).",
+				"ASesja PR #18 merged. Nothing waits for you (koniec cytatu) Recenzent potrzebuje Twojej decyzji: dwie rundy z rzędu bez postępu. Odpowiedz w skrzynce Pi (Inbox).",
 			);
 			assert.match(lineOf("s1").textContent!, /Recenzent potrzebuje Twojej decyzji/);
 			assert.equal(
@@ -323,19 +343,21 @@ for (const [width, viewport] of WIDTHS)
 			const check = (wait: HTMLElement) => {
 				const own = wait.dataset.metroWait === "send" || wait.dataset.metroAsk === "send";
 				const quote = the("[data-metro-quote]", wait);
-				assert.match(
-					quote.parentElement!.textContent!,
-					own ? /^Szkic PR „[^„”]+” czeka, aż go wyślesz\.$/ : /^Agent pyta: „[^„”]+”$/,
-				);
-				assert.match(quote.textContent!, /^„[^„”]+”$/);
 				const inner = the("bdi", quote);
+				assert.equal(quote.textContent, inner.textContent, "all the agent wrote is within its own direction");
+				// Without it there are Metro's words alone, and one that says where it ended for who hears them.
+				const rest = quote.parentElement!.cloneNode(true) as HTMLElement;
+				the("[data-metro-quote]", rest).remove();
 				assert.equal(
-					quote.textContent,
-					`„${inner.textContent}”`,
-					"all the agent wrote is within its own direction",
+					rest.textContent!.replace(/ +/g, " ").trim(),
+					own ? "Szkic PR (koniec cytatu) czeka, aż go wyślesz." : "Agent pyta: (koniec cytatu)",
 				);
+				held(quote, wait);
 				assert.equal(getComputedStyle(inner).unicodeBidi, "isolate");
-				assert.doesNotMatch(inner.textContent!, /[\n\u202e\u2066]/);
+				assert.doesNotMatch(
+					inner.textContent!,
+					wait.dataset.metroWait === undefined ? /[\u202e\u2066]/ : /[\n\u202e\u2066]/,
+				);
 				return quote;
 			};
 			for (const wait of document.querySelectorAll<HTMLElement>("[data-metro-wait]")) {
@@ -360,6 +382,46 @@ for (const [width, viewport] of WIDTHS)
 				assert.deepEqual(overflows(), [], session);
 			}
 		});
+
+		for (const language of ["en", "de", "pl"])
+			it(`shows real code letter for letter, in the band and in the details (${language})`, async () => {
+				const asked = TECHNICAL.map((text, at) =>
+					as(LINES[1]!, at + 1, `Use "$A" or '$A'?`, {
+						waits: [
+							at % 3 === 2
+								? { kind: "send", at: "commits", title: text }
+								: { kind: "asked", at: "commits", request: "r", question: at % 3 === 0, text },
+						],
+						says: at % 3 === 2 ? "send" : "asked",
+					}),
+				);
+				const { page } = await metro(mapOf(asked), { viewport, language });
+				await drawn(asked.length);
+				await page.user.click(the("[data-metro-all]"));
+				await waitFor(() => assert.equal(document.querySelectorAll("[data-metro-wait]").length, TECHNICAL.length));
+				const waits = [...document.querySelectorAll<HTMLElement>("[data-metro-wait]")];
+				assert.deepEqual(
+					waits.map((wait) => the("[data-metro-quote]", wait).textContent),
+					TECHNICAL,
+				);
+				for (const wait of waits) {
+					assert.equal(the("[data-metro-name]", wait).textContent, `Use "$A" or '$A'?`);
+					held(the("[data-metro-quote]", wait), wait);
+					// Two blanks take more room than one, and no two signs become one.
+					const { whiteSpace, fontVariantLigatures, fontKerning } = getComputedStyle(
+						the("[data-metro-quote]", wait),
+					);
+					assert.deepEqual([whiteSpace, fontVariantLigatures, fontKerning], ["pre-wrap", "none", "none"]);
+				}
+				assert.deepEqual(overflows(), []);
+				for (const [at, text] of TECHNICAL.entries()) {
+					await page.user.click(button(`s${at + 1}`));
+					const details = await waitFor(() => the(`[data-metro-details=s${at + 1}]`));
+					assert.equal(the("[data-metro-quote]", details).textContent, text);
+					held(the("[data-metro-quote]", details), the("[data-metro-ask]", details));
+				}
+				assert.deepEqual(overflows(), []);
+			});
 
 		it("says in the row that an agent at work waits for an answer", async () => {
 			const working = { ...LINES[1]!, agent: "working" } as const;

@@ -13,8 +13,7 @@ import { plain } from "./metro-quote.ts";
 import { isClear, isJudged } from "./review-rules.ts";
 import styles from "./reviewer.module.css";
 import type { DiscardAnswer, OwnerReason, Review, ReviewLine, ReviewMark } from "./reviewer-contract.ts";
-import { verbatim } from "./reviewer-quote.ts";
-import { Quote, Report } from "./reviewer-report.tsx";
+import { Code, Quote, Report } from "./reviewer-report.tsx";
 import { ENDED, ReviewSign, type Stands } from "./reviewer-sign.tsx";
 
 /** What a round is asked for. */
@@ -446,7 +445,7 @@ function Round({
 					)
 				) : (
 					<p>
-						<bdi className={styles.verbatim}>{verbatim(detail, DETAIL_HELD)}</bdi>
+						<Code held={DETAIL_HELD} text={detail} />
 					</p>
 				)}
 				{missing.length === 0 ? null : <Missed missing={missing} />}

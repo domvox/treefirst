@@ -10,7 +10,7 @@ import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
 import { type Line, type Shared, STATIONS, type StationName, type Wait } from "./metro-contract.ts";
 import { branches, COLORS, type Drawn, drawnOf, filesOf, letterOf, type Numbers, waitKey } from "./metro-look.ts";
-import { plain } from "./metro-quote.ts";
+import { options, plain } from "./metro-quote.ts";
 import {
 	besideOf,
 	captionOf,
@@ -196,19 +196,40 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 	);
 }
 
-/** What `wait` is about, another's text as a quote of its own direction, which ends where the page says. */
+/** `text` with each option of a command in it held together (`options`), which changes no sign of it. */
+export const asOptions = (text: string, held: string | undefined): ReactNode =>
+	options(text).map((part, at) =>
+		at % 2 === 0 ? (
+			part
+		) : (
+			// biome-ignore lint/suspicious/noArrayIndexKey: a part is its place in the text, and keeps nothing.
+			<span className={held} key={at}>
+				{part}
+			</span>
+		),
+	);
+
+/** What someone else wrote, as they wrote it, on a ground and of a direction of its own; who hears the page hears where it ends. */
+export function Quote({ children, name = false }: { readonly children: string; readonly name?: boolean }) {
+	const { t } = useTexts();
+	return (
+		<>
+			<q className={styles.quote} data-metro-name={name ? "" : undefined} data-metro-quote={name ? undefined : ""}>
+				<bdi>{asOptions(children, styles.option)}</bdi>
+			</q>
+			<span className={styles.heard}> {t("metroQuoteOver")} </span>
+		</>
+	);
+}
+
+/** What `wait` is about, another's text as a quote. */
 export function WaitText({ line, wait, rooms }: { readonly line: Line; readonly wait: Wait; readonly rooms?: Rooms }) {
 	const { t } = useTexts();
 	const { words, quote, rest } = waitWords(t, line, wait, rooms);
 	if (quote === undefined) return <span>{words}</span>;
 	return (
 		<span>
-			<span className={styles.speaks}>{words}</span>{" "}
-			<q className={styles.quote} data-metro-quote="">
-				{t("metroQuoteOpens")}
-				<bdi>{quote}</bdi>
-				{t("metroQuoteEnds")}
-			</q>
+			<span className={styles.speaks}>{words}</span> <Quote>{quote}</Quote>
 			{rest === undefined ? null : ` ${rest}`}
 		</span>
 	);

@@ -10,14 +10,11 @@ import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useMemo, us
 import { messages } from "./messages.ts";
 import styles from "./metro.module.css";
 import { type Line, type MetroRead, type MetroMap as MetroSaid, STATIONS } from "./metro-contract.ts";
-import { Badge, Bang, Drawing, LineDetails, LineRow, Sign, timeOf, WaitText } from "./metro-line.tsx";
+import { Badge, Bang, Drawing, LineDetails, LineRow, Quote, Sign, timeOf, WaitText } from "./metro-line.tsx";
 import { drawnOf, elsewhere, type Numbers, numbered, sharedWith, stretches, waitKey } from "./metro-look.ts";
-import { quotable } from "./metro-quote.ts";
+import { plain } from "./metro-quote.ts";
 import { MARK_WORDS, type Rooms, STATION_NAMES } from "./metro-words.ts";
 import { useMetro, useMoments, useStill } from "./use-metro.ts";
-
-/** As much of a session's name as the contract takes. */
-const NAME_HELD = 1000;
 
 /** How many waits the band names before it is opened: it must not push the map away. */
 const NAMED = 4;
@@ -257,9 +254,7 @@ function Notice({
 							<Badge number={numbers.get(line.session)!} />
 							<span>
 								<b>
-									{t("metroNamed")} {t("metroQuoteOpens")}
-									<bdi>{quotable(line.name, Number.POSITIVE_INFINITY, NAME_HELD)}</bdi>
-									{t("metroQuoteEnds")}
+									{t("metroNamed")} <Quote name>{plain(line.name) || "…"}</Quote>
 								</b>
 								<WaitText line={line} rooms={ROOMS} wait={wait} />
 							</span>

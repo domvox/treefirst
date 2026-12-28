@@ -47,8 +47,7 @@ export const metroEn = {
 	metroWaitSameCommit:
 		"The reviewer needs your decision: the worker ended with the same files as were reviewed. Answer in your Inbox.",
 	metroWaitNoVerdict: "The reviewer needs your decision: reviews ended without a verdict. Answer in your Inbox.",
-	metroQuoteOpens: "“",
-	metroQuoteEnds: "”",
+	metroQuoteOver: "(end of quote)",
 	metroWaitMerge: (number: number, into: string) =>
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved and its checks passed. The next step is yours.`,
 	metroWaitPartly: (number: number, into: string, passed: number, all: number, skipped: number) =>
@@ -245,8 +244,7 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 	metroWaitSameCommit:
 		"Der Reviewer braucht deine Entscheidung: Der Worker endete mit denselben Dateien wie geprüft. Antworte im Eingang.",
 	metroWaitNoVerdict: "Der Reviewer braucht deine Entscheidung: Reviews endeten ohne Urteil. Antworte im Eingang.",
-	metroQuoteOpens: "„",
-	metroQuoteEnds: "“",
+	metroQuoteOver: "(Ende des Zitats)",
 	metroWaitMerge: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung und Tests sind da. Der nächste Schritt liegt bei dir.`,
 	metroWaitPartly: (number, into, passed, all, skipped) =>
@@ -439,8 +437,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 		"Recenzent potrzebuje Twojej decyzji: pracownik skończył z tymi samymi plikami, które oceniono. Odpowiedz w skrzynce Pi (Inbox).",
 	metroWaitNoVerdict:
 		"Recenzent potrzebuje Twojej decyzji: recenzje skończyły się bez werdyktu. Odpowiedz w skrzynce Pi (Inbox).",
-	metroQuoteOpens: "„",
-	metroQuoteEnds: "”",
+	metroQuoteOver: "(koniec cytatu)",
 	metroWaitMerge: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda i testy są. Teraz Twoja decyzja.`,
 	metroWaitPartly: (number, into, passed, all, skipped) =>

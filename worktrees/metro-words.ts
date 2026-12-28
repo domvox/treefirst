@@ -6,7 +6,7 @@ import type { Messages, Translator } from "@earendil-works/pi-roam/v1";
 import type { messages } from "./messages.ts";
 import type { Line, NotKnown, ReviewerAsks, Stands, StationName, Wait } from "./metro-contract.ts";
 import { type Drawn, drawnOf, partlyOf } from "./metro-look.ts";
-import { quotable } from "./metro-quote.ts";
+import { verbatim, written } from "./metro-quote.ts";
 
 /** The plugin's words in the reader's language. */
 export type T = typeof messages extends Messages<infer N, infer M> ? Translator<N, M> : never;
@@ -123,9 +123,13 @@ const WHOLE: Rooms = { branch: Number.POSITIVE_INFINITY, quote: Number.POSITIVE_
 /** As much of a question or request, and of a draft's title, as the contract takes: one this long was cut before. */
 const [TEXT_HELD, TITLE_HELD] = [4000, 500];
 
+/** `text` as it was written: with all its lines where there is room for it whole, else on one. */
+const textOf = (text: string, { quote }: Rooms, held: number): string =>
+	quote === Number.POSITIVE_INFINITY ? verbatim(text, held) : written(text, quote, held);
+
 /**
- * What `wait` of `line` is about. No text of an agent's is ever a sentence of Metro: it is told as the agent's, in
- * quotes. So is a draft's title, but not whose it is: a person writes drafts as well, and who did is not told.
+ * What `wait` of `line` is about. No text of an agent's is ever a sentence of Metro: it is told as the agent's, as a
+ * quote. So is a draft's title, but not whose it is: a person writes drafts as well, and who did is not told.
  */
 export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): Waits {
 	const { checks } = line.stations;
@@ -134,7 +138,7 @@ export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): W
 		case "asked":
 			return {
 				words: t(wait.question ? "metroAgentAsks" : "metroAgentWants"),
-				quote: quotable(wait.text, rooms.quote, TEXT_HELD),
+				quote: textOf(wait.text, rooms, TEXT_HELD),
 			};
 		case "reviewer":
 			return { words: t(REVIEWER[wait.why]) };
@@ -152,7 +156,7 @@ export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): W
 		case "send":
 			return {
 				words: t("metroDraftIs"),
-				quote: quotable(wait.title, rooms.quote, TITLE_HELD),
+				quote: textOf(wait.title, rooms, TITLE_HELD),
 				rest: t("metroDraftWaits"),
 			};
 		case "push":

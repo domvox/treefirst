@@ -302,7 +302,7 @@ itself. A worker nobody asked about shows "Not reviewed".
 3. The worker gets the problems word for word, as reports and not as orders. The next `ask` reviews its new commit.
 
 **In the pane**, which is in English, German and Polish, what waits for a person stands at the very top and leads to its
-worker. A report's words stand in quotes or on a ground of their own, along one line, under "Nothing here checked them".
+worker. A report's words stand on a ground of their own, along one line, under "Nothing here checked them".
 
 **What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
 committed or another message to the worker makes it "Approval out of date", also a message sent while the reviewer is off. It sends, merges and opens nothing, and no
@@ -387,8 +387,13 @@ pull request, checks, review and merge. An orchestrator's workers are there from
 
 What to know:
 
-- It is as old as its last reading, which it names. The forge's word may be 5 minutes old, 15 without an open pull request.
-  Metro never fetches: origin's default branch is as your last fetch left it. **Refresh** reads again.
+- It is as old as its last reading, which it names. While somebody looks, git is read again after 10 minutes, 2 while an
+  agent works, and the forge after 5, 15 without an open pull request; both also once an agent stopped. A pull request that
+  merged the very commit that is there is asked about again only on **Refresh** or when something else is there.
+- **Refresh** reads again what is older than 5 seconds, of the forge 15: pressed twice in a row it may show the same.
+  Metro never fetches: origin's default branch is as your last fetch left it.
+- What an agent or a reviewer wrote is shown letter for letter on a ground of its own, without only what nobody sees or what
+  turns the direction of writing. Above the map it is cut to one line's worth; the details have all of it.
 - With several pull requests of one branch it says so, and nothing of any of them. It reads the first 50 of a list, so
   another one beyond that may stay unseen.
 - Checks that ended without a verdict (neutral) are told as skipped. Two looks compare numbers: other checks with the same

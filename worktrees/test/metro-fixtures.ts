@@ -250,3 +250,21 @@ export const NO_RIGHTS: MetroRead = {
 		};
 	}),
 };
+
+/**
+ * What an agent may ask of real code, each in no more signs than the band has room for: with another quotation mark, or
+ * one blank less, it is another question.
+ */
+export const TECHNICAL: readonly string[] = [
+	`Use "$HOME" or '$HOME'?`,
+	`Run \`rm -rf "$DIR"\` or \`rm -rf $DIR\`?`,
+	`grep -E "^\\s+(foo|bar)$" *.ts -- or '\\s{2,}'?`,
+	`SELECT "name" FROM t WHERE x = 'it''s' -- ok?`,
+	`{"a": "b", "n": ["1", 2], "s": "\\"q\\""} or {'a': 'b'}?`,
+	`A 12" or a 14" screen (5' 11")? I'd say 12".`,
+	`/["'„“”«»]/g or /[\\u201c\\u201d]/g?`,
+	`Indent by  two  blanks, or	a tab?`,
+	`printf '%s\\n' "$@" | awk '{print $1}'?`,
+	`Use „ä“, “b”, «c», ‘d’ or \`\`e\`\`?`,
+	`a -- b, a --- b, a...b or a…b?`,
+];

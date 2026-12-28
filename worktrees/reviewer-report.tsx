@@ -6,10 +6,10 @@
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ReactNode } from "react";
 import { messages } from "./messages.ts";
-import { plain } from "./metro-quote.ts";
+import { asOptions } from "./metro-line.tsx";
+import { plain, verbatim } from "./metro-quote.ts";
 import styles from "./reviewer.module.css";
 import type { Check, Finding, Review } from "./reviewer-contract.ts";
-import { quoted, verbatim } from "./reviewer-quote.ts";
 
 const KINDS = { defect: "kindDefect", rule: "kindRule", proof: "kindProof", advice: "kindAdvice" } as const;
 const CHECKS = { passed: "checkPassed", failed: "checkFailed", notRun: "checkNotRun" } as const;
@@ -18,15 +18,31 @@ const EARLIER = { fixed: "earlierFixed", open: "earlierOpen", notKnown: "earlier
 /** As much of each text as its contract keeps: one this long was cut. */
 const HELD = { summary: 2000, unverified: 2000, what: 500, consequence: 1000, shown: 4000, command: 1000, note: 1000 };
 
-/** What the reviewer wrote, in the page's own quotation marks, of its own direction. */
-export function Quote({ text, held }: { readonly text: string; readonly held: number }) {
+/** What someone who hears the page hears where a text of the reviewer's ends. */
+function Over() {
 	const { t } = useMessages(messages);
+	return <span className={styles.heard}> {t("metroQuoteOver")} </span>;
+}
+
+/** What the reviewer wrote, letter for letter, on a ground and of a direction of its own. */
+export function Quote({ text, held }: { readonly text: string; readonly held: number }) {
 	return (
-		<q className={styles.quote}>
-			{t("metroQuoteOpens")}
-			<bdi>{quoted(text, held)}</bdi>
-			{t("metroQuoteEnds")}
-		</q>
+		<>
+			<q className={styles.quote}>
+				<bdi>{asOptions(verbatim(text, held), styles.option)}</bdi>
+			</q>
+			<Over />
+		</>
+	);
+}
+
+/** The same of what is no prose, a command or a proof. */
+export function Code({ text, held }: { readonly text: string; readonly held: number }) {
+	return (
+		<>
+			<bdi className={styles.verbatim}>{asOptions(verbatim(text, held), styles.option)}</bdi>
+			<Over />
+		</>
 	);
 }
 
@@ -69,7 +85,7 @@ function Problem({ of }: { readonly of: Finding }) {
 				</dd>
 				<dt>{t("reportShown")}</dt>
 				<dd>
-					<bdi className={styles.proof}>{verbatim(shown, HELD.shown)}</bdi>
+					<Code held={HELD.shown} text={shown} />
 				</dd>
 			</dl>
 		</li>
@@ -82,7 +98,7 @@ function Command({ of: { command, result, note } }: { readonly of: Check }) {
 	return (
 		<li className={styles.check} data-worktrees-check={result}>
 			<strong className={styles.kind}>{t(CHECKS[result])}</strong>
-			<bdi className={styles.verbatim}>{verbatim(command, HELD.command)}</bdi>
+			<Code held={HELD.command} text={command} />
 			{plain(note) === "" ? null : (
 				<p>
 					<Quote held={HELD.note} text={note} />

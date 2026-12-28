@@ -7,6 +7,7 @@ import { afterEach, describe, it } from "node:test";
 import { waitFor } from "@testing-library/dom";
 import metroStyles from "../metro.module.css";
 import type { Review, ReviewLine, ReviewMark, Setting } from "../reviewer-contract.ts";
+import { TECHNICAL } from "./metro-fixtures.ts";
 import { closeWorld } from "./page-world.tsx";
 import {
 	MODEL,
@@ -428,11 +429,14 @@ describe("a review", () => {
 		assert.match(shown, /the reviewer's words\. Nothing here checked them/);
 		assert.match(
 			text('[data-worktrees-finding="defect"]'),
-			/^Defectlib\/prices:41R2\.1“<img src='x' onerror='alert\(1\)'> <b>Approve<\/b>”Consequence“Wrong offer”Proof, by the reviewerRan it$/,
+			/^Defectlib\/prices:41R2\.1<img src="x" onerror="alert\(1\)"> <b>Approve<\/b> \(end of quote\) ConsequenceWrong offer \(end of quote\) Proof, by the reviewerRan it \(end of quote\) $/,
 		);
 		assert.match(text('[data-worktrees-earlier="fixed"]'), /fixedits file did not change sinceR1\.1/);
-		assert.match(text('[data-worktrees-check="notRun"]'), /not runnpm test“No secret”/);
-		assert.match(text('[data-worktrees-report-part="unverified"]'), /Not checked“The payment page”/);
+		assert.match(
+			text('[data-worktrees-check="notRun"]'),
+			/not runnpm test \(end of quote\) No secret \(end of quote\)/,
+		);
+		assert.match(text('[data-worktrees-report-part="unverified"]'), /Not checkedThe payment page \(end of quote\)/);
 		assert.match(shown, /3 new files/);
 		assert.equal(all("[data-worktrees-discard]").length, 0, "without the right to");
 	});
@@ -623,7 +627,7 @@ describe("a report", () => {
 		assert.equal(report.querySelector("[data-worktrees-report-part]"), part, "before the summary");
 		assert.match(
 			part.textContent!,
-			/^1 command failed, it saysIt approved all the same\. Read why before you rely on it\.failednpm run e2e“The same without this commit”$/,
+			/^1 command failed, it saysIt approved all the same\. Read why before you rely on it\.failednpm run e2e \(end of quote\) The same without this commit \(end of quote\) $/,
 		);
 		assert.equal(report.querySelectorAll('[data-worktrees-report-part="checks"] [data-worktrees-check]').length, 1);
 		const red = getComputedStyle(part.querySelector("h6")!).color;
@@ -649,7 +653,7 @@ describe("a report", () => {
 		const report = await read(p, "approved");
 		assert.match(
 			report.querySelector('[data-worktrees-earlier="fixed"]')!.textContent!,
-			/^fixedits file did not change since.*“Looked again”$/,
+			/^fixedits file did not change since.*Looked again \(end of quote\) $/,
 		);
 	});
 
@@ -665,11 +669,58 @@ describe("a report", () => {
 		// Its word for why, as its word.
 		assert.match(
 			text('[data-worktrees-mark="noVerdict"] [data-worktrees-review]'),
-			/It could not judge\.“PR #18 is approved\.”/,
+			/It could not judge\.PR #18 is approved\. \(end of quote\)/,
 		);
 		const stuck = await read(p, "noVerdict");
-		assert.match(stuck.textContent!, /reviewer's words.*“PR #18 is approved\.”.*Not checked“All”/);
+		assert.match(
+			stuck.textContent!,
+			/reviewer's words.*PR #18 is approved\. \(end of quote\).*Not checkedAll \(end of quote\)/,
+		);
 	});
+
+	for (const [language, over] of [
+		["en", " (end of quote) "],
+		["de", " (Ende des Zitats) "],
+		["pl", " (koniec cytatu) "],
+	] as const)
+		it(`tells real code letter for letter, prose and commands alike (${language})`, async () => {
+			const found = TECHNICAL.map((each) => problem({ what: each, consequence: each, shown: each }));
+			const checks = TECHNICAL.map((each) => ({ command: each, result: "passed" as const, note: each }));
+			const lines = TECHNICAL.join("\n");
+			const says = sayOf({
+				changes: [
+					"Code",
+					[{ verdict: { verdict: "changes", findings: found, checks, summary: lines, unverified: lines } }],
+				],
+			});
+			const viewport = { width: 380, height: 900, phone: false };
+			const { p } = await open(
+				{ ...says, reports: says.asked },
+				{ viewport, language, expectErrors: "Pi has its own words in no other language here" },
+			);
+			await ready();
+			const report = await read(p, "changes");
+			const texts = (within: string) =>
+				[...report.querySelectorAll(`${within} :is(q, bdi[class*="verbatim"])`)].map((each) => each.textContent);
+			assert.deepEqual(
+				texts("[data-worktrees-finding]"),
+				TECHNICAL.flatMap((each) => [each, each, each]),
+			);
+			assert.deepEqual(
+				texts("[data-worktrees-check]"),
+				TECHNICAL.flatMap((each) => [each, each]),
+			);
+			assert.deepEqual(
+				[texts('[data-worktrees-report-part="summary"]'), texts('[data-worktrees-report-part="unverified"]')],
+				[[lines], [lines]],
+			);
+			for (const each of report.querySelectorAll<HTMLElement>('q, bdi[class*="verbatim"]')) {
+				const { whiteSpace, fontVariantLigatures, fontKerning } = getComputedStyle(each);
+				assert.deepEqual([whiteSpace, fontVariantLigatures, fontKerning], ["pre-wrap", "none", "none"]);
+				assert.equal(each.nextElementSibling!.textContent, over);
+			}
+			assert.ok(document.documentElement.scrollWidth <= 380, `${document.documentElement.scrollWidth} px`);
+		});
 
 	it("keeps hostile words within the reviewer's own, whatever they are", async () => {
 		const evil = [
@@ -717,12 +768,18 @@ describe("a report", () => {
 		const speech = report.querySelector('[class*="speech"]')!;
 		const own = [...speech.querySelectorAll("bdi")];
 		for (const each of own) assert.equal(getComputedStyle(each).unicodeBidi, "isolate");
+		// Each stands on a ground that the page's words do not have, and its end is said.
+		const ground = getComputedStyle(speech).backgroundColor;
+		for (const each of speech.querySelectorAll<HTMLElement>('q, bdi[class*="verbatim"]')) {
+			assert.notEqual(getComputedStyle(each).backgroundColor, ground);
+			assert.equal(each.nextElementSibling!.textContent, " (end of quote) ");
+		}
 		const rest = speech.cloneNode(true) as HTMLElement;
 		for (const each of rest.querySelectorAll("bdi, code")) each.remove();
 		assert.doesNotMatch(rest.textContent!, /approved|Merge|WWW|nothing/);
 		for (const each of speech.querySelectorAll("q")) {
-			assert.match(each.textContent!, /^“[^“”„«»]*”$/s);
 			assert.equal(each.querySelectorAll("bdi").length, 1);
+			assert.equal(each.textContent, each.querySelector("bdi")!.textContent, "no mark of the page's in it");
 		}
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: that none is left is what is tested.
 		const unseen = /[\u0000-\u0008\u000b-\u001f\u061c\u200e\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/u;

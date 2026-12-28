@@ -484,17 +484,53 @@
 	gap: 0.375rem;
 }
 
-.quote {
+/* What the reviewer wrote, letter for letter: its ground holds each text, whatever it says, and not a mark of the page's. */
+.quote,
+.verbatim {
 	quotes: none;
-	color: var(--words);
-	white-space: pre-line;
+	border: 1px solid transparent;
+	border-radius: 0.5rem;
+	padding: 0.375rem 0.625rem;
+	background: color-mix(in oklch, var(--ink) 6%, var(--paper));
+	color: color-mix(in oklch, var(--ink) 88%, var(--paper));
+	/* Two quotation marks of a command stay two, and two hyphens. */
+	font-kerning: none;
+	font-variant-ligatures: none;
+	white-space: pre-wrap;
+	tab-size: 2;
+}
+
+.quote,
+dd > .verbatim {
+	display: block;
 }
 
 .verbatim {
-	color: var(--words);
 	font-family: var(--semantic-font-family-code);
 	font-size: 0.8125rem;
-	white-space: pre-wrap;
+}
+
+/* Beside a word of the page's, on every line it takes. */
+.verbatim:not(dd > *) {
+	border-radius: 0.3125rem;
+	padding: 0.0625rem 0.3125rem;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* An option's hyphens stay together, and with its name. */
+.option {
+	white-space: nowrap;
+}
+
+/* For who hears the page: where what someone else wrote ends. */
+.heard {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: clip;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }
 
 .reportPart > :is(ol, ul) {
@@ -548,18 +584,6 @@
 }
 
 /* Sign by sign, so without quotation marks: a ground of its own says where it begins and ends. */
-.proof {
-	display: block;
-	border-radius: 0.5rem;
-	padding: 0.5rem 0.625rem;
-	background: var(--inset);
-	color: var(--words);
-	/* Two quotation marks of a command stay two. */
-	font-kerning: none;
-	font-variant-ligatures: none;
-	white-space: pre-wrap;
-}
-
 .problem dd + dt {
 	margin-block-start: 0.375rem;
 }
