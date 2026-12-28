@@ -122,7 +122,7 @@ export function reviewsOf(id: string, told: readonly Told[]): readonly Review[] 
 			rules: [...rules],
 			state,
 			why: ends?.why ?? (state === "failed" ? "couldNot" : "none"),
-			detail: ends?.detail ?? (state === "failed" ? full.summary.slice(0, 1000) : ""),
+			detail: ends?.detail ?? (said?.state === "failed" ? full.summary.slice(0, 1000) : ""),
 			open: said?.open ?? known.filter(({ open }) => open).length,
 			fewer: said?.fewer ?? "notKnown",
 			sent: state === "changes" ? 1 : 0,

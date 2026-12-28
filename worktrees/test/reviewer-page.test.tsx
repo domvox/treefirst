@@ -415,7 +415,7 @@ describe("a worker's rounds", () => {
 		// Nor has one that ended without a word of the reviewer's: what can be done with it stands there.
 		const none = document.querySelector('[data-worktrees-mark="noVerdict"] [data-worktrees-review]')!;
 		assert.equal(none.querySelector("[data-worktrees-report]"), null);
-		assert.match(none.textContent!, /It took too long\..*Reviewer session.*Remove checkout/);
+		assert.match(none.textContent!, /It took too long\.Reviewer sessionRemove checkout$/);
 		await p.loaded();
 	});
 
