@@ -41,6 +41,7 @@ export const mapOf = (lines: Line[], more: Partial<MetroRead> = {}): MetroRead =
 	more: 0,
 	asks: "known",
 	unsure: 0,
+	unplaced: 0,
 	readAt: AT,
 	...more,
 });

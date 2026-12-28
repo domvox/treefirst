@@ -35,5 +35,5 @@ export function mapIn(world: World, readings: Readings): MetroRead {
 			}),
 		];
 	});
-	return mapTold({ lines, rest: [], asks: "known" }, live);
+	return mapTold({ lines, rest: [], asks: "known", unplaced: [] }, live);
 }

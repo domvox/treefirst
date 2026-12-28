@@ -121,7 +121,7 @@ export type Seen = {
 type Stale = Pick<Line, "gitAt" | "forgeAt">;
 
 /** What the server holds back while an agent works, and until both git and the forge were read after it stopped. */
-const isHeldBack = (wait: Wait) => wait.kind !== "asked" && wait.kind !== "stopped";
+const isHeldBack = ({ kind }: Wait) => kind !== "asked" && kind !== "reviewer" && kind !== "stopped";
 
 /** Which readings of `line` are from before its agent stopped, as far as a page can tell that saw `before`. */
 function staleOf(line: Line, before: Seen | undefined): Stale | undefined {
@@ -155,7 +155,7 @@ export function seenOf(line: Line, asks: boolean, before?: Seen): Seen {
 
 /** One wait of a line, told from its others. */
 export const waitKey = (wait: Wait) =>
-	wait.kind === "asked" ? `asked ${wait.request}` : `${wait.kind} ${"number" in wait ? wait.number : ""}`;
+	`${wait.kind} ${"request" in wait ? wait.request : "number" in wait ? wait.number : ""}`;
 
 /**
  * The one moment a change from `before` to `now` is worth: a new wait first, else the furthest station whose mark

@@ -348,9 +348,10 @@ A map of one project, for a person to look at. **+ → Metro** opens it beside a
 its own. Each session right in the project that has a worktree of its own is a line with six stations: its copy, commits,
 pull request, checks, review and merge. An orchestrator's workers are there from their start.
 
-- **What waits for you** stands above the map: a question or request of an agent, an approved pull request whose checks
-  passed, a draft to send, commits to push, an agent that stopped with an error, a worktree to repair. "Nothing waits" is
-  said only when that is known of every line.
+- **What waits for you** stands above the map: a question or request of an agent, the [Reviewer](#reviewer)'s question
+  whether it goes on with a worker, an approved pull request whose checks passed, a draft to send, commits to push, an
+  agent that stopped with an error, a worktree to repair. A question or request without a line, as an orchestrator's own,
+  is counted there and is in your Inbox. "Nothing waits" is said only when none is open and that is known of every line.
 - **It only shows.** Metro sends, merges, fetches and changes nothing. A line leads to its session, a pull request to the
   forge.
 - **It says what it knows.** "Not yet", "not known", "out of date" and "failed" each have a sign of their own. An approval
@@ -370,6 +371,7 @@ What to know:
   another one beyond that may stay unseen.
 - Checks that ended without a verdict (neutral) are told as skipped. Two looks compare numbers: other checks with the same
   numbers look the same.
+- A request placed at the project by an agent whose session you can't see is in your Inbox alone: Metro says nothing of it.
 - At most 16 lines are shown, those that ask first. The rest is counted, and counts as not known.
 - What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
 - Verdicts of this plugin's own [Reviewer](#reviewer) are in the Worktree pane, not on the map: its review station is the

@@ -25,6 +25,7 @@ import {
 	type MetroRead,
 	type NotKnown,
 	type PullFact,
+	type ReviewerAsks,
 	type ReviewFact,
 	SAYS,
 	type Says,
@@ -110,8 +111,10 @@ export const isStill = (now: GitRead, then: GitRead): boolean =>
 const isSameOrigin = ({ origin: one }: GitRead, { origin: other }: GitRead): boolean =>
 	"url" in one && "url" in other && one.url === other.url;
 
-/** An open request of the session's agents that the person may answer. */
-export type Ask = { readonly request: string; readonly question: boolean; readonly text: string };
+/** An open request that the person may answer: one of the session's agents, or the Reviewer's own about it. */
+export type Ask =
+	| { readonly request: string; readonly question: boolean; readonly text: string }
+	| { readonly request: string; readonly reviewer: ReviewerAsks };
 
 /**
  * All that is known of one session. `may`: whether the person has both rights there: without, nothing of git, the forge,
@@ -331,13 +334,11 @@ const hereOf = (stations: Stations): StationName =>
 function waitsOf(facts: LineFacts, stations: Stations, tree: TreeFact, here: StationName): Wait[] {
 	const { asks, may, agent, settled, draft, git, forge } = facts;
 	const { copy, commits, pull, checks, review } = stations;
-	const waits: Wait[] = asks.map(({ request, question, text }) => ({
-		kind: "asked",
-		at: here,
-		request: request.slice(0, 200),
-		question,
-		text: text.slice(0, 4000),
-	}));
+	const waits: Wait[] = asks.map((ask) => {
+		const its = { at: here, request: ask.request.slice(0, 200) };
+		if ("reviewer" in ask) return { kind: "reviewer", ...its, why: ask.reviewer };
+		return { kind: "asked", ...its, question: ask.question, text: ask.text.slice(0, 4000) };
+	});
 	if (!may) return waits;
 	// What was read while the agent worked says nothing of how it left it, nor what does not belong together.
 	const atRest = agent !== "working" && settled && isWhole(facts);
@@ -507,10 +508,10 @@ const readAtOf = ({ gitAt, forgeAt }: Line): EpochMs | null =>
 	gitAt === null ? null : forgeAt === null || forgeAt > gitAt ? gitAt : forgeAt;
 
 /**
- * The map of `facts`, the lines shown, with `more` others. Within its rank each line stays where it was made, so none
+ * The map of `facts`, the lines shown, with `more` others and `unplaced` requests no line shows. Within its rank each line stays where it was made, so none
  * jumps with every message. A session without a worktree has nothing to read, and counts nowhere in `readAt`.
  */
-export function mapOf(facts: readonly LineFacts[], asks: MetroRead["asks"], more = 0): MetroRead {
+export function mapOf(facts: readonly LineFacts[], asks: MetroRead["asks"], more = 0, unplaced = 0): MetroRead {
 	const all = facts.map((each) => ({ facts: each, line: lineOf(each) }));
 	all.sort(
 		(a, b) =>
@@ -525,6 +526,7 @@ export function mapOf(facts: readonly LineFacts[], asks: MetroRead["asks"], more
 		lines,
 		more,
 		asks,
+		unplaced,
 		unsure: more + all.filter((each) => isUnsure(each.facts, each.line)).length,
 		readAt: read.length === 0 || read.includes(null) ? null : (Math.min(...(read as number[])) as EpochMs),
 	};

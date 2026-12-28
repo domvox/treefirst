@@ -12,8 +12,12 @@ import styles from "./metro.module.css";
 import { type Line, type MetroRead, type MetroMap as MetroSaid, STATIONS } from "./metro-contract.ts";
 import { Badge, Bang, Drawing, LineDetails, LineRow, Sign, timeOf, WaitText } from "./metro-line.tsx";
 import { drawnOf, elsewhere, type Numbers, numbered, sharedWith, stretches, waitKey } from "./metro-look.ts";
+import { quotable } from "./metro-quote.ts";
 import { MARK_WORDS, type Rooms, STATION_NAMES } from "./metro-words.ts";
 import { useMetro, useMoments, useStill } from "./use-metro.ts";
+
+/** As much of a session's name as the contract takes. */
+const NAME_HELD = 1000;
 
 /** How many waits the band names before it is opened: it must not push the map away. */
 const NAMED = 4;
@@ -207,7 +211,8 @@ function Notice({
 	// Two things may not be known, and each is said: who asks, and of how many lines the rest.
 	const asks = read.asks === "unknown" ? [t("metroAsksUnknown")] : [];
 	const unsure = asks.length > 0 || read.unsure > 0;
-	if (waits.length === 0) {
+	const total = waits.length + read.unplaced;
+	if (total === 0) {
 		// Nobody is there to wait: the map says so.
 		if (read.lines.length === 0 && !unsure) return null;
 		return (
@@ -232,7 +237,7 @@ function Notice({
 			<div className={styles.sum}>
 				<Bang />
 				<div>
-					<h2 aria-live="polite">{t("metroWaits", waits.length)}</h2>
+					<h2 aria-live="polite">{t("metroWaits", total)}</h2>
 					{[...asks, ...(read.unsure > 0 ? [t("metroUnsureMore", read.unsure)] : [])].map((said) => (
 						<p data-metro-unsure="" key={said}>
 							{said}
@@ -252,7 +257,9 @@ function Notice({
 							<Badge number={numbers.get(line.session)!} />
 							<span>
 								<b>
-									<bdi>{line.name}</bdi>
+									{t("metroNamed")} {t("metroQuoteOpens")}
+									<bdi>{quotable(line.name, Number.POSITIVE_INFINITY, NAME_HELD)}</bdi>
+									{t("metroQuoteEnds")}
 								</b>
 								<WaitText line={line} rooms={ROOMS} wait={wait} />
 							</span>
@@ -265,6 +272,13 @@ function Notice({
 						<button className={styles.ticket} data-metro-all="" onClick={() => setAll(!all)} type="button">
 							<b>{all ? t("metroShowLess") : t("metroShowAll", waits.length)}</b>
 						</button>
+					</li>
+				)}
+				{read.unplaced === 0 ? null : (
+					<li className={styles.rest}>
+						<div className={styles.ticket} data-metro-inbox={read.unplaced}>
+							<b>{t("metroInbox", read.unplaced)}</b>
+						</div>
 					</li>
 				)}
 			</ul>

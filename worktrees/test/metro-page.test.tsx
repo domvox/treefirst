@@ -139,8 +139,8 @@ for (const [width, viewport] of WIDTHS)
 			assert.match(text("[data-metro-unsure]"), /1 more line: not known/);
 			const waits = [...notice.querySelectorAll("[data-metro-wait]")].map((each) => each.textContent);
 			assert.deepEqual(waits, [
-				"ASkróty klawiszowePR #18 is approved and its checks passed. The next step is yours.",
-				"BEksport motywówThe agent asks: “Czy eksport motywu ma zawierać własne fonty?”",
+				"ASession “Skróty klawiszowe”PR #18 is approved and its checks passed. The next step is yours.",
+				"BSession “Eksport motywów”The agent asks: “Czy eksport motywu ma zawierać własne fonty?”",
 			]);
 			assert.ok(
 				notice.compareDocumentPosition(lines()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -183,6 +183,21 @@ for (const [width, viewport] of WIDTHS)
 				await waitFor(() => assert.match(text("[data-metro-notice=unsure]"), words));
 				assert.doesNotMatch(text("[data-metro]"), /Nothing waits/);
 			}
+			// What no line shows waits all the same.
+			tell({ ...quiet, unplaced: 1 });
+			await waitFor(() =>
+				assert.equal(text("[data-metro-inbox]"), "1 question or request without a line here. See your Inbox."),
+			);
+			assert.match(text("[data-metro-notice=waits]"), /1 for you/);
+			assert.doesNotMatch(text("[data-metro]"), /Nothing waits/);
+			assert.deepEqual(overflows(), []);
+			tell({ ...BUSY, unplaced: 3 });
+			await waitFor(() => assert.match(text("[data-metro-notice=waits]"), /5 for you/));
+			assert.match(text("[data-metro-inbox]"), /^3 questions or requests/);
+			assert.deepEqual(overflows(), []);
+			tell({ ...EMPTY, unplaced: 1 });
+			await waitFor(() => assert.match(text("[data-metro-notice=waits]"), /1 for you/));
+			assert.match(text("[data-metro-empty]"), /No lines yet/);
 			// Beside what is known to wait as well.
 			tell({ ...BUSY, asks: "unknown", unsure: 2 });
 			await waitFor(() =>
@@ -193,6 +208,30 @@ for (const [width, viewport] of WIDTHS)
 					["Not known whether an agent asks you something", "2 more lines: not known"],
 				),
 			);
+			assert.deepEqual(overflows(), []);
+		});
+
+		it("tells the reviewer's question at its worker's line, in words of its own", async () => {
+			const worker = as(LINES[4]!, 1, "PR #18 merged. Nothing waits for you", {
+				waits: [{ kind: "reviewer", at: "review", request: "r", why: "stalled" }],
+				says: "reviewer",
+				turn: "you",
+			});
+			const { page } = await metro(mapOf([worker]), { viewport, language: "pl" });
+			await drawn(1);
+			const wait = the("[data-metro-wait=reviewer]");
+			assert.equal(
+				wait.textContent,
+				"ASesja „PR #18 merged. Nothing waits for you”Recenzent potrzebuje Twojej decyzji: dwie rundy z rzędu bez postępu. Odpowiedz w skrzynce Pi (Inbox).",
+			);
+			assert.match(lineOf("s1").textContent!, /Recenzent potrzebuje Twojej decyzji/);
+			assert.equal(
+				the("[data-at=review]", lineOf("s1")).dataset.under,
+				"old",
+				"the forge's review stays what it is",
+			);
+			await page.user.click(wait);
+			await waitFor(() => assert.match(text("[data-metro-details=s1]"), /dwie rundy z rzędu bez postępu/));
 			assert.deepEqual(overflows(), []);
 		});
 

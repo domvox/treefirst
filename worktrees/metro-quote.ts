@@ -2,7 +2,7 @@
 // is around it or is the end of the quote it stands in. The page says before it what it is. Signs that only look like a quotation
 // mark (two accents, say) stay: that word and the quote's own look and element hold the border, not the sign.
 
-/** `text` on one line, without what is not seen or turns the direction. Marks stand on a sign, and no more than three. */
+/** `text` on one line, without what is not seen or turns the direction. Marks stand on a sign, and no more than three. Tibetan stacks more. */
 export const plain = (text: string): string =>
 	text
 		// Blank to the eye, whatever a computer holds it for.
@@ -11,9 +11,15 @@ export const plain = (text: string): string =>
 		// emoji are written with, and what picks an emoji's look.
 		.replace(/(?!\u200c|\u200d|\ufe0e|\ufe0f)[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}]/gu, "")
 		.replace(/(^| )\p{M}+/gu, "$1")
-		.replace(/(\p{M}{3})\p{M}+/gu, "$1")
+		.replace(/\p{M}{4,}/gu, stacked)
 		.replace(/ +/g, " ")
 		.trim();
+
+/** The first of `marks` on one sign, as many as its script has at most: a Tibetan syllable may be written with six. */
+function stacked(marks: string): string {
+	let [tibetan, others] = [6, 3];
+	return [...marks].filter((mark) => (/\p{Script=Tibetan}/u.test(mark) ? tibetan-- > 0 : others-- > 0)).join("");
+}
 
 /** What opens or ends a quote of the page's in any of its languages. */
 const MARKS = /[„“”«»]/g;

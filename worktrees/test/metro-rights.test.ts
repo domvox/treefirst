@@ -96,7 +96,7 @@ describe("a session the person has no role in", () => {
 			for (const word of [b.session, b.worktree, b.branch, "Secret", "secret", "May I?"])
 				assert.ok(!said.includes(word), `${word} in ${said}`);
 		for (const said of metro.told().map((each) => JSON.parse(each)))
-			if (said.kind === "read") assert.deepEqual([said.lines.length, said.more], [1, 0]);
+			if (said.kind === "read") assert.deepEqual([said.lines.length, said.more, said.unplaced], [1, 0, 0]);
 	});
 
 	it("20: is not told of by its orchestrator's list, either", async () => {

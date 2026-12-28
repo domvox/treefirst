@@ -173,7 +173,13 @@ export function State({ line, whole = false }: { readonly line: Line; readonly w
 	const out = line.tree.kind === "read" && line.tree.uncommitted > 0 ? t("metroOut", line.tree.uncommitted) : "";
 	if (line.agent !== "working") return <span className={styles.state}>{says}</span>;
 	const asked = line.says === "asked";
-	const more = asked ? "" : whole || line.says === "noRight" ? (line.says === "working" ? "" : says) : out;
+	const more = asked
+		? ""
+		: whole || line.says === "noRight" || line.says === "reviewer"
+			? line.says === "working"
+				? ""
+				: says
+			: out;
 	return (
 		<span className={styles.state}>
 			{/* Said again in the details, it stands still there: one thing moves for each line. */}
