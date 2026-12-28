@@ -47,7 +47,8 @@ export const metroEn = {
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved. The forge has no checks of it.`,
 	metroWaitSkipped: (number: number, into: string) =>
 		`PR #${number}${into === "" ? "" : ` into ${into}`} is approved, but all of its checks were skipped or have no result.`,
-	metroAgentDraft: "The agent's PR draft waits for you to send it:",
+	metroDraftIs: "The PR draft",
+	metroDraftWaits: "waits for you to send it.",
 	metroWaitPush: (number: number) => `PR #${number} lacks the new commits. Only you can send them.`,
 	metroWaitLook: "It is not known whether the PR was opened. Look on the forge.",
 	metroWaitLookFor: (number: number) => `PR #${number} was opened, but the forge does not show it. Look there.`,
@@ -232,7 +233,8 @@ export const metroDe: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da. Tests hat der Git-Server keine.`,
 	metroWaitSkipped: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` in ${into}`}: Zustimmung ist da, aber alle Tests sind übersprungen oder ohne Ergebnis.`,
-	metroAgentDraft: "Der PR-Entwurf des Agenten wartet darauf, dass du ihn sendest:",
+	metroDraftIs: "Der PR-Entwurf",
+	metroDraftWaits: "wartet darauf, dass du ihn sendest.",
 	metroWaitPush: (number) => `In PR #${number} fehlen die neuen Commits. Nur du kannst sie senden.`,
 	metroWaitLook: "Unklar, ob der PR geöffnet wurde. Sieh auf dem Git-Server nach.",
 	metroWaitLookFor: (number) => `PR #${number} wurde geöffnet, der Git-Server zeigt ihn aber nicht. Sieh dort nach.`,
@@ -411,7 +413,8 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, testów nie ma. Teraz Twoja decyzja.`,
 	metroWaitSkipped: (number, into) =>
 		`PR #${number}${into === "" ? "" : ` do ${into}`}: zgoda jest, ale wszystkie testy są pominięte lub bez wyniku. Teraz Twoja decyzja.`,
-	metroAgentDraft: "Szkic PR od agenta czeka, aż go wyślesz:",
+	metroDraftIs: "Szkic PR",
+	metroDraftWaits: "czeka, aż go wyślesz.",
 	metroWaitPush: (number) => `W PR #${number} brakuje nowych commitów. Tylko Ty możesz je wysłać.`,
 	metroWaitLook: "Nie wiadomo, czy PR powstał. Sprawdź na serwerze.",
 	metroWaitLookFor: (number) => `PR #${number} powstał, ale serwer go nie pokazuje. Sprawdź tam.`,

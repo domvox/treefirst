@@ -353,16 +353,22 @@
 }
 
 /* Nothing is cut here: each text is as short as it has to be, and a quote always shows its end. */
-.ticket span > span {
+.ticket span > span:not(.speaks) {
 	display: block;
 	font-size: 0.90625rem;
 	line-height: 1.35;
 	overflow-wrap: anywhere;
 }
 
-/* The marks are the page's own, in its language. */
+/* The marks are the page's own, in its language, and the text is of another colour than what Metro says. */
 .quote {
 	quotes: none;
+	color: color-mix(in oklch, var(--ink) 70%, var(--ticket));
+}
+
+/* Metro's own word of what the quote is stands out from it. */
+.speaks {
+	font-weight: 620;
 }
 
 .quiet {
@@ -1349,7 +1355,7 @@
 }
 
 /* A long one scrolls under the word of whose it is, which stays. */
-.ask .quote {
+.ask[data-metro-ask="asked"] .quote {
 	display: block;
 	max-block-size: 14rem;
 	overflow: auto;

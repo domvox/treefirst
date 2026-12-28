@@ -1,5 +1,6 @@
 // What an agent wrote, made fit to stand on Metro: on one line, with nothing in it that hides, turns the direction of what
-// is around it or looks like the end of the quote it stands in. Whose words they are is said before them, by the page.
+// is around it or is the end of the quote it stands in. The page says before it what it is. Signs that only look like a quotation
+// mark (two accents, say) stay: that word and the quote's own look and element hold the border, not the sign.
 
 /** `text` on one line, without what is not seen or turns the direction. Marks stand on a sign, and no more than three. */
 export const plain = (text: string): string =>
@@ -14,19 +15,31 @@ export const plain = (text: string): string =>
 		.replace(/ +/g, " ")
 		.trim();
 
-/** Whatever may be taken for a double quotation mark, in any language: by its kind, and by its looks. */
-const DOUBLE =
-	/[\p{Pi}\p{Pf}"\u201a\u201e\u2033\u2034\u2036\u2037\u2057\u3003\u301d-\u301f\uff02\u300c-\u300f\uff62\uff63\u275b-\u275e\u2760\u276e\u276f\u2e42\u02ba\u02dd\u02ee\u02f6\u05f4\u1426\u{1f676}-\u{1f678}]/gu;
-/** Two single ones side by side look like a double one. */
-const PAIR =
-	/(['\u0060\u00b4\u2032\u2035\u02b9\u02bb\u02bc\u02c8\u05f3\ua78c\uff07])(?:(?:\u200c|\u200d|\ufe0e|\ufe0f)*['\u0060\u00b4\u2032\u2035\u02b9\u02bb\u02bc\u02c8\u05f3\ua78c\uff07])+/gu;
+/** What opens or ends a quote of the page's in any of its languages. */
+const MARKS = /[„“”«»]/g;
 
 /**
- * `text` as it stands between quotation marks, which it can't end: each of its own is a plain single one. In at most `room`
- * signs; what is left out shows as `…`, within the marks. `held`: the most that is kept of such a text, so more was cut.
+ * `text` with a plain single mark for each that could end the quote it stands in, and all else as it was written. A straight
+ * one is taken so where it opens or ends something; right after a digit it is inches, unless a quotation is open there.
+ */
+function kept(text: string): string {
+	let open = false;
+	return text.replace(MARKS, "'").replace(/"/g, (mark, at: number) => {
+		const [before, after] = [text.slice(0, at), text.slice(at + 1)];
+		if (!open && /\p{Nd}$/u.test(before)) return mark;
+		const [joins, leads] = [/[\p{L}\p{N}]$/u.test(before), /^[\p{L}\p{N}]/u.test(after)];
+		if (joins && leads) return mark;
+		open = leads;
+		return "'";
+	});
+}
+
+/**
+ * `text` as it stands between quotation marks, which it can't end (`kept`). In at most `room` signs;
+ * what is left out shows as `…`, within the marks. `held`: the most that is kept of such a text, so more was cut.
  */
 export function quotable(text: string, room: number, held: number): string {
-	const signs = [...plain(text).replace(DOUBLE, "'").replace(PAIR, "$1").replace(/,,+/g, ",")];
+	const signs = [...kept(plain(text))];
 	const cut = signs.length > room;
 	const shown = (cut ? signs.slice(0, room - 1) : signs).join("").trimEnd();
 	return cut || shown === "" || text.length >= held ? `${shown}…` : shown;

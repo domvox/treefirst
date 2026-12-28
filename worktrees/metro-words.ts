@@ -104,8 +104,8 @@ function shortened(name: string, room: number): string {
 	return `${signs.slice(0, room - 1 - end).join("")}…${signs.slice(-end).join("")}`;
 }
 
-/** What a wait is about: Metro's own words, and after them, as a quote alone, what an agent wrote. */
-export type Waits = { readonly words: string; readonly quote?: string };
+/** What a wait is about: Metro's own words, and after them, as a quote alone, what someone else wrote; `rest`: and Metro's again. */
+export type Waits = { readonly words: string; readonly quote?: string; readonly rest?: string };
 
 /** The most signs of a branch's name, and of what an agent wrote. */
 export type Rooms = { readonly branch: number; readonly quote: number };
@@ -114,7 +114,10 @@ const WHOLE: Rooms = { branch: Number.POSITIVE_INFINITY, quote: Number.POSITIVE_
 /** As much of a question or request, and of a draft's title, as the contract takes: one this long was cut before. */
 const [TEXT_HELD, TITLE_HELD] = [4000, 500];
 
-/** What `wait` of `line` is about. No text of an agent's is ever a sentence of Metro: it is told as the agent's, in quotes. */
+/**
+ * What `wait` of `line` is about. No text of an agent's is ever a sentence of Metro: it is told as the agent's, in
+ * quotes. So is a draft's title, but not whose it is: a person writes drafts as well, and who did is not told.
+ */
 export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): Waits {
 	const { checks } = line.stations;
 	const into = "into" in wait ? shortened(elsewhere(wait.into, line), rooms.branch) : "";
@@ -134,7 +137,11 @@ export function waitWords(t: T, line: Line, wait: Wait, rooms: Rooms = WHOLE): W
 				words: t(checks.kind === "skipped" ? "metroWaitSkipped" : "metroWaitUnchecked", wait.number, into),
 			};
 		case "send":
-			return { words: t("metroAgentDraft"), quote: quotable(wait.title, rooms.quote, TITLE_HELD) };
+			return {
+				words: t("metroDraftIs"),
+				quote: quotable(wait.title, rooms.quote, TITLE_HELD),
+				rest: t("metroDraftWaits"),
+			};
 		case "push":
 			return { words: t("metroWaitPush", wait.number) };
 		case "look":
