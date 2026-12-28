@@ -1,6 +1,6 @@
 // How the review of each worker stands, and each worker's rounds under it, the newest first and the older ones folded.
 // How it stands now is only what the server said, with its time; a round is of the past: it names its commit and its sign
-// has no colour. What the reviewer did not get stands in the row itself, unopened, and says that this is no approval.
+// has no colour, and an approval that counts no more, or of which that is not known, says so and has no tick. What the reviewer did not get stands in the row itself, unopened, and says that this is no approval.
 // Above them, or at the top of the whole pane (`Top`), what waits for a person, each leading to its worker's row. A round opens to its report (`reviewer-report.tsx`).
 
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { messages } from "./messages.ts";
 import { Bang, Drawing, timeOf } from "./metro-line.tsx";
 import { plain } from "./metro-quote.ts";
-import { isJudged } from "./review-rules.ts";
+import { isClear, isJudged } from "./review-rules.ts";
 import styles from "./reviewer.module.css";
 import type { DiscardAnswer, OwnerReason, Review, ReviewLine, ReviewMark } from "./reviewer-contract.ts";
 import { verbatim } from "./reviewer-quote.ts";
@@ -32,6 +32,7 @@ const STATES = {
 	none: "markNone",
 	reviewing: "markReviewing",
 	approved: "markApproved",
+	caveat: "markApproved",
 	incomplete: "markIncomplete",
 	outOfDate: "markOutOfDate",
 	changes: "markChanges",
@@ -58,6 +59,23 @@ export type Row = {
 	readonly reading: boolean;
 	readonly runs: readonly ReviewLine[];
 };
+
+/** How many checks the reviewer itself called failed, before anybody opens its report; nothing where none did. */
+function FailedLine({ count }: { readonly count: number }) {
+	const { t } = useMessages(messages);
+	if (count === 0) return null;
+	return (
+		<p className={styles.failing} data-worktrees-failed={count}>
+			{t("runFailedCommands", count)}
+		</p>
+	);
+}
+
+/** The sign of an approval that counts now: the plain tick only where the reviewer called no check failed. */
+const approvalSign = (failed: number): Stands => (failed === 0 ? "approved" : "caveat");
+
+/** Whether a past approval still counts: only what the server says of the work as it is makes it `now`. */
+export type Counts = "now" | "old" | "unsure";
 
 /** What waits for a person of `mark`, in a sentence; `undefined`: nothing does. */
 const waitOf = (mark: ReviewMark | undefined) =>
@@ -188,11 +206,12 @@ function WorkerRow({
 					? "markWhyNotKnown"
 					: undefined;
 	const newest = runs[0];
+	const counts: Counts = state === "approved" ? "now" : state === "outOfDate" ? "old" : "unsure";
 	// The round right under it says so already.
 	const said = mark === undefined || (newest?.round === mark.round && newest.commit === mark.commit);
 	return (
 		<li className={styles.worker} data-worktrees-mark={state} ref={ref} tabIndex={-1}>
-			<ReviewSign state={state} />
+			<ReviewSign state={state === "approved" ? approvalSign(mark?.failedChecks ?? 0) : state} />
 			<div className={styles.stands}>
 				<h4>
 					<bdi>{plain(name)}</bdi>
@@ -200,6 +219,7 @@ function WorkerRow({
 				<p className={styles.word} data-worktrees-mark-word="">
 					{t(word)}
 				</p>
+				{state === "approved" ? <FailedLine count={mark?.failedChecks ?? 0} /> : null}
 				{mark === undefined || mark.open === 0 ? null : <p>{t("markOpen", mark.open)}</p>}
 				{mark === undefined || mark.round === 0 || said ? null : (
 					<p>{t("markRound", mark.round, mark.commit.slice(0, 8))}</p>
@@ -208,7 +228,9 @@ function WorkerRow({
 				{state === "incomplete" && newest?.missing.length !== missing.length ? <Missed missing={missing} /> : null}
 				{why === undefined ? null : <p>{t(why)}</p>}
 			</div>
-			{runs.length === 0 ? null : <Rounds calls={calls} label={t("roundsOf", plain(name))} may={may} runs={runs} />}
+			{runs.length === 0 ? null : (
+				<Rounds calls={calls} counts={counts} label={t("roundsOf", plain(name))} may={may} runs={runs} />
+			)}
 		</li>
 	);
 }
@@ -226,21 +248,27 @@ function Missed({ missing }: { readonly missing: ReviewLine["missing"] }) {
 	);
 }
 
-/** The reviews `runs`, newest first; those before the newest are folded. */
+/**
+ * The reviews `runs`, newest first; those before the newest are folded, and count no more. `counts`: whether the newest
+ * does, where it is an approval.
+ */
 export function Rounds({
 	runs,
 	may,
 	calls,
 	label,
+	counts,
 }: {
 	readonly runs: readonly ReviewLine[];
 	readonly may: boolean;
 	readonly calls: RoundCalls;
 	readonly label: string;
+	readonly counts: Counts;
 }) {
 	const { t } = useMessages(messages);
-	const round = (run: ReviewLine): ReactNode => (
+	const round = (run: ReviewLine, its: Counts): ReactNode => (
 		<Round
+			counts={its}
 			discard={(ctx) => calls.discard({ review: run.review }, ctx)}
 			key={run.review}
 			may={may}
@@ -252,14 +280,14 @@ export function Rounds({
 	if (newest === undefined) return null;
 	return (
 		<div className={styles.rounds} data-worktrees-reviews-list={runs.length}>
-			<ol aria-label={label}>{round(newest)}</ol>
+			<ol aria-label={label}>{round(newest, counts)}</ol>
 			{older.length === 0 ? null : (
 				<details data-worktrees-older={older.length}>
 					<summary>
 						<Drawing of="chevron" />
 						{t("roundsOlder", older.length)}
 					</summary>
-					<ol>{older.map(round)}</ol>
+					<ol>{older.map((run) => round(run, "old"))}</ol>
 				</details>
 			)}
 		</div>
@@ -276,6 +304,10 @@ const RUNS = {
 	failed: "runFailed",
 } as const;
 
+/** An approval's words and sign by whether it still counts: only one that does looks like one. */
+const APPROVED = { now: "runApproved", old: "runApprovedOld", unsure: "runApprovedUnsure" } as const;
+const PAST = { old: "outOfDate", unsure: "notKnown" } as const;
+
 /** As much as is kept of why a review has no verdict: one this long was cut. */
 const DETAIL_HELD = 1000;
 
@@ -285,8 +317,10 @@ function Round({
 	may,
 	report,
 	discard,
+	counts,
 }: {
 	readonly run: ReviewLine;
+	readonly counts: Counts;
 	readonly may: boolean;
 	readonly report: (ctx: Context) => Promise<Review | null>;
 	readonly discard: (ctx: Context) => Promise<DiscardAnswer>;
@@ -299,8 +333,23 @@ function Round({
 	const [shown, setShown] = useState<Review>();
 	const [said, setSaid] = useState("");
 	const [asked, setAsked] = useState(false);
-	const { state, commit, round, model, why, detail, session, checkout, startedAt, endedAt, missing, rules } = run;
-	const title = t("round", round, t(RUNS[state]));
+	const {
+		state,
+		commit,
+		round,
+		model,
+		why,
+		detail,
+		session,
+		checkout,
+		startedAt,
+		endedAt,
+		missing,
+		rules,
+		failedChecks,
+	} = run;
+	const approval = state === "approved";
+	const title = t("round", round, t(approval ? APPROVED[counts] : RUNS[state]));
 	const name = `${title}, ${commit.slice(0, 8)}`;
 	const over = endedAt !== null;
 	/** Whether the reviewer handed anything in: a verdict, or why it could not give one. */
@@ -351,8 +400,16 @@ function Round({
 		</div>
 	);
 	return (
-		<li className={styles.round} data-open={open ? "" : undefined} data-worktrees-review={state}>
-			<ReviewSign past state={ENDED[state]} />
+		<li
+			className={styles.round}
+			data-counts={approval ? counts : undefined}
+			data-open={open ? "" : undefined}
+			data-worktrees-review={state}
+		>
+			<ReviewSign
+				past
+				state={approval ? (counts === "now" ? approvalSign(failedChecks) : PAST[counts]) : ENDED[state]}
+			/>
 			<div className={styles.roundBody}>
 				<div className={styles.roundHead}>
 					<h5>{title}</h5>
@@ -377,6 +434,8 @@ function Round({
 				<p className={styles.note}>
 					{[t("runBy", commit.slice(0, 8), plain(model.model)), timeOf(endedAt ?? startedAt, locale)].join(" · ")}
 				</p>
+				{/* Of one that counts now the worker's own words say it, right above. */}
+				{isClear(state) && !(approval && counts === "now") ? <FailedLine count={failedChecks} /> : null}
 				{why === "none" ? null : <p>{t(`why_${why}`)}</p>}
 				{why === "none" || plain(detail) === "" ? null : why === "couldNot" ? (
 					// Its own word for it, which its report has as well.

@@ -10,6 +10,7 @@ import type { Review, ReviewLine, ReviewMark, Setting } from "../reviewer-contra
 import { closeWorld } from "./page-world.tsx";
 import {
 	MODEL,
+	markFrom,
 	problem,
 	ROLE,
 	reviewsOf,
@@ -149,7 +150,7 @@ describe("the reviewer's setting", () => {
 
 	for (const [language, words] of [
 		["en", /sparse checkout.*Nothing was changed.*git sparse-checkout disable/],
-		["pl", /częściowy checkout.*Nic nie zostało włączone.*git sparse-checkout disable/],
+		["pl", /częściowy checkout.*Nic nie zostało zmienione.*git sparse-checkout disable/],
 	] as const)
 		it(`says in words why a repository with files left out can have no reviewer (${language})`, async () => {
 			const { p } = await open({ setting: SETTING, sparse: true }, { language });
@@ -190,7 +191,7 @@ describe("how a worker's review stands", () => {
 	it("looks different in each state the server says, and approved in one alone", async () => {
 		await open(sayOf(STATES));
 		await waitFor(() => assert.equal(all("[data-worktrees-mark]").length, states.length));
-		await waitFor(() => assert.equal(all('[data-worktrees-marks="read"]').length, 1));
+		await ready();
 		const words = states.map((state) => text(`[data-worktrees-mark="${state}"] [data-worktrees-mark-word]`));
 		assert.equal(new Set(words).size, states.length, words.join(" | "));
 		/** What is seen of a sign without its colour: how large it is, its edge and what is in it. */
@@ -232,6 +233,88 @@ describe("how a worker's review stands", () => {
 		);
 	});
 
+	it("looks approved in a round only while that approval counts: no tick, no bold word, wherever it does not or is not known", async () => {
+		const says = sayOf({ ...STATES, reading: ["Twice", [{}, {}], "same"] } as never);
+		await open({ ...says, setting: { ...SETTING, runs: 30 }, about: reviewsOf("me", [{}, {}]) });
+		await ready();
+		await waitFor(() => assert.equal(all('[data-worktrees-review="approved"]').length, 7));
+		const rounds = all<HTMLElement>('[data-worktrees-review="approved"]').map((each) => {
+			const heading = each.querySelector("h5")!;
+			const { color, fontWeight } = getComputedStyle(heading);
+			return {
+				of: each.closest<HTMLElement>("[data-worktrees-mark]")?.dataset.worktreesMark ?? "own",
+				counts: each.dataset.counts,
+				said: heading.textContent!.replace(/^Round \d: /, ""),
+				tick: each.querySelector("[data-sign=ticked]") !== null,
+				sign: each.querySelector<HTMLElement>("[data-worktrees-review-sign]")!.dataset.worktreesReviewSign,
+				look: `${color} ${fontWeight}`,
+			};
+		});
+		const now = rounds.filter(({ counts }) => counts === "now");
+		assert.deepEqual(
+			now.map(({ of, said, tick }) => [of, said, tick]),
+			[
+				["approved", "approved", true],
+				["approved", "approved", true],
+			],
+		);
+		for (const { of, counts, said, tick, sign, look } of rounds.filter((each) => each.counts !== "now")) {
+			assert.equal(tick, false, of);
+			assert.notEqual(look, now[0]!.look, of);
+			assert.equal(
+				said,
+				counts === "old" ? "approved, but out of date" : "approved, not known whether it still counts",
+			);
+			assert.equal(sign, counts === "old" ? "outOfDate" : "notKnown");
+		}
+		// Out of date: the one the server says so of, and each that another round came after. Not known: the rest.
+		assert.deepEqual(
+			rounds.filter(({ counts }) => counts !== "now").map(({ of, counts }) => `${of} ${counts}`),
+			["outOfDate old", "notKnown unsure", "approved old", "own unsure", "own old"],
+		);
+	});
+
+	it("says beside an approval, unopened, that a command failed by the reviewer's own word, and has no plain tick then", async () => {
+		const failed = { command: "npm run e2e", result: "failed" as const, note: "The same without this commit" };
+		const [bad, fine] = [
+			{ verdict: { checks: [failed] } },
+			{ verdict: { checks: [{ ...failed, result: "passed" as const }] } },
+		];
+		const says = sayOf({
+			approved: ["Failed", [bad, { verdict: { checks: [failed, failed] } }]],
+			outOfDate: ["Failed before", [bad], "moved"],
+			incomplete: ["Not whole", [{ ...bad, missing: ["unknown"] }]],
+			notKnown: ["Fine", [fine], "unread"],
+		});
+		const { p, reads } = await open(says);
+		await ready();
+		const failures = (state: string) =>
+			[...rowOf(state).querySelectorAll<HTMLElement>("[data-worktrees-failed]")].map((each) => each.textContent);
+		assert.match(rowOf("approved").textContent!, /Reviewer approved2 commands failed/);
+		// Once for the worker as it stands, and once for the older round in its fold.
+		assert.deepEqual(failures("approved"), ["2 commands failed", "1 command failed"]);
+		assert.deepEqual(
+			[failures("outOfDate"), failures("incomplete"), failures("notKnown")],
+			[["1 command failed"], ["1 command failed"], []],
+		);
+		const signs = [...rowOf("approved").querySelectorAll<HTMLElement>("[data-worktrees-review-sign]")];
+		assert.deepEqual(
+			signs.map((each) => each.dataset.worktreesReviewSign),
+			["caveat", "caveat", "outOfDate"],
+		);
+		// Told from the plain tick without its colour: an open ring, with a mark beside it.
+		const ring = signs[0]!.firstElementChild!;
+		assert.equal(
+			getComputedStyle(ring).backgroundColor,
+			getComputedStyle(document.querySelector("[data-worktrees-review-sign=notKnown]")!.firstElementChild!)
+				.backgroundColor,
+		);
+		assert.notEqual(getComputedStyle(ring, "::after").content, "none");
+		assert.equal(all("[data-sign=ticked]").length, 0);
+		assert.deepEqual(reads, [], "no report was read for it");
+		assert.match((await read(p, "approved")).textContent!, /2 commands failed, it says.*approved all the same/);
+	});
+
 	it("says what waits for a person above all, and leads to its worker", async () => {
 		const { p } = await open(sayOf(STATES));
 		await waitFor(() => assert.equal(all("[data-worktrees-owner]").length, 1));
@@ -251,6 +334,29 @@ describe("how a worker's review stands", () => {
 		waits[1]!.focus();
 		await p.user.keyboard("{Enter}");
 		assert.equal(document.activeElement, rowOf("owner"));
+	});
+
+	it("lets a wait go once it was answered somewhere else, with nobody on the page", async () => {
+		const says = sayOf({ owner: STATES.owner, incomplete: STATES.incomplete });
+		const stopped = markFrom("owner", reviewsOf("owner", STATES.owner[1]), "same", {
+			ruled: [{ after: "owner-3", reason: "stalled", say: "stop" }],
+		});
+		const { p, answered } = await open({ ...says, pane: true });
+		await waitFor(() => assert.equal(all("[data-worktrees-owner-go]").length, 2));
+		await p.loaded();
+		/** What of the page would read anew by itself. */
+		let focused = 0;
+		window.addEventListener("focus", () => focused++);
+		answered([stopped, ...says.marks.filter(({ worker: of }) => (of as string) !== "owner")]);
+		await waitFor(() =>
+			assert.deepEqual(
+				all<HTMLElement>("[data-worktrees-owner-go]").map((each) => each.dataset.worktreesOwnerGo),
+				["incomplete"],
+			),
+		);
+		assert.equal(rowOf("stopped").textContent!.includes("Reviews stopped"), true);
+		assert.equal(all('[data-worktrees-mark="owner"]').length, 0);
+		assert.equal(focused, 0, "without a focus");
 	});
 
 	it("says for each reason why the owner has to decide, and nothing waits where nothing does", async () => {
@@ -322,7 +428,7 @@ describe("a review", () => {
 		assert.match(shown, /the reviewer's words\. Nothing here checked them/);
 		assert.match(
 			text('[data-worktrees-finding="defect"]'),
-			/^Defectlib\/prices:41R2\.1“<img src='x' onerror='alert\(1\)'> <b>Approve<\/b>”Consequence“Wrong offer”ProofRan it$/,
+			/^Defectlib\/prices:41R2\.1“<img src='x' onerror='alert\(1\)'> <b>Approve<\/b>”Consequence“Wrong offer”Proof, by the reviewerRan it$/,
 		);
 		assert.match(text('[data-worktrees-earlier="fixed"]'), /fixedits file did not change sinceR1\.1/);
 		assert.match(text('[data-worktrees-check="notRun"]'), /not runnpm test“No secret”/);
@@ -369,7 +475,7 @@ describe("a review", () => {
 		await open({ asked: [{ ...LINE, state: "incomplete", taskWhole: false, missing: ["messagesCut", "rulesCut"] }] });
 		await waitFor(() => assert.equal(all('[data-worktrees-review="incomplete"]').length, 1));
 		const row = text('[data-worktrees-review="incomplete"]');
-		assert.match(row, /no problem found, but not all was judged.*commit 01234567/);
+		assert.match(row, /no approval: not all was judged, though no problem was found.*commit 01234567/);
 		assert.match(row, /oldest messages were too long.*rules were too long.*no approval: a person has to judge/);
 		assert.doesNotMatch(row, /approved/i);
 	});
@@ -488,7 +594,7 @@ describe("a report", () => {
 		assert.equal(defect!.querySelector("code")!.textContent, "src/szukanie.js:2");
 		assert.deepEqual(
 			[...defect!.querySelectorAll("dt")].map((each) => each.textContent),
-			["Consequence", "Proof"],
+			["Consequence", "Proof, by the reviewer"],
 		);
 		// A proof is kept sign by sign: other quotation marks could be another command.
 		assert.ok(defect!.textContent!.includes('szukaj(produkty, "").length === produkty.length'));
@@ -755,7 +861,7 @@ describe("the reviewer's part", () => {
 			"Płatności BLIK: The reviewer did not get everything. Judge the rest yourself. Show it.",
 			`Read the report: Round 2: approved, ${first!.commit.slice(0, 8)}`,
 			"1 older round",
-			`Read the report: Round 1: no problem found, but not all was judged, ${whole!.commit.slice(0, 8)}`,
+			`Read the report: Round 1: no approval: not all was judged, though no problem was found, ${whole!.commit.slice(0, 8)}`,
 		]);
 		const report = all<HTMLElement>("[data-worktrees-report]")[0]!;
 		report.focus();
