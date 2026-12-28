@@ -25,6 +25,7 @@ import {
 	epochNow,
 	type FacetHost,
 	forbidden,
+	invalid,
 	isChordError,
 	type PersonId,
 	type PiRoamPrincipal,
@@ -53,7 +54,7 @@ import { placeReachNow } from "@earendil-works/pi-roam/v1/server/files";
 import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { Jobs } from "./jobs.ts";
-import { type Reaching, reachedFor } from "./machine.ts";
+import { mayUse, type Reaching, reachedFor } from "./machine.ts";
 import { messages } from "./messages.ts";
 import { parentOf } from "./names.ts";
 import { mayMakeIn, sessionNow } from "./places.ts";
@@ -66,6 +67,7 @@ import {
 	fullLook,
 	instructionsAbove,
 	instructs,
+	isSparse,
 	makeCheckout,
 	placed,
 	removeCheckout,
@@ -342,6 +344,14 @@ async function turnOn(
 	const { role } = granted;
 	if (!(await personStands(work, person, role, root))) return refused("noRole");
 	if ((await offers(work.host, role.project, model, root)) !== true) return refused("notOffered");
+	// What can't be told now, each start asks again.
+	const sparse = await reached(work, role.machine, root)
+		.then((env) => isSparse(env, role.repository, root))
+		.catch(() => undefined);
+	if (sparse === true)
+		throw invalid("args", "worktrees: no reviews in a repository with a sparse checkout", {
+			message: messages.message("sparseReviewer"),
+		});
 	const before = await settingOf(role, root);
 	const same = before?.person === person ? before : { setting: uuidv7() as SettingId, since: epochNow() };
 	const setting: Setting = {
@@ -448,6 +458,9 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 			const dirty = unfinished(key, at);
 			const review = rows.at(-1)!.line;
 			if (dirty !== undefined) return dirty;
+			// Git was read since all this was asked: told only to whom it may still be told.
+			const still = await going(root);
+			if (still !== undefined) return still;
 			if (then.kind === "approved") return { kind: "approved", review };
 			return { kind: "incomplete", review, why: missingWords(review.missing) };
 		}
@@ -619,7 +632,12 @@ async function askOwner(
 		key: row.key,
 		rounds: rounds(rows),
 		open: open.map(({ finding }) => finding),
-		lost: lately.map(({ line }) => [LOST[line.why as keyof typeof LOST], line.detail].filter(Boolean).join(": ")),
+		lost: lately.map(({ line: { why, detail } }) => {
+			const reason = LOST[why as keyof typeof LOST];
+			// Its summary is the one detail a reviewer writes itself.
+			if (why === "couldNot") return { why: reason, said: detail };
+			return { why: detail === "" ? reason : `${reason}: ${detail}`, said: "" };
+		}),
 		model: model.model,
 		commit,
 		used: await work.reviews.used({ setting: setting.setting }, root),
@@ -717,6 +735,9 @@ async function startRun(
 	let missing: Missing[];
 	try {
 		const env = await reached(work, role.machine, root);
+		const sparse = await isSparse(env, role.repository, root);
+		if (sparse === undefined) return no("whether this repository can be laid out whole can't be told now: ask again");
+		if (sparse) return no(SPARSE);
 		folder = await folderFor(env, role.repository, root);
 		const above = await instructionsAbove(env, role.repository, root);
 		if (above !== undefined) return no(instructing(above));
@@ -771,6 +792,10 @@ async function startRun(
 	return "why" in now ? now : { kind: "reviewing", review: now.line };
 }
 
+const SPARSE =
+	"this repository has a sparse checkout: files are left out of it on purpose, so the commit can't be laid out whole, and " +
+	"no review can start here. None was counted. Don't work around it: tell the person that this work is not reviewed, and " +
+	"that `git sparse-checkout disable` in the main checkout would allow it";
 const instructing = (path: string) =>
 	`${path} would instruct the reviewer. A person has to look at it and take it away: nothing belongs there but worktrees`;
 
@@ -1059,7 +1084,7 @@ async function marks(
 	const workers = await store.rows({ orchestrator: session }, root);
 	const setting = await reviews.setting({ session }, root);
 	const usedUp = setting !== null && (await reviews.used({ setting: setting.setting }, root)) >= setting.runs;
-	const found: ReviewMark[] = [];
+	const found: { readonly row: WorkerRow; readonly read: boolean; mark(read: boolean): ReviewMark }[] = [];
 	for (const row of workers) {
 		if (gone?.aborted === true) break;
 		const rows = await reviews.runs({ worker: row.worker }, root);
@@ -1085,9 +1110,22 @@ async function marks(
 		const open = asked.findLast(({ say, after }) => say === "open" && after === last?.line.review);
 		const waits = open?.reason ?? (usedUp ? "runs" : undefined);
 		const lines = rows.map(({ line }) => line);
-		found.push({ worker: row.worker, session: row.session, ...markOf(lines, rulings(asked), waits, now) });
+		const about = { worker: row.worker, session: row.session };
+		const mark = (read: boolean) => ({ ...about, ...markOf(lines, rulings(asked), waits, read ? now : undefined) });
+		found.push({ row, read: now !== undefined, mark });
 	}
-	return found;
+	// Reading takes a while: what git said is told only to whom may still use the machine it was read on.
+	const may = new Map<string, boolean>();
+	for (const { row, read } of found)
+		if (read && !may.has(row.machine))
+			may.set(
+				row.machine,
+				await mayUse(reaching, session, row.machine as MachineId, caller, root).then(
+					() => true,
+					() => false,
+				),
+			);
+	return found.map(({ row, mark }) => mark(may.get(row.machine) === true));
 }
 
 /** Removes the checkout of run `run`, which is over, for person `person`; never forced. */
@@ -1119,6 +1157,14 @@ async function discard(work: Reviewing, run: ReviewRow, person: PersonId, root: 
 				of,
 				async () => {
 					await reviews.made({ review, checkout: "notKnown" }, root);
+					// Last of all: both were asked for before anything here was looked at.
+					const caller = { kind: "person", person } as const;
+					if (!(await ticksOn(host, at, caller, root)).includes("configure"))
+						return "you may no longer configure this session's agents";
+					return mayUse(reaching, at, run.machine as MachineId, caller, root).then(
+						() => undefined,
+						() => "you may no longer use its machine",
+					);
 				},
 				root,
 			).catch((): DiscardAnswer => ({ kind: "unclear", detail: "the machine stopped answering" }));

@@ -79,7 +79,8 @@ export function reviewTools(session: SessionId): readonly CodeModeTool[] {
 				"`defect`, `rule` or `proof` blocks, `advice` never does; `file` and `line` in the commit, or in the base for " +
 				'what was taken away (`""` and 0 only for missing proof); `what` is wrong, its `consequence`, how it was `shown`. ' +
 				"`earlier`: one for each earlier problem that is open: `fixed`, `open` or `notKnown`, and how that was `shown`. " +
-				"`checks`: what you ran. `unverified`: what you did not check. After an error nothing was kept: put it right and " +
+				"`checks`: what you ran; one that `failed` needs a `note` why it does not concern this commit before you approve. " +
+				"`unverified`: what you did not check. After an error nothing was kept: put it right and " +
 				"call it again.",
 			parameters: Verdict,
 			structuredOutputSchema: obj({ state: ReviewState, open: int(), note: str() }),

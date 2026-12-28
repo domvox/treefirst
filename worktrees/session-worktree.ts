@@ -96,6 +96,20 @@ export function serveSessionWorktree(host: FacetHost<PiRoamPrincipal>, jobs: Job
 				);
 				return awaitWithContext(making, ctx);
 			};
+			/**
+			 * What `act` answers, for a caller that may go at any moment, a gate as its agent is stopped or a page as it is
+			 * closed: only the waiting ends with it, and nothing the store has begun is cut off.
+			 */
+			const answerTo = <T>(
+				ctx: Ctx,
+				act: (reads: Pick<Making, "reaching" | "store">, root: Ctx<PiRoamPrincipal>) => Promise<T>,
+			): Promise<T> => {
+				const answer = runtime.value.host.root(async (root) => {
+					const own = { things: await root.get(Things, {}), keep: reaching.keep };
+					return act({ reaching: own, store: await root.get(WorktreeStore, {}) }, root);
+				}, BACKGROUND_CONTEXT);
+				return awaitWithContext(answer, ctx);
+			};
 			return {
 				worktrees: self.list("worktrees", [
 					[person ? store.worktrees.ofSession : store.told.ofSession, { session }],
@@ -104,40 +118,47 @@ export function serveSessionWorktree(host: FacetHost<PiRoamPrincipal>, jobs: Job
 					byPerson((env, from, ledger, root) => makeNew(env, from, slugOf(session), ledger, root), ctx),
 				attach: ({ ref }, ctx) =>
 					byPerson((env, from, ledger, root) => makeOnBranch(env, from, namedBranch(ref), ledger, root), ctx),
-				own: async ({ at }, ctx) => told(ownAt(await store.rows({ session }, ctx), at)),
-				amiss: async ({ at }, ctx) => {
-					const own = ownAt(await store.rows({ session }, ctx), at);
-					if (own === null) return "";
-					let env: ExecutionEnv;
-					try {
-						env = await reachedFor(reaching, session, at.machine, caller, ctx);
-					} catch (error) {
-						// The caller's own missing Use says nothing of the worktree, nor of the agents, who have theirs.
-						if (isChordError(error) && error.code === "forbidden") return "";
-						throw error;
-					}
-					const why = await answering(standing(env, at.folder, own, ctx, person));
-					return (why ?? "").slice(0, 1000);
-				},
-				where: async ({ at }, ctx): Promise<WhereAnswer> => {
-					const env = await reachedFor(reaching, session, at.machine, caller, ctx);
-					const folder = await placed(env, at.folder, ctx);
-					const known = await store.repositoryAt({ machine: at.machine, folder }, ctx);
-					const where = await answering(whereIs(env, folder, known, ctx));
-					// A worktree that lost its `.git` is in none, whatever is further up.
-					if (where.kind === "refused" && where.reason === "changed") return { kind: "notRepository" };
-					if (where.kind === "refused")
-						return where.reason === "notRepository" || where.reason === "gitMissing"
-							? { kind: where.reason }
-							: { kind: "failed", detail: person ? where.detail : "git failed" };
-					return {
-						kind: "repository",
-						repository: where.repository,
-						folder: where.top,
-						branch: where.branch,
-						worktree: told(ownAt(await store.rows({ session }, ctx), { machine: at.machine, folder: where.top })),
-					};
-				},
+				own: ({ at }, ctx) =>
+					answerTo(ctx, async (own, root) => told(ownAt(await own.store.rows({ session }, root), at))),
+				amiss: ({ at }, ctx) =>
+					answerTo(ctx, async (reads, root) => {
+						const own = ownAt(await reads.store.rows({ session }, root), at);
+						if (own === null) return "";
+						let env: ExecutionEnv;
+						try {
+							env = await reachedFor(reads.reaching, session, at.machine, caller, root);
+						} catch (error) {
+							// The caller's own missing Use says nothing of the worktree, nor of the agents, who have theirs.
+							if (isChordError(error) && error.code === "forbidden") return "";
+							throw error;
+						}
+						const why = await answering(standing(env, at.folder, own, root, person));
+						return (why ?? "").slice(0, 1000);
+					}),
+				where: ({ at }, ctx) =>
+					answerTo(ctx, async (reads, root): Promise<WhereAnswer> => {
+						const env = await reachedFor(reads.reaching, session, at.machine, caller, root);
+						const folder = await placed(env, at.folder, root);
+						const known = await reads.store.repositoryAt({ machine: at.machine, folder }, root);
+						const where = await answering(whereIs(env, folder, known, root));
+						// A worktree that lost its `.git` is in none, whatever is further up.
+						if (where.kind === "refused" && where.reason === "changed") return { kind: "notRepository" };
+						if (where.kind === "refused")
+							return where.reason === "notRepository" || where.reason === "gitMissing"
+								? { kind: where.reason }
+								: { kind: "failed", detail: person ? where.detail : "git failed" };
+						const own = ownAt(await reads.store.rows({ session }, root), {
+							machine: at.machine,
+							folder: where.top,
+						});
+						return {
+							kind: "repository",
+							repository: where.repository,
+							folder: where.top,
+							branch: where.branch,
+							worktree: told(own),
+						};
+					}),
 			};
 		},
 		{ admit: admitPresent },

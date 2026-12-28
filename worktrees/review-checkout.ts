@@ -141,6 +141,19 @@ export async function rulesAt(
 }
 
 /**
+ * Whether `repository`'s main checkout is a sparse one: a worktree made from it would be, too, and lack what it leaves
+ * out, which no look can tell from files taken away. `undefined`: git can't say. A whole one is not made in its place: what
+ * is left out is so because it is large, or not even here, and the setting may be every worktree's.
+ */
+export async function isSparse(env: ExecutionEnv, repository: string, context: Context): Promise<boolean | undefined> {
+	const asked = await git(env, repository, ["config", "--type=bool", "--get", "core.sparseCheckout"], context);
+	if (asked.kind !== "ran") return undefined;
+	if (asked.exitCode === 0) return asked.stdout.trim() === "true";
+	// Git's word for a setting nobody made.
+	return asked.exitCode === 1 ? false : undefined;
+}
+
+/**
  * Makes the checkout of `of.commit` at `of.path`, right below the folder of the repository's worktrees; under the
  * repository's and the path's lock. `left`: whether something of it may be there although it was not made.
  */
@@ -323,13 +336,13 @@ const REFUSED = 128;
 
 /**
  * Removes the checkout of a review that is over, asked plainly and never forced: git refuses it with changed or new files
- * in it. `begun` is told right before its lock goes: from there on only a clear end says how it stands. Under the
- * repository's and the path's lock.
+ * in it. `begun` is asked right before its lock goes, for the last time whether it may: why not, or `undefined`, from where
+ * on only a clear end says how it stands. Under the repository's and the path's lock.
  */
 export async function removeCheckout(
 	env: ExecutionEnv,
 	of: Checkout,
-	begun: () => Promise<void>,
+	begun: () => Promise<string | undefined>,
 	context: Context,
 ): Promise<DiscardAnswer> {
 	const { repository, path, review } = of;
@@ -340,7 +353,8 @@ export async function removeCheckout(
 	const inside = await processesIn(env, path, context);
 	if (inside === undefined) return kept("which programs run in it can't be told");
 	if (inside.length > 0) return kept(`${inside.join(", ")} runs in it`);
-	await begun();
+	const against = await begun();
+	if (against !== undefined) return kept(against);
 	const lock = ["worktree", "lock", "--reason", claimOfReview(review), path];
 	/** Its lock put back, and seen there. */
 	const relocked = async () => {

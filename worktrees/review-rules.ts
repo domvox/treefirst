@@ -162,6 +162,10 @@ export function judged(
 	const open = still + blocking;
 	if (verdict.verdict === "approve" && open > 0)
 		return `${open} problems that block are open, so the verdict can't be \`approve\``;
+	// Whether that holds is for a person to say, who finds it in the report: that it is said is what can be asked for.
+	const failed = verdict.checks.find(({ result, note }) => result === "failed" && note.trim() === "");
+	if (verdict.verdict === "approve" && failed !== undefined)
+		return `\`${failed.command.slice(0, 200)}\` failed: say in its \`note\` why that does not concern this commit, or don't approve`;
 	if (verdict.verdict === "changes" && open === 0)
 		return "no problem that blocks is open, so the verdict can't be `changes`: advice never blocks";
 	const fewer = before.length === 0 ? "first" : open < Math.min(...before) ? "yes" : "no";

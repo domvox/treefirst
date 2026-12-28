@@ -17,6 +17,7 @@ import {
 	fullLook,
 	instructionsAbove,
 	instructs,
+	isSparse,
 	makeCheckout,
 	placed,
 	quickLook,
@@ -219,6 +220,52 @@ describe("a checkout", () => {
 	});
 });
 
+describe("a repository with a sparse checkout", () => {
+	/** A clone whose main checkout leaves `app` out, told so in either of git's ways. */
+	const sparse = async (name: string, how: "cone" | "shared") => {
+		const repository = join(at.dir, name);
+		git(at.dir, "clone", "--quiet", at.origin, repository);
+		if (how === "cone") git(repository, "sparse-checkout", "set", "other");
+		else {
+			git(repository, "config", "core.sparseCheckout", "true");
+			await writeFile(join(repository, ".git", "info", "sparse-checkout"), "/readme\n");
+			git(repository, "read-tree", "-mu", "HEAD");
+		}
+		assert.equal(existsSync(join(repository, "app", "index")), false);
+		return repository;
+	};
+
+	it("is known as one before anything is made, whichever way it was told", async () => {
+		for (const how of ["cone", "shared"] as const)
+			assert.equal(await isSparse(env, await sparse(how, how), context), true);
+		assert.equal(await isSparse(env, at.shop, context), false);
+	});
+
+	it("is only what the main checkout is: a worktree of its own, or one turned off, makes a whole checkout", async () => {
+		const repository = await sparse("own", "cone");
+		git(repository, "sparse-checkout", "disable");
+		const other = join(at.dir, "own-other");
+		git(repository, "worktree", "add", "--quiet", "--detach", other);
+		git(other, "sparse-checkout", "set", "other");
+		assert.equal(await isSparse(env, repository, context), false);
+		const review = "own" as ReviewId;
+		const path = join(`${repository}.worktrees`, "review-own");
+		const of = { review, repository, path, commit: git(repository, "rev-parse", "HEAD") };
+		assert.deepEqual(await makeCheckout(env, of, context), { kind: "made" });
+		assert.deepEqual((await fullLook(env, of, context)).look, { kind: "intact" });
+	});
+
+	it("is not taken for whole while git can't say", async () => {
+		const slow = timingOut(at.shop, (argv) => argv.includes("core.sparseCheckout"));
+		assert.equal(await isSparse(slow, at.shop, context), undefined);
+		// A setting git can't read is none that says no.
+		const other = join(at.dir, "unreadable");
+		git(at.dir, "clone", "--quiet", at.origin, other);
+		git(other, "config", "core.sparseCheckout", "perhaps");
+		assert.equal(await isSparse(env, other, context), undefined);
+	});
+});
+
 describe("a finding's place", () => {
 	it("is a line of a file in the commit or in its base", async () => {
 		const of = await checkout();
@@ -349,7 +396,15 @@ describe("what is read for a review", () => {
 describe("removing a checkout", () => {
 	const removed = async (of: Checkout, on = env) => {
 		let begun = 0;
-		const answer = await removeCheckout(on, of, async () => void begun++, context);
+		const answer = await removeCheckout(
+			on,
+			of,
+			async () => {
+				begun++;
+				return undefined;
+			},
+			context,
+		);
 		return { answer, begun };
 	};
 	const locked = (of: Checkout) =>

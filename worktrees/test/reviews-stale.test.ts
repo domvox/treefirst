@@ -12,12 +12,16 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
 	type Reference,
+	Workspace,
 	withAbortSignal,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { TestHarness } from "@earendil-works/pi-roam/v1/testing";
+import { SessionWorktree } from "../contract.ts";
 import { SessionReviews } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
+import { isWorking } from "../session.ts";
 import { SessionWorkers } from "../workers-contract.ts";
 import { amid } from "./between.ts";
 import { git, mainState } from "./repositories.ts";
@@ -524,8 +528,19 @@ describe("a caller that goes right after it asked", () => {
 			["workerModel", owner, h.session, (own, ctx) => own.workerModel({}, ctx)],
 			["marks", owner, h.session, (own, ctx) => own.marks({}, ctx)],
 		];
+		// The older reads of a session's worktree, which a worker's gate asks for each command.
+		const [worker] = await r.o.rowsOf(h);
+		const itself = await r.w.t.client({ kind: "worker", session: worker!.session as never }, context);
+		const at = { machine: r.w.machine, folder: worker!.path } as never;
+		const older = (name: "own" | "amiss" | "where"): (typeof calls)[number] => [
+			name,
+			itself,
+			worker!.session,
+			async (_own, ctx) =>
+				(await ctx.get(SessionWorktree, { session: worker!.session as never }))[name]({ at }, ctx),
+		];
 		// Gone at once, with the call itself, and then a turn later each time: some while it is under way.
-		for (const [name, link, session, call] of calls) {
+		for (const [name, link, session, call] of [...calls, older("own"), older("amiss"), older("where")]) {
 			for (let turns = 0; turns < 40; turns++) {
 				const gone = new AbortController();
 				await link
@@ -547,6 +562,117 @@ describe("a caller that goes right after it asked", () => {
 		}
 		assert.equal(await r.mark(h), "stopped");
 	});
+});
+
+describe("a right that is lost at the last moment", () => {
+	/** An approved worker of an orchestrator that Bo may configure, with the reviewer in Bo's name; Bo loses what is told. */
+	const ofBo = async (key: string) => {
+		const { h, place } = await r.orchestrator(`Rights ${key}`);
+		const bo = await helper(r.w, h, [{ workspace: place.workspace } as unknown as TestHarness]);
+		assert.equal((await r.setReviewer(h, { model: r.reviewer, runs: 5 }, bo.who)).kind, "on");
+		await r.worked(h, key);
+		assert.equal(await kind(r.ask(h, key)), "approved");
+		return { h, bo };
+	};
+	/** While the worker's worktree is read for the last time: its commit's files come last. */
+	const LAST = ["after", "rev-parse --verify", "merge-base"] as const;
+
+	it("tells the orchestrator of no approval", async () => {
+		const { h, bo } = await ofBo("told");
+		const lose = () => bo.lose("configure");
+		const { answer } = await amid(r.w.at.dir, LAST[0], LAST[1], lose, () => r.ask(h, "told", 0), LAST[2]);
+		assert.equal(answer.kind, "refused", JSON.stringify(answer));
+	});
+
+	it("tells a person who may no longer use the machine nothing that git said", async () => {
+		const { h, bo } = await ofBo("read");
+		const marks = () => r.person(h.session, (reviews, ctx) => reviews.marks({}, ctx), bo.who);
+		assert.equal((await marks())[0]!.state, "approved");
+		const { answer } = await amid(r.w.at.dir, LAST[0], LAST[1], () => bo.lose("use"), marks, LAST[2]);
+		assert.equal(answer[0]!.state, "notKnown");
+	});
+
+	for (const right of ["configure", "use"] as const)
+		it(`removes no checkout (${right})`, async () => {
+			const { h, bo } = await ofBo(`removal-${right}`);
+			const [run] = await r.lines(h);
+			await eventually(
+				"the reviewer's end",
+				async () =>
+					!(await r.w.t.host.root((ctx) => isWorking(r.w.t.host as never, run!.session as never, ctx), context)),
+			);
+			const { review } = run!;
+			const discard = () => r.person(h.session, (reviews, ctx) => reviews.discard({ review }, ctx), bo.who);
+			const { answer } = await amid(r.w.at.dir, "after", "symbolic-ref --quiet HEAD", () => bo.lose(right), discard);
+			assert.equal(answer.kind, "kept", JSON.stringify(answer));
+			assert.match(answer.kind === "kept" ? answer.detail : "", /may no longer/);
+			assert.equal(existsSync(run!.path), true);
+			assert.match(git(r.w.at.shop, "worktree", "list", "--porcelain"), new RegExp(`locked .*${review}`));
+			assert.equal((await r.lines(h))[0]!.checkout, "there");
+			assert.deepEqual(await r.person(h.session, (reviews, ctx) => reviews.discard({ review }, ctx)), {
+				kind: "removed",
+			});
+		});
+});
+
+it("a role that ends in a call that is stopped just then takes its reviewer along", async () => {
+	const { h, place } = await r.orchestrator("Role cut off");
+	const { command, go } = r.waiting();
+	let turns = 0;
+	r.reviewers.set("cutoff", (given, at, asked) => {
+		turns = Math.max(turns, at);
+		return at === 0 ? bash(command) : approves(given, at - 1, asked);
+	});
+	await r.worked(h, "cutoff");
+	assert.equal(await kind(r.ask(h, "cutoff", 0)), "reviewing");
+	// Out of its project the next call ends the role; who made that call goes as the role is taken and before the rest.
+	const elsewhere = await r.o.project("Elsewhere", r.worker);
+	await r.w.as(async (ctx) => {
+		const from = withTicks(await ctx.get(Workspace, { workspace: place.workspace }), "move")!;
+		await from.moveWorkspace({ workspace: h.workspace, to: elsewhere.workspace }, ctx);
+	});
+	const gone = new AbortController();
+	const { host } = r.w.t;
+	const { root } = host;
+	host.root = ((work: (own: never) => unknown, ctx: never) =>
+		root.call(
+			host,
+			(async (own: Ctx<PiRoamPrincipal>) => {
+				const { get } = own;
+				Object.defineProperty(own, "get", {
+					configurable: true,
+					value: async (contract: { readonly name: string }, params: never) => {
+						if (contract.name === ReviewsStore.name && !gone.signal.aborted) {
+							gone.abort(new Error("the caller went"));
+							await new Promise((next) => setTimeout(next, 200));
+						}
+						return (get as (...args: unknown[]) => Promise<unknown>).call(own, contract, params);
+					},
+				});
+				return work(own as never);
+			}) as never,
+			ctx,
+		)) as never;
+	try {
+		await h.host
+			.root(
+				async (ctx) => (await ctx.get(SessionWorkers, { session: h.session })).list({}, ctx),
+				withAbortSignal(gone.signal, context),
+			)
+			.catch(() => undefined);
+		assert.equal(gone.signal.aborted, true);
+		await eventually("the run's end", async () => (await r.lines(h))[0]!.endedAt !== null);
+	} finally {
+		host.root = root;
+	}
+	assert.deepEqual(
+		(await r.lines(h)).map(({ state, why }) => [state, why]),
+		[["failed", "turnedOff"]],
+	);
+	await new Promise((next) => setTimeout(next, 2000));
+	await go();
+	await new Promise((next) => setTimeout(next, 2000));
+	assert.equal(turns, 0, "its agent was stopped in its command");
 });
 
 describe("a checkout whose session was never made", () => {

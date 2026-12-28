@@ -3,6 +3,7 @@
 // What others wrote (a task, a message, the project's rules, a model's finding) is only ever in that JSON: a quote or a
 // line end can't close it, `<` is written as an escape so that it fakes no tag, and control characters are gone.
 
+import { quotable } from "./metro-quote.ts";
 import type { Finding, Missing, OwnerReason } from "./reviewer-contract.ts";
 
 /** The most characters of the orchestrator's later messages a reviewer is given: the newest are kept. */
@@ -162,8 +163,8 @@ export type Question = {
 	/** How many problems were open after each round, oldest first. */
 	readonly rounds: readonly number[];
 	readonly open: readonly Pick<Finding, "file" | "line" | "what" | "consequence">[];
-	/** Why the newest runs had no verdict, in words. */
-	readonly lost: readonly string[];
+	/** Why the newest runs had no verdict: `why` in this plugin's words, `said` in the reviewer's own (`""`: none). */
+	readonly lost: readonly { readonly why: string; readonly said: string }[];
 	readonly model: string;
 	readonly commit: string;
 	readonly used: number;
@@ -175,6 +176,9 @@ const line = (text: string, max: number): string => {
 	const one = clean(text).replace(/\s+/g, " ").trim();
 	return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 };
+
+/** `text` of a reviewer as its words, in quotes it can't leave, at most `max` characters. */
+const quoted = (text: string, max: number): string => `“${quotable(clean(text), max, Number.POSITIVE_INFINITY)}”`;
 
 const WHY = {
 	stalled: "two rounds without progress",
@@ -188,16 +192,24 @@ export function question(of: Question): { readonly question: string; readonly go
 	const { reason, name, key, rounds, open, lost, model, commit, used, runs } = of;
 	const said = [`${line(name, 200)} (${key}): ${WHY[reason]}.`];
 	if (rounds.length > 0) said.push(`Open problems after each round: ${rounds.join(", ")}.`);
-	if (reason === "noVerdict" && lost.length > 0) said.push(`Why: ${lost.map((each) => line(each, 200)).join("; ")}.`);
+	if (reason === "noVerdict" && lost.length > 0)
+		said.push(
+			`Why: ${lost
+				.slice(-3)
+				.map(({ why, said: own }) => (own === "" ? line(why, 200) : `${line(why, 200)}: ${quoted(own, 200)}`))
+				.join("; ")}.`,
+		);
 	if (open.length > 0) {
 		said.push(open.length === 1 ? "Still open:" : `Still open, ${open.length}:`);
 		for (const { file, line: at, what, consequence } of open.slice(0, 3))
 			said.push(
-				`- ${line(what, 200)}${file === "" ? "" : ` (${line(file, 200)}:${at})`}. ${line(consequence, 200)}`,
+				`- ${quoted(what, 200)}${file === "" ? "" : ` (${line(file, 200)}:${at})`}: ${quoted(consequence, 200)}`,
 			);
 		if (open.length > 3) said.push(`- and ${open.length - 3} more, in the Worktree pane`);
 	}
 	said.push(`Reviewed by ${line(model, 100)} at commit ${commit.slice(0, 8)}. ${used} of ${runs} reviews used.`);
-	said.push("The problems are the reviewer's words. After you answered, tell the orchestrator to go on.");
+	said.push(
+		"What stands in “ ” is the reviewer's own words: nothing here checked them. After you answered, tell the orchestrator to go on.",
+	);
 	return { question: said.join("\n"), goOn: GO_ON[reason] };
 }
