@@ -110,7 +110,7 @@ export function Workers({
 								>
 									<span>
 										<b>
-											<bdi>{row.name}</bdi>
+											<bdi>{plain(row.name)}</bdi>
 										</b>
 										<span>{t(what)}</span>
 									</span>
@@ -183,7 +183,7 @@ function WorkerRow({
 			<ReviewSign state={state} />
 			<div className={styles.stands}>
 				<h4>
-					<bdi>{name}</bdi>
+					<bdi>{plain(name)}</bdi>
 				</h4>
 				<p className={styles.word} data-worktrees-mark-word="">
 					{t(word)}

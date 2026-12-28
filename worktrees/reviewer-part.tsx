@@ -112,11 +112,12 @@ function Reviewing({
 			) : (
 				<h3>{t("reviewerHeading")}</h3>
 			)}
-			{runs.length > 0 || (role !== undefined && on !== undefined) ? (
+			{role === undefined ? (
+				<Past calls={calls} may={may} runs={runs} />
+			) : runs.length > 0 || on !== undefined ? (
 				<Marks
 					calls={calls}
 					may={may}
-					role={role !== undefined}
 					runs={runs}
 					session={session}
 					// Anything a review did, or the agents here, may have changed how it stands.
@@ -330,24 +331,37 @@ function useWorkerModel(ask: Calls["workerModel"]): ModelChoice | null | undefin
 	return model;
 }
 
+/** The reviews `runs` of workers that are not there any more, or that the session leads no longer: only what was. */
+function Past({
+	runs,
+	may,
+	calls,
+}: {
+	readonly runs: readonly ReviewLine[];
+	readonly may: boolean;
+	readonly calls: RoundCalls;
+}) {
+	const { t } = useMessages(messages);
+	return [...new Set(runs.map(({ worker }) => worker))].map((worker) => {
+		const its = runs.filter((run) => run.worker === worker);
+		return <Own calls={calls} key={worker} label={t("roundsOf", its[0]!.key)} may={may} runs={its} />;
+	});
+}
+
 /** How the review of each worker of `session` stands, read with each `turn` and when the person comes back to the page. */
 function Marks({
 	session,
 	calls,
 	turn,
-	role,
 	runs,
 	may,
 }: {
 	readonly session: SessionId;
 	readonly calls: Calls;
 	readonly turn: string;
-	/** Whether the session leads workers now: without that how they stand is not asked for. */
-	readonly role: boolean;
 	readonly runs: readonly ReviewLine[];
 	readonly may: boolean;
 }) {
-	const { t } = useMessages(messages);
 	const hold = useHeld(SessionWorkers, { session }, READ_WORKERS);
 	const action = useAction();
 	const [read, setRead] = useState<{ readonly marks: readonly ReviewMark[] | undefined; readonly at: number }>();
@@ -358,7 +372,6 @@ function Marks({
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: each `turn` asks anew.
 	useEffect(() => {
-		if (!role) return;
 		let gone = false;
 		const again = () => void look(() => gone);
 		again();
@@ -367,8 +380,8 @@ function Marks({
 			gone = true;
 			window.removeEventListener("focus", again);
 		};
-	}, [turn, role]);
-	const workers = role && hold.kind === "ready" ? hold.held.data.workers.rows : [];
+	}, [turn]);
+	const workers = hold.kind === "ready" ? hold.held.data.workers.rows : [];
 	const rows = workers.map(
 		({ worker, name }): Row => ({
 			worker,
@@ -383,11 +396,7 @@ function Marks({
 	return (
 		<>
 			{rows.length === 0 ? null : <Workers at={read?.at} calls={calls} may={may} rows={rows} state={state} />}
-			{[...new Set(others.map(({ worker }) => worker))].map((worker) => {
-				const its = others.filter((run) => run.worker === worker);
-				const label = t("roundsOf", its[0]!.key);
-				return <Own calls={calls} key={worker} label={label} may={may} runs={its} />;
-			})}
+			<Past calls={calls} may={may} runs={others} />
 		</>
 	);
 }

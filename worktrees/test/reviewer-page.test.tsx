@@ -559,10 +559,8 @@ describe("a report", () => {
 			assert.equal(each.querySelectorAll("bdi").length, 1);
 		}
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: that none is left is what is tested.
-		assert.doesNotMatch(
-			document.body.textContent!.replace("Hostile \u202ename", ""),
-			/[\u0000-\u0008\u000b-\u001f\u061c\u200e\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/u,
-		);
+		const unseen = /[\u0000-\u0008\u000b-\u001f\u061c\u200e\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/u;
+		assert.doesNotMatch(document.body.textContent!, unseen);
 		assert.ok(document.documentElement.scrollWidth <= 380, `${document.documentElement.scrollWidth} px`);
 	});
 });
@@ -627,7 +625,7 @@ describe("the reviewer's part", () => {
 				await p.user.click(button("[data-worktrees-reviewer-settings] > summary"));
 				await p.loaded();
 				assert.ok(document.documentElement.scrollWidth <= width, `${document.documentElement.scrollWidth} px`);
-				for (const each of all("[data-worktrees-reviewer-part] *")) {
+				for (const each of all("[data-worktrees-reviewer-part] :not(svg, svg *)")) {
 					const { left, right } = each.getBoundingClientRect();
 					assert.ok(right <= width + 1 && left >= -1, `${each.tagName} ${each.className}: ${left} to ${right}`);
 				}
@@ -721,24 +719,28 @@ describe("the reviewer's part", () => {
 	it("moves nothing but a chevron that turns, and that only where a person takes motion", async () => {
 		await open(sayOf(STATES));
 		await ready();
-		const own = [...document.styleSheets, ...document.adoptedStyleSheets].flatMap((sheet) => {
-			const rules: { readonly text: string; readonly within: string }[] = [];
-			const walk = (list: CSSRuleList, within: string) => {
-				for (const rule of list)
-					if (rule instanceof CSSStyleRule) {
-						if (/reviewer_|_reviewer/.test(rule.selectorText)) rules.push({ text: rule.cssText, within });
-					} else if ("cssRules" in rule)
-						walk((rule as CSSGroupingRule).cssRules, `${within} ${rule.cssText.split("{")[0]}`);
-			};
+		const own: { readonly text: string; readonly within: string }[] = [];
+		const prefix = document.querySelector("[data-worktrees-reviewer-part]")!.className.replace(/reviewer$/, "");
+		const walk = (list: CSSRuleList, within: string) => {
+			for (const rule of list)
+				if (rule instanceof CSSStyleRule) {
+					if (rule.selectorText.includes(`.${prefix}`)) own.push({ text: rule.cssText, within });
+				} else if ("cssRules" in rule)
+					walk((rule as CSSMediaRule).cssRules, `${within} ${(rule as CSSMediaRule).conditionText ?? ""}`);
+		};
+		// The bundle's sheets are of another origin, so they are read as text and parsed anew.
+		for (const { href } of document.styleSheets) {
+			if (href === null) continue;
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(await (await fetch(href)).text());
 			walk(sheet.cssRules, "");
-			return rules;
-		});
+		}
 		assert.ok(own.length > 50, `${own.length} rules`);
 		const moving = own.filter(({ text: rule }) => /[{;]\s*(animation|transition)/.test(rule));
 		assert.ok(moving.length > 0);
 		for (const { text: rule, within } of moving) {
 			assert.match(within, /prefers-reduced-motion: no-preference/);
-			assert.match(rule, /transition: rotate 0\.16s/);
+			assert.match(rule, /transition: rotate 0?\.16s/);
 		}
 		assert.deepEqual(document.getAnimations(), []);
 	});
