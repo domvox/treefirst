@@ -18,12 +18,12 @@ export const reviewerEn = {
 	reviewerIsOff: "Off",
 	reviewerIsOn: (used: number, most: number) => `On: ${used} of ${most} reviews used`,
 	reviewerSettings: "Settings, cost and limits",
-	reviewerBrief: "The code goes to this model's provider, too, and each review costs.",
+	reviewerBrief: "The code and what people write to a worker go to this model's provider, too, and each review costs.",
 	reviewerWhat:
 		"When this session's agent asks, a fresh session on the model you pick judges one commit of a worker against its task. It never merges, pushes or sends anything: you decide.",
-	reviewerCode: "The code, the task and the messages go to that model's provider, too.",
+	reviewerCode: "The code, the task and everything a worker is told, by you too, go to that model's provider.",
 	reviewerCodeTo: (provider: string) =>
-		`The code, the task and the messages go to that model's provider, too: ${provider}.`,
+		`The code, the task and everything a worker is told, by you too, go to that model's provider: ${provider}.`,
 	reviewerCost:
 		"Each review is a session in your name, and costs you what its model costs. The limit counts reviews, not money.",
 	reviewerShell:
@@ -108,8 +108,8 @@ export const reviewerEn = {
 	reportGone: "That review is not there any more.",
 	reportWords: "What follows are the reviewer's words. Nothing here checked them.",
 	reportRules: "This commit changes instructions for agents:",
-	missing_unknown: "The reviewer did not know every message the worker got.",
-	missing_messagesCut: "The worker's oldest messages were too long to hand on.",
+	missing_unknown: "Some of what the worker was told could not be handed on, such as a picture.",
+	missing_messagesCut: "The oldest of what the worker was told was too long to hand on.",
 	missing_rulesCut: "The project's rules were too long to hand on whole.",
 	missing_rulesUnread: "The project has rules that could not be read for certain, so the reviewer did not get them.",
 	missingJudge: "So this is no approval: a person has to judge the rest.",
@@ -159,12 +159,14 @@ export const reviewerDe: typeof reviewerEn = {
 	reviewerIsOff: "Aus",
 	reviewerIsOn: (used: number, most: number) => `An: ${used} von ${most} Reviews verbraucht`,
 	reviewerSettings: "Einstellungen, Kosten und Grenzen",
-	reviewerBrief: "Der Code geht auch an den Anbieter dieses Modells, und jedes Review kostet.",
+	reviewerBrief:
+		"Der Code und was Menschen einem Worker schreiben gehen auch an den Anbieter dieses Modells, und jedes Review kostet.",
 	reviewerWhat:
 		"Wenn der Agent dieser Sitzung fragt, beurteilt eine neue Sitzung mit dem Modell deiner Wahl einen Commit eines Workers anhand seiner Aufgabe. Sie führt nichts zusammen, pusht und sendet nichts: Du entscheidest.",
-	reviewerCode: "Code, Aufgabe und Nachrichten gehen auch an den Anbieter dieses Modells.",
+	reviewerCode:
+		"Code, Aufgabe und alles, was einem Worker gesagt wird, auch von dir, gehen an den Anbieter dieses Modells.",
 	reviewerCodeTo: (provider: string) =>
-		`Code, Aufgabe und Nachrichten gehen auch an den Anbieter dieses Modells: ${provider}.`,
+		`Code, Aufgabe und alles, was einem Worker gesagt wird, auch von dir, gehen an den Anbieter dieses Modells: ${provider}.`,
 	reviewerCost:
 		"Jedes Review ist eine Sitzung in deinem Namen und kostet dich, was ihr Modell kostet. Die Grenze zählt Reviews, nicht Geld.",
 	reviewerShell:
@@ -250,8 +252,8 @@ export const reviewerDe: typeof reviewerEn = {
 	reportGone: "Dieses Review gibt es nicht mehr.",
 	reportWords: "Was folgt, sind Worte des Reviewers. Hier hat sie nichts geprüft.",
 	reportRules: "Dieser Commit ändert Anweisungen für Agenten:",
-	missing_unknown: "Der Reviewer kannte nicht jede Nachricht an den Worker.",
-	missing_messagesCut: "Die ältesten Nachrichten an den Worker waren zu lang zum Weitergeben.",
+	missing_unknown: "Etwas, das dem Worker gesagt wurde, ließ sich nicht weitergeben, etwa ein Bild.",
+	missing_messagesCut: "Das Älteste, was dem Worker gesagt wurde, war zu lang zum Weitergeben.",
 	missing_rulesCut: "Die Regeln des Projekts waren zu lang, um sie ganz weiterzugeben.",
 	missing_rulesUnread: "Das Projekt hat Regeln, die sich nicht sicher lesen ließen. Der Reviewer bekam sie nicht.",
 	missingJudge: "Das ist daher keine Zustimmung: Den Rest muss eine Person beurteilen.",
@@ -304,11 +306,13 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 	reviewerIsOff: "Wyłączony",
 	reviewerIsOn: (used, most) => `Włączony: wykorzystano ${used} z ${most} recenzji`,
 	reviewerSettings: "Ustawienia, koszt i ograniczenia",
-	reviewerBrief: "Kod trafia też do dostawcy tego modelu, a każda recenzja kosztuje.",
+	reviewerBrief:
+		"Kod i to, co ludzie piszą do pracownika, trafiają też do dostawcy tego modelu, a każda recenzja kosztuje.",
 	reviewerWhat:
 		"Na prośbę agenta tej sesji nowa sesja, na modelu, który wybierzesz, ocenia jeden commit pracownika według jego zadania. Niczego nie scala ani nie wysyła. Decydujesz Ty.",
-	reviewerCode: "Kod, zadanie i wiadomości trafiają też do dostawcy tego modelu.",
-	reviewerCodeTo: (provider) => `Kod, zadanie i wiadomości trafiają też do dostawcy tego modelu: ${provider}.`,
+	reviewerCode: "Kod, zadanie i wszystko, co usłyszy pracownik, także od Ciebie, trafia do dostawcy tego modelu.",
+	reviewerCodeTo: (provider) =>
+		`Kod, zadanie i wszystko, co usłyszy pracownik, także od Ciebie, trafia do dostawcy tego modelu: ${provider}.`,
 	reviewerCost:
 		"Każda recenzja to sesja w Twoim imieniu i kosztuje Cię tyle, co jej model. Limit liczy recenzje, a nie pieniądze.",
 	reviewerShell:
@@ -395,8 +399,8 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 	reportGone: "Tej recenzji już nie ma.",
 	reportWords: "To są słowa recenzenta. Nikt ich tu nie sprawdził.",
 	reportRules: "Ten commit zmienia instrukcje dla agentów:",
-	missing_unknown: "Recenzent nie znał wszystkich wiadomości do pracownika.",
-	missing_messagesCut: "Najstarsze wiadomości do pracownika były za długie, żeby je przekazać.",
+	missing_unknown: "Części tego, co usłyszał pracownik, nie dało się przekazać, na przykład obrazu.",
+	missing_messagesCut: "Najstarsze z tego, co usłyszał pracownik, było za długie, żeby to przekazać.",
 	missing_rulesCut: "Zasady projektu były za długie, żeby przekazać je w całości.",
 	missing_rulesUnread: "Projekt ma zasady, których nie dało się pewnie odczytać, więc recenzent ich nie dostał.",
 	missingJudge: "To nie jest więc zgoda: resztę musi ocenić człowiek.",

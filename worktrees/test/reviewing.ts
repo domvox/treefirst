@@ -23,6 +23,7 @@ import {
 	type ReviewMark,
 	SessionReviews,
 	type SettingAnswer,
+	type Told,
 	type Verdict,
 } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
@@ -33,6 +34,8 @@ import { world } from "./world.ts";
 
 /** The data a reviewer was given with its assignment. */
 export type Given = {
+	readonly told: readonly Told[];
+	/** The first words of its orchestrator, and all the others. */
 	readonly task: string;
 	readonly messages: readonly string[];
 	readonly taskWhole: boolean;
@@ -47,6 +50,9 @@ export type Given = {
 /** What a model does at a turn of the run it is in (0: the first). */
 export type Plays = (turn: number, asked: Asked) => Reply | Promise<Reply>;
 export type Reviews = (given: Given, turn: number, asked: Asked) => Reply | Promise<Reply>;
+
+/** The key of what a reviewer does that got no assignment. */
+export const UNASSIGNED = "";
 
 /** Words of a worker's last answer that no reviewer may ever see. */
 export const ANSWER = "WORKER-ANSWER-c41";
@@ -82,7 +88,11 @@ function givenIn({ said }: Asked): Given | undefined {
 	const text = said.find((each) => each.role === "user" && each.text.includes("You review one commit"))?.text;
 	if (text === undefined) return undefined;
 	const [, path = "", commit = "", base = ""] = /^Checkout: (.+) \(commit (\w+), base (\w+)\)/m.exec(text) ?? [];
-	return { ...JSON.parse(text.slice(text.indexOf("\n{\n") + 1)), path, commit, base };
+	const data = JSON.parse(text.slice(text.indexOf("\n{\n") + 1));
+	const told: readonly Told[] = data.told;
+	const first = told.find(({ from }) => from === "orchestrator");
+	const messages = told.filter((each) => each !== first).map((each) => each.text);
+	return { ...data, task: first?.text ?? "", messages, path, commit, base };
 }
 
 let commits = 0;
@@ -118,7 +128,12 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		// Pi has it sum up its own conversation, the assignment in it.
 		if (newest(asked).includes("Keep each section concise.")) return "Summed up.";
 		const given = givenIn(asked);
-		if (given === undefined) return `I got no assignment: ${newest(asked).slice(0, 100)}`;
+		// Set to work by somebody else: what it does then a case says under `UNASSIGNED`.
+		if (given === undefined)
+			return (
+				reviewers.get(UNASSIGNED)?.(undefined as never, turn(asked), asked) ??
+				`I got no assignment: ${newest(asked).slice(0, 100)}`
+			);
 		return (reviewers.get(keyIn(given.task)) ?? approves)(given, turn(asked), asked);
 	};
 	const keyIn = (task: string) => /Do ([\w-]+)\./.exec(task)?.[1] ?? "";
@@ -185,6 +200,8 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 			const [worker] = await o.rowsOf(h);
 			return worker === undefined ? [] : live.runs({ worker: worker.worker }, ctx);
 		}, context);
+	const runsOf = (worker: ReviewLine["worker"]) =>
+		w.t.host.root(async (ctx) => (await ctx.get(ReviewsStore, {})).runs({ worker }, ctx), context);
 	const lines = async (h: TestHarness): Promise<readonly ReviewLine[]> => (await rows(h)).map(({ line }) => line);
 	const marks = (h: TestHarness): Promise<readonly ReviewMark[]> =>
 		person(h.session, (reviews, ctx) => reviews.marks({}, ctx));
@@ -234,6 +251,7 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		worked,
 		done,
 		rows,
+		runsOf,
 		lines,
 		marks,
 		mark,

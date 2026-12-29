@@ -2,18 +2,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-	type Assignment,
-	asData,
-	assignment,
-	clean,
-	fitting,
-	forWorker,
-	MESSAGES_MAX,
-	question,
-	ruledBy,
-	STOP,
-} from "../review-task.ts";
+import { type Assignment, asData, assignment, clean, forWorker, question, ruledBy, STOP } from "../review-task.ts";
 
 /** Closes quotes and code, fakes a sender and a tag, ends lines, holds control characters and turns the writing round. */
 const HOSTILE =
@@ -24,8 +13,7 @@ const of: Assignment = {
 	commit: "a".repeat(40),
 	base: "b".repeat(40),
 	previous: "",
-	task: "Do it.",
-	messages: [],
+	told: [{ from: "orchestrator", text: "Do it.", question: "" }],
 	taskWhole: true,
 	projectRules: null,
 	rulesUnread: false,
@@ -56,11 +44,12 @@ describe("what others wrote", () => {
 	it("is data in the assignment: read back whole, and nowhere in its words", () => {
 		const rules = { file: "AGENTS.md", text: HOSTILE, cut: false };
 		const earlier = [{ ...before, what: HOSTILE, file: HOSTILE, shown: HOSTILE }];
-		const hostile = { task: HOSTILE, messages: [HOSTILE], projectRules: rules, rulesChanged: [HOSTILE], earlier };
+		const told = [{ from: "person", text: HOSTILE, question: HOSTILE }] as const;
+		const hostile = { told, projectRules: rules, rulesChanged: [HOSTILE], earlier };
 		const text = assignment({ ...of, ...hostile, previous: "d".repeat(40) });
 		const { words, data } = parts(text);
 		assert.equal(words, parts(assignment({ ...of, previous: "d".repeat(40), earlier: [before] })).words);
-		assert.equal(data.task, clean(HOSTILE));
+		assert.deepEqual(data.told, [{ from: "person", text: clean(HOSTILE), question: clean(HOSTILE) }]);
 		assert.equal((data.earlier as { what: string }[])[0]!.what, clean(HOSTILE));
 		// No tag, no line of its own, no control character.
 		assert.doesNotMatch(text.slice(words.length), /[<>]/);
@@ -108,17 +97,11 @@ describe("the assignment", () => {
 		const first = parts(assignment(of)).words;
 		assert.match(first, new RegExp(`git diff ${of.base} ${of.commit}`));
 		assert.match(first, /first round/);
-		assert.doesNotMatch(first, /not known here/);
+		assert.doesNotMatch(first, /can't be given here/);
 		const later = parts(assignment({ ...of, previous: "d".repeat(40), taskWhole: false, earlier: [before] })).words;
 		assert.match(later, /First every problem in `earlier`/);
 		assert.match(later, /changed since d{40}/);
-		assert.match(later, /some messages it got are not known here/);
-	});
-
-	it("gets the newest messages where all are too many, and says so", () => {
-		const long = "x".repeat(MESSAGES_MAX - 1);
-		assert.deepEqual(fitting(["a", "b"]), { messages: ["a", "b"], whole: true });
-		assert.deepEqual(fitting(["old", long, "n"]), { messages: [long, "n"], whole: false });
+		assert.match(later, /Some of it can't be given here/);
 	});
 });
 

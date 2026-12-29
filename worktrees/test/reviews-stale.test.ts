@@ -59,12 +59,6 @@ afterEach(() => {
 });
 
 const kind = async (answer: Promise<{ readonly kind: string }>) => (await answer).kind;
-/** What is noted of what the only worker of `h` was asked. */
-const noted = (h: TestHarness) =>
-	r.w.t.host.root(async (ctx) => {
-		const [row] = await r.o.rowsOf(h);
-		return (await ctx.get(ReviewsStore, {})).task({ worker: row!.worker }, ctx);
-	}, context);
 
 describe("an approval", () => {
 	/** An orchestrator whose worker `key` is approved, and does nothing more whatever it is told. */
@@ -85,16 +79,8 @@ describe("an approval", () => {
 		assert.equal(await r.mark(h), "outOfDate", "while it is off");
 		await r.setReviewer(h);
 		assert.equal(await r.mark(h), "outOfDate", "on again");
-		assert.equal(await kind(r.ask(h, "off")), "incomplete");
-		const lines = await r.lines(h);
-		assert.deepEqual(
-			lines.map(({ taskWhole }) => taskWhole),
-			[true, false],
-			"it was looked at anew, and the reviewer knew that something is missing",
-		);
-		assert.equal(await r.mark(h), "incomplete", "nobody but a person knows what that said");
-		assert.equal(JSON.stringify(await noted(h)).includes("Go on."), false, "what it said is not kept");
-		// And once more: that something is missing already does not hide that more is.
+		assert.equal(await kind(r.ask(h, "off")), "approved", "looked at anew, with all of it");
+		// And once more.
 		await r.setReviewer(h, null);
 		await r.o.message(h, "off", "again");
 		await r.done(h, "off");
@@ -120,7 +106,6 @@ describe("an approval", () => {
 			// The worker's own gate, asked right before the sending.
 			"rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir",
 			async () => {
-				assert.equal((await noted(h)).length, 2, "noted before it is sent");
 				stop.abort(new Error("stopped"));
 				await new Promise((next) => setTimeout(next, 300));
 			},
@@ -136,14 +121,14 @@ describe("an approval", () => {
 					)
 					.catch(() => undefined),
 		);
-		await eventually("the note gone", async () => (await noted(h)).length === 1);
+		await new Promise((next) => setTimeout(next, 1000));
 		assert.equal(await r.o.answersOf((await r.o.rowsOf(h))[0]!.session), before);
 		assert.equal(await r.mark(h), "approved");
 	});
 });
 
 describe("what is judged", () => {
-	it("is what the reviewer was given: a message on its way is waited for, and one that never arrived is none", async () => {
+	it("is what the worker got: a message that never arrived is no part of it, and one that did ends the approval", async () => {
 		const { h } = await r.orchestrator("Snapshot");
 		await r.worked(h, "snapshot");
 		r.workers.set("snapshot", () => "Nothing to do.");
@@ -163,46 +148,20 @@ describe("what is judged", () => {
 			given = its;
 			return approves(its, at, asked);
 		});
-		// The message is noted and waits at the worker's gate; a review is asked for meanwhile, and then the message is stopped.
-		// Git holds both, each at its moment.
-		const { dir } = r.w.at;
-		const [atGate, go, atMaking, made] = ["at-gate", "go-gate", "at-making", "go-making"].map((name) =>
-			join(dir, name),
+		// The message waits at the worker's gate; a review runs meanwhile, and the message is stopped before it was sent.
+		const { answer } = await amid(
+			r.w.at.dir,
+			"before",
+			"rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir",
+			() => stop.abort(new Error("stopped")),
+			async () => {
+				const saying = say("first", stop.signal).catch(() => undefined);
+				const answer = await r.ask(h, "snapshot");
+				await saying;
+				return answer;
+			},
 		);
-		const real = join(git(dir, "--exec-path"), "git");
-		const wait = (at: string, until: string) =>
-			`[ -e '${at}' ] || { : > '${at}'; while [ ! -e '${until}' ]; do sleep 0.05; done; }`;
-		const script = `#!/bin/sh
-case "$*" in
-"rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir") [ -e '${atGate}' ] || { ${wait(atGate!, go!)}; };;
-"worktree add --quiet --detach"*) ${wait(atMaking!, made!)};;
-esac
-exec '${real}' "$@"
-`;
-		const file = join(dir, "bin", "git");
-		await writeFile(file, script, { mode: 0o755 });
-		let asked: Promise<unknown>;
-		try {
-			const saying = say("first", stop.signal).catch(() => undefined);
-			await eventually("the message at the gate", () => existsSync(atGate!));
-			asked = r.ask(h, "snapshot", 0);
-			// What it is told now nobody can say yet: the review waits for that, and is made of nothing in between.
-			await new Promise((next) => setTimeout(next, 1500));
-			assert.deepEqual([existsSync(atMaking!), await r.lines(h)], [false, []]);
-			stop.abort(new Error("stopped"));
-			await saying;
-			await writeFile(go!, "");
-			await eventually("the checkout being made", () => existsSync(atMaking!));
-			assert.equal((await noted(h)).length, 1, "the message was taken back");
-			await writeFile(made!, "");
-			await asked;
-		} finally {
-			await writeFile(go!, "");
-			await writeFile(made!, "");
-			await rm(file);
-		}
-		await eventually("a verdict", async () => (await r.lines(h))[0]!.endedAt !== null);
-		assert.deepEqual([(await r.lines(h))[0]!.state, await r.mark(h)], ["approved", "approved"]);
+		assert.deepEqual([answer.kind, await r.mark(h)], ["approved", "approved"]);
 		assert.deepEqual(given!.messages, [], "what the worker got");
 		assert.equal((await say("second")).kind, "sent");
 		await r.done(h, "snapshot");

@@ -84,8 +84,8 @@ export const Setting = obj({
 export type Setting = Static<typeof Setting>;
 
 /**
- * What a reviewer did not get of what its commit has to hold to: messages sent while no reviewer was on, whose words nobody
- * kept (`unknown`); the oldest messages (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length;
+ * What a reviewer did not get of what its commit has to hold to: of what the worker was told what is no text, or not
+ * there yet (`unknown`); its oldest (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length;
  * or rules the worker may have got and git alone does not give (`rulesUnread`).
  */
 export const Missing = oneOf("unknown", "messagesCut", "rulesCut", "rulesUnread");
@@ -94,7 +94,7 @@ export type Missing = Static<typeof Missing>;
 /**
  * What a review is of, all of it read by the server before the reviewer is made. `tree`: the commit's files, whatever its
  * message. `base`: where it left origin's default branch, as the repository remembers that. `task`: stands for the
- * task's text and every message the orchestrator sent after it; `taskWhole` false: some of those did not reach the reviewer.
+ * every word that reached the worker from outside, its task first; `taskWhole` false: some of that did not reach the reviewer.
  * `missing`: what it did not get, of the task and of the project's rules; with any of it nothing is ever `approved`.
  * `previous`: the commit judged before it, `""` for none. `rules`: which files of instructions for agents it changes.
  */
@@ -392,10 +392,29 @@ export const SessionReviews = worktreesPlugin.remote("session-reviews", {
 	},
 });
 
+/**
+ * A word that reached a worker from outside, in the order they came. `from`: whose it is; names are not told. `answer`: a
+ * person's, to the `question` the worker asked them.
+ */
+export const Told = obj({
+	from: oneOf("orchestrator", "person", "answer", "agent", "plugin", "other"),
+	text: str(),
+	question: str(),
+});
+export type Told = Static<typeof Told>;
+
+/**
+ * What a worker was told, which is its task: what a review is given and held to. `digest` stands for all of it. `whole`:
+ * none of it is a picture, say, or still on its way; `cut`: the oldest is left out for its length, but for the first words.
+ */
+export const Task = obj({ told: arr(Told), digest: str(), whole: bool(), cut: bool() });
+export type Task = Static<typeof Task>;
+
 /** What a reviewer's gate says: it holds the main conversation to review `review`, its checkout intact, or why not. */
 export const ReviewGateAnswer = union([
-	/** `model` asked and answered in it all along, and will at its next step; it stands in `folder`, and did. */
-	obj({ kind: lit("held"), review: ReviewId, model: ModelChoice, folder: Path }),
+	/** `model` asked and answered in it all along, and will at its next step; it stands in `folder`, and did.
+	 * `assigned`: its newest answer came after the assignment did. */
+	obj({ kind: lit("held"), review: ReviewId, model: ModelChoice, folder: Path, assigned: bool() }),
 	/** Another model answered in it, or it stood elsewhere: nothing it says counts any more. */
 	obj({ kind: lit("changed"), why: Why }),
 	obj({ kind: lit("not"), why: Why }),
@@ -413,11 +432,8 @@ export const ReviewGate = worktreesPlugin.remote("review-gate", {
 	admission: obj({}),
 	methods: {
 		now: method(obj({}), ReviewGateAnswer),
-		/**
-		 * Which entries of the main conversation, any session's, brought it words of somebody beside those session `by` is
-		 * known to have sent it: `texts` by their digests, and `untold` more. Some of them, where they are many.
-		 */
-		heard: method(obj({ by: SessionId, texts: arr(str()), untold: int({ min: 0 }) }), arr(str())),
+		/** What this session was told until now, any session's; `by`: whose agent is its orchestrator. */
+		told: method(obj({ by: SessionId }), Task),
 	},
 });
 

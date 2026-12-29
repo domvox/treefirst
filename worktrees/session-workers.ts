@@ -22,8 +22,7 @@
 // the step it is in: that one runs to its end, so that nothing is left half-made.
 //
 // Turning the role off takes it at once, wins over one being given meanwhile, and answers once no send is under way
-// (`sends`), so nothing goes out after it. A reviewer turned on under it ends with it (`review-end.ts`), and while one is
-// on, what a worker is asked is noted for it. Nothing here stops a worker, merges, pushes, moves back or removes anything, and no
+// (`sends`), so nothing goes out after it. A reviewer turned on under it ends with it (`review-end.ts`). Nothing here stops a worker, merges, pushes, moves back or removes anything, and no
 // caller names a session: a worker is named by its key among the orchestrator's own.
 
 import { createHash } from "node:crypto";
@@ -67,7 +66,6 @@ import { messages, refusalWords } from "./messages.ts";
 import { below, branchOf, joinPath, parentOf, slugOf, worktreesFolderOf } from "./names.ts";
 import { mayMakeIn, sessionNow, switchAt } from "./places.ts";
 import { endReviews } from "./review-end.ts";
-import { noteTask, ReviewsStore } from "./reviews-store.ts";
 import { type Host, mainLocation, sessionModel, ticksOn } from "./session.ts";
 import { admitPresent, type Make, makeAndMove, wordsOf } from "./session-worktree.ts";
 import { type WorktreeRecord, WorktreeStore } from "./store.ts";
@@ -118,8 +116,6 @@ export const no = (why: string): No => ({ kind: "refused", why: why.slice(0, 200
 /** The locks of session `session`: its role's changes; what is sent under its role, with the last look before it. */
 const roleOf = (session: SessionId) => `role of\n${session}`;
 export const sends = (session: SessionId) => `sends\n${session}`;
-/** What the orchestrator tells one worker, noted and sent; `sends` is taken within it. */
-export const toldTo = (worker: WorkerRow["worker"]) => `told\n${worker}`;
 
 /** Serves `SessionWorkers` on `host`, its work in flight in `jobs`. */
 export function serveSessionWorkers(host: FacetHost<PiRoamPrincipal>, jobs: Jobs): void {
@@ -474,11 +470,7 @@ async function start(
 					"it. Start the task with a new key",
 			);
 		if (!(await isThere(work, known, root))) return no(away(key));
-		if (known.started) {
-			// What it was sent since then is not known here.
-			await noteTask(role, known.worker, { call: "", text: task, whole: false }, root);
-			return { kind: "started", worker: publicWorker(known), again: true };
-		}
+		if (known.started) return { kind: "started", worker: publicWorker(known), again: true };
 	} else {
 		let there = 0;
 		for (const row of rows) if (row.session !== "" && (await sessionNow(row.session, root)) !== undefined) there++;
@@ -505,8 +497,6 @@ async function start(
 	if ("kind" in row) return row;
 	const placed = (await going()(root)) ?? (await placeWorker(work, role, row, root));
 	if ("kind" in placed) return placed;
-	// Before it is sent, so that nothing it was asked is ever unknown while a reviewer is on.
-	await noteTask(role, placed.worker, { call: "", text: task, whole: true }, root);
 	const sent = await deliver(
 		work,
 		granted,
@@ -764,48 +754,7 @@ async function message(
 	if (!row.started) return no(`the worker of ${key} has not got its task yet: start it again with the same key`);
 	const input = { text, requestId: `message:${call}`, unsure: "read it before you send this again" };
 	const signal = root.abortSignal;
-	// To its end whoever was stopped: what is noted has to be what was sent.
-	const toItsEnd = <T>(act: (own: Root) => Promise<T>) => work.host.root(act, BACKGROUND_CONTEXT);
-	return inOrder(work.jobs, row.worker, {
-		note: async () => {
-			if (signal?.aborted === true) return no(STOPPED);
-			return toItsEnd((own) => noteTask(granted.role, row.worker, { call, text, whole: true }, own));
-		},
-		send: () => deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root),
-		// Surely not sent, it is no part of the task; where that is not known, it is.
-		isLost: (sent) => sent.kind === "refused" && !sent.why.endsWith(input.unsure),
-		unnote: () =>
-			toItsEnd(async (own) => (await own.get(ReviewsStore, {})).unnote({ worker: row.worker, call }, own)),
-	});
-}
-
-/**
- * Notes what worker `worker` is told and sends it, one after the other from the note on: so a reviewer is given all of it
- * in the order the worker got it. `note` answers whether it was noted now, or why it is not told; `isLost`: it surely did
- * not arrive, and is no part of the task.
- */
-export function inOrder(
-	jobs: Pick<Jobs, "lock">,
-	worker: WorkerRow["worker"],
-	{
-		note,
-		send,
-		isLost,
-		unnote,
-	}: {
-		note(): Promise<boolean | No>;
-		send(): Promise<MessageAnswer>;
-		isLost(sent: MessageAnswer): boolean;
-		unnote(): Promise<unknown>;
-	},
-): Promise<MessageAnswer> {
-	return jobs.lock(toldTo(worker), async () => {
-		const noted = await note();
-		if (typeof noted !== "boolean") return noted;
-		const sent = await send();
-		if (noted && isLost(sent)) await unnote();
-		return sent;
-	});
+	return deliver(work, granted, row, input, goingUnder(work, granted, signal), signal, root);
 }
 
 /** A worker that is not there, or not in the worktree made for it: nothing of it is read. */

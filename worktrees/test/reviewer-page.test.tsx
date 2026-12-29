@@ -84,7 +84,7 @@ describe("the reviewer's setting", () => {
 		assert.match(text("[data-worktrees-reviewer-cost]"), /The limit counts reviews, not money/);
 		assert.match(
 			text("[data-worktrees-reviewer-cost]"),
-			/The code, the task and the messages go to that model's provider/,
+			/The code, the task and everything a worker is told, by you too, go to that model's provider/,
 		);
 		assert.match(text("[data-worktrees-reviewer]"), /never a security check/);
 		assert.equal(document.querySelector("[data-worktrees-reviewer-off]") === null, true);
@@ -210,7 +210,7 @@ describe("how a worker's review stands", () => {
 		assert.doesNotMatch(rowOf("incomplete").textContent!, /approved/i);
 		assert.match(
 			rowOf("incomplete").textContent!,
-			/did not know every message.*no approval: a person has to judge the rest/,
+			/Some of what the worker was told could not be handed on.*no approval: a person has to judge the rest/,
 		);
 		assert.match(rowOf("outOfDate").textContent!, /changed something since/);
 		assert.match(rowOf("owner").textContent!, /2 problems open.*question in their Inbox/);

@@ -14,7 +14,6 @@ import { REVIEWER_ASKS, type ReviewerAsks } from "./metro-contract.ts";
 import type { Left } from "./metro-lines.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { markOf } from "./review-rules.ts";
-import { taskFrom } from "./review-subject.ts";
 import { ReviewsStore, stillAsked } from "./reviews-store.ts";
 import type { WorkerRow } from "./workers-store.ts";
 
@@ -38,7 +37,7 @@ export async function asksNow(
 
 /** What the reviewer could not judge whole of worker `row`, as it did not get everything; `null`: nothing. */
 export async function leftOf(reviews: Reviews, row: WorkerRow, ctx: Ctx): Promise<Left | null> {
-	const { worker, digest, orchestrator } = row;
+	const { worker, orchestrator } = row;
 	const runs = await reviews.runs({ worker }, ctx);
 	const last = runs.at(-1)?.line;
 	if (last?.state !== "incomplete") return null;
@@ -46,9 +45,9 @@ export async function leftOf(reviews: Reviews, row: WorkerRow, ctx: Ctx): Promis
 	const ruled = (await reviews.rulings({ worker }, ctx)).flatMap(({ after, reason, say, setting: its }) =>
 		its === setting && (say === "goOn" || say === "stop") ? [{ after, reason, say }] : [],
 	);
-	const { digest: task } = taskFrom(digest, await reviews.task({ worker }, ctx));
-	const { commit, base } = last;
-	// How its worktree is the reader says (`metro-lines.ts`).
+	// How its worktree is the reader says (`metro-lines.ts`); what it was told since only its own process can say, which no
+	// map wakes.
+	const { commit, base, task } = last;
 	const { state } = markOf(
 		runs.map(({ line }) => line),
 		ruled,

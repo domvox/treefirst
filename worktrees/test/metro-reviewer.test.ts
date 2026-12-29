@@ -2,6 +2,8 @@
 // of the worker it is about, and for nobody else; and where no line shows it, it is still never said that nothing waits.
 
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -16,7 +18,7 @@ import { type PagePerson, person } from "@earendil-works/pi-roam/v1/testing";
 import type { MetroRead } from "../metro-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
 import { type Metro, openMetro } from "./metro-world.ts";
-import { commit } from "./repositories.ts";
+import { commit, git } from "./repositories.ts";
 import { approves, finds, type R, reviewing } from "./reviewing.ts";
 import type { Placed } from "./world.ts";
 
@@ -159,12 +161,17 @@ describe("a question that stands no more", () => {
 
 describe("a review the reviewer could not finish", () => {
 	it("waits at the line of its very commit for a person to judge, and for nobody without the rights", async () => {
-		const { h, place } = await r.orchestrator("Gap on the map");
+		// Rules a filter makes are none that can be handed on.
+		const shop = join(r.w.at.dir, "gapmap");
+		git(r.w.at.dir, "clone", "--quiet", "--bare", r.w.at.origin, `${shop}.git`);
+		git(r.w.at.dir, "clone", "--quiet", `${shop}.git`, shop);
+		await writeFile(join(shop, "AGENTS.md"), "Test it.\n");
+		await writeFile(join(shop, ".gitattributes"), "AGENTS.md filter=crypt\n");
+		git(shop, "add", "--all");
+		git(shop, "commit", "--quiet", "-m", "Rules");
+		git(shop, "push", "--quiet", "origin", "main");
+		const { h, place } = await r.orchestrator("Gap on the map", { folder: shop });
 		const worker = await r.worked(h, "gapmap");
-		await r.setReviewer(h, null);
-		await r.o.message(h, "gapmap", "unseen");
-		await r.done(h, "gapmap");
-		await r.setReviewer(h);
 		const bo = await person(r.w.t, { name: "Bo", in: [place.workspace], role: "participant" }, context);
 		const [mine, his] = [await open(place), await open(place, bo)];
 		await mine.settled();

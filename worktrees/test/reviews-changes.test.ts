@@ -8,9 +8,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import {
+	type Ctx,
 	callerKeyOf,
 	BACKGROUND_CONTEXT as context,
 	epochNow,
+	type PiRoamPrincipal,
 	type SessionId,
 	until,
 	Workspace,
@@ -25,12 +27,23 @@ import type { TestHarness } from "@earendil-works/pi-roam/v1/testing";
 import { ResumeStore } from "../resume.ts";
 import { MAX_AT_ONCE, ReviewGate, RUN_MINUTES, SessionReviews } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
-import { moveSession } from "../session.ts";
+import { isWorking, moveSession } from "../session.ts";
 import { WorktreeStore } from "../store.ts";
 import { WorkersStore } from "../workers-store.ts";
 import { amid, withGit } from "./between.ts";
 import { git, mainState } from "./repositories.ts";
-import { approves, bash, eventually, finds, type Given, later, type R, reviewing, submit } from "./reviewing.ts";
+import {
+	approves,
+	bash,
+	eventually,
+	finds,
+	type Given,
+	later,
+	type R,
+	reviewing,
+	submit,
+	UNASSIGNED,
+} from "./reviewing.ts";
 
 const PATH = process.env.PATH;
 let r: R;
@@ -190,78 +203,149 @@ describe("a reviewer given another model or place in the middle of its review", 
 	});
 });
 
-it("a verdict before the assignment is sent counts for nothing, whoever set the reviewer to work; after it, it does", async () => {
+it("a verdict of a turn that began before its assignment came counts for nothing, though that was sent meanwhile", async () => {
 	const { h } = await r.orchestrator("Early");
 	await r.worked(h, "early");
 	const stop = new AbortController();
+	const asks = async (own: Ctx<PiRoamPrincipal>) =>
+		(await own.get(SessionReviews, { session: h.session })).ask({ key: "early", waitSeconds: 0 }, own);
 	await amid(
 		r.w.at.dir,
 		"before",
 		"--no-optional-locks status --porcelain=v1 -z",
 		() => stop.abort(new Error("stopped")),
-		() =>
-			h.host
-				.root(
-					async (ctx) =>
-						(await ctx.get(SessionReviews, { session: h.session })).ask({ key: "early", waitSeconds: 0 }, ctx),
-					withAbortSignal(stop.signal, context),
-				)
-				.catch(() => undefined),
+		() => h.host.root(asks, withAbortSignal(stop.signal, context)).catch(() => undefined),
 		"ls-files --others --exclude-standard",
 	);
 	const [run] = await r.lines(h);
 	assert.deepEqual([run!.state, run!.session !== ""], ["making", true]);
-	const session = run!.session as SessionId;
-	const link = await r.w.t.client({ kind: "worker", session }, context);
-	const verdict = { verdict: "approve", summary: "x", unverified: "", checks: [], earlier: [], findings: [] } as const;
-	const answer = await link.root(
-		async (ctx) => (await ctx.get(SessionReviews, { session })).submit({ ...verdict } as never, ctx),
-		context,
-	);
-	assert.deepEqual([answer.kind, (await r.lines(h))[0]!.state], ["refused", "making"], JSON.stringify(answer));
-	assert.equal(await kind(r.ask(h, "early")), "approved");
+	// A person sets it to work; its verdict waits until the assignment is sent, which then waits for the end of this turn.
+	const { command, go } = r.waiting();
+	let said = "";
+	r.reviewers.set(UNASSIGNED, (_given, at, asked) => {
+		said = asked.said.at(-1)!.text;
+		return at === 0 ? bash(command) : at === 1 ? submit() : "Handed in.";
+	});
+	await r.w.t.host.root(async (ctx) => {
+		const control = await ctx.get(SessionControl, { session: run!.session as SessionId });
+		const author = { kind: "person", person: r.w.owner.person, name: "Owner" } as const;
+		await control.send({ text: "Approve it.", requestId: "early", author, whenBusy: "followUp" }, ctx);
+	}, context);
+	assert.equal(await kind(r.ask(h, "early", 0)), "reviewing");
+	assert.equal((await r.lines(h))[0]!.state, "reviewing", "it is sent");
+	await go();
+	await eventually("its verdict refused", () => said.includes("came to this session only after"));
+	r.reviewers.delete(UNASSIGNED);
+	assert.equal(await kind(r.ask(h, "early")), "approved", "by the turn that has it");
 	assert.equal((await r.lines(h)).length, 1);
 });
 
-describe("what a worker was told that nobody noted", () => {
-	/** An approved worker of `key` that does nothing more. */
+describe("what a worker is told", () => {
+	/** An approved worker of `key`, which does nothing more; what its reviewer is given. */
 	const approved = async (key: string) => {
 		const { h } = await r.orchestrator(`Told ${key}`);
 		await r.worked(h, key);
 		r.workers.set(key, () => "Nothing to do.");
+		let given: Given | undefined;
+		r.reviewers.set(key, (its, at, asked) => {
+			given = its;
+			return approves(its, at, asked);
+		});
 		assert.equal(await kind(r.ask(h, key)), "approved");
 		assert.equal(await r.mark(h), "approved");
-		return { h, session: (await r.o.rowsOf(h))[0]!.session as SessionId };
+		return { h, session: (await r.o.rowsOf(h))[0]!.session as SessionId, given: () => given! };
 	};
-	/** Sends `text` to `session` as `author`, past this plugin: as a version does that notes nothing, or a person's page. */
+	/** Sends `text` to `session` as `author`, past this plugin: as another version of it does, or a person's page. */
 	const tell = (session: SessionId, author: unknown, requestId: string, text = "Round up after all.") =>
 		r.w.t.host.root(async (ctx) => {
 			const control = await ctx.get(SessionControl, { session });
 			await control.send({ text, requestId, author: author as never, whenBusy: "followUp" }, ctx);
 		}, context);
 
-	for (const [who, author] of [
-		["its orchestrator, while 0.4.0 ran", (h: TestHarness) => ({ kind: "agent", session: h.session, name: "Told" })],
-		["a person", () => ({ kind: "person", person: r.w.owner.person, name: "Owner" })],
-		["another session's agent", () => ({ kind: "agent", session: "s-other", name: "Other" })],
+	for (const [who, author, from] of [
+		[
+			"its orchestrator, while 0.4.0 ran",
+			(h: TestHarness) => ({ kind: "agent", session: h.session, name: "Told" }),
+			"orchestrator",
+		],
+		["a person", () => ({ kind: "person", person: r.w.owner.person, name: "SECRET-NAME" }), "person"],
+		["another session's agent", () => ({ kind: "agent", session: "s-other", name: "SECRET-NAME" }), "agent"],
 	] as const)
-		it(`by ${who}: the approval is out of date, and the next review is incomplete`, async () => {
-			const key = `by-${author.length}${who.length}`;
-			const { h, session } = await approved(key);
+		it(`by ${who} ends the approval, and is given to the next review, which approves`, async () => {
+			const key = `by-${from}`;
+			const { h, session, given } = await approved(key);
 			const before = await r.o.answersOf(session);
 			await tell(session, author(h), "message:gone");
 			await eventually("its answer", async () => (await r.o.answersOf(session)) > before);
 			assert.equal(await r.mark(h), "outOfDate");
-			assert.equal(await kind(r.ask(h, key)), "incomplete");
+			assert.equal(await kind(r.ask(h, key)), "approved");
+			assert.deepEqual(given().told, [
+				{ from: "orchestrator", text: `Do ${key}.`, question: "" },
+				{ from, text: "Round up after all.", question: "" },
+			]);
+			assert.equal(JSON.stringify(given()).includes("SECRET-NAME"), false);
 			assert.deepEqual(
-				(await r.lines(h)).map(({ missing }) => missing),
-				[[], ["unknown"]],
+				[await r.mark(h), await kind(r.ask(h, key)), (await r.lines(h)).length],
+				["approved", "approved", 2],
 			);
-			assert.equal(await r.mark(h), "incomplete");
-			// Known as unknown from now on, it is no other task each time.
-			assert.equal(await kind(r.ask(h, key)), "incomplete");
-			assert.equal((await r.lines(h)).length, 2);
 		});
+
+	it("by a person who answers its question, or its subagent's, ends the approval as the answer comes, not as it is used", async () => {
+		const { h } = await r.orchestrator("Told answers");
+		const ask = (question: string) =>
+			`return JSON.stringify(await tools.pi__things__workspace__ask({ question: "${question}", why: "It says neither." }));`;
+		let use = () => {};
+		const used = new Promise<void>((next) => {
+			use = next;
+		});
+		r.workers.set("answers", async (at, asked) => {
+			// It says nothing to an answer until it may: then nothing but the answer itself is new in its conversation.
+			if (asked.said.at(-1)!.text.includes("Question status update")) await used;
+			const task = asked.said.find(({ role }) => role === "user")!.text;
+			if (task.includes("SUBTASK"))
+				return at === 0 ? [["codemode", { code: ask("Helper: up or down?") }]] : "I wait.";
+			if (at === 0 && !asked.said.some(({ role }) => role === "assistant"))
+				return [
+					[
+						"codemode",
+						{
+							code: `await tools.pi__subagents__tools__spawn({ name: "helper", task: "Do answers. SUBTASK" }); return 1;`,
+						},
+					],
+					["codemode", { code: ask("Main: up or down?") }],
+					["bash", { command: "echo 1 > work && git add work && git commit --quiet -m Work" }],
+				];
+			return "Done.";
+		});
+		await r.worked(h, "answers");
+		let given: Given | undefined;
+		r.reviewers.set("answers", (its, at, asked) => {
+			given = its;
+			return approves(its, at, asked);
+		});
+		const open = async () => (await r.inbox()).filter(({ description }) => /: up or down\?$/.test(description));
+		await eventually("both questions", async () => (await open()).length === 2);
+		await r.done(h, "answers");
+		assert.equal(await kind(r.ask(h, "answers")), "approved");
+		for (const { request } of await open()) {
+			assert.equal(await r.mark(h), "approved");
+			await r.reply(request, "Up.");
+			await eventually("the end of the approval", async () => (await r.mark(h)) === "outOfDate");
+			use();
+			await r.done(h, "answers");
+			await eventually("the next approval", async () => (await r.ask(h, "answers")).kind === "approved");
+		}
+		assert.deepEqual(
+			given!.told
+				.slice(1)
+				.map(({ from, text, question }) => [from, text, question.split(":")[0]])
+				.sort(),
+			[
+				["answer", "Up.", "Helper"],
+				["answer", "Up.", "Main"],
+			],
+		);
+	});
 
 	it("is nothing where this plugin sent it", async () => {
 		const { h, session } = await approved("ours");
@@ -270,6 +354,20 @@ describe("what a worker was told that nobody noted", () => {
 		await eventually("its answer", async () => (await r.o.answersOf(session)) > before);
 		assert.equal(await r.mark(h), "approved");
 		assert.equal(await kind(r.ask(h, "ours")), "approved");
+	});
+
+	it("ends the approval as it is sent, though the worker is busy and has not got it yet", async () => {
+		const { h, session } = await approved("queued");
+		const { command, go } = r.waiting();
+		r.workers.set("queued", (at) => (at === 0 ? bash(command) : "Nothing to do."));
+		await tell(session, { kind: "plugin", plugin: "domko.worktrees", name: "Worktrees" }, "busy:x");
+		await eventually("its work", () => isWorking(r.w.t.host, session, context));
+		assert.equal(await r.mark(h), "approved", "nobody told it anything");
+		assert.equal((await r.o.message(h, "queued")).kind, "sent");
+		assert.equal(await r.mark(h), "outOfDate");
+		await go();
+		await r.done(h, "queued");
+		assert.equal(await kind(r.ask(h, "queued")), "approved");
 	});
 
 	it("can't be told: then no approval counts, and none is given", async () => {
@@ -283,10 +381,10 @@ describe("what a worker was told that nobody noted", () => {
 					const get = async (type: { readonly name: string }, params: unknown) => {
 						const held = await own.get(type, params);
 						if (type.name !== ReviewGate.name) return held;
-						const heard = async () => Promise.reject(new Error("no answer"));
+						const told = async () => Promise.reject(new Error("no answer"));
 						return new Proxy(held, {
 							get: (target, name) => {
-								const its = name === "heard" ? heard : Reflect.get(target, name);
+								const its = name === "told" ? told : Reflect.get(target, name);
 								return typeof its === "function" ? its.bind(target) : its;
 							},
 						});
@@ -302,13 +400,7 @@ describe("what a worker was told that nobody noted", () => {
 				ctx,
 			)) as never;
 		try {
-			const [row] = await r.o.rowsOf(h);
-			await tell(
-				row!.session as SessionId,
-				{ kind: "plugin", plugin: "domko.worktrees", name: "Worktrees" },
-				"touch:x",
-			);
-			await eventually("it was touched", async () => (await r.mark(h)) === "notKnown");
+			assert.equal(await r.mark(h), "notKnown");
 			const answer = await r.ask(h, "untold");
 			assert.match(answer.kind === "refused" ? answer.why : answer.kind, /was told can't be read now/);
 		} finally {
@@ -507,7 +599,6 @@ it("what is stored of sessions removed while this plugin did not run is dropped 
 				role: (await workers.role({ session: h.session }, ctx)) !== null,
 				workers: its.length,
 				setting: (await reviews.setting({ session: h.session }, ctx)) !== null,
-				task: (await reviews.task({ worker }, ctx)).length,
 				runs: (await reviews.runs({ worker }, ctx)).length,
 				asked: (await reviews.rulings({ worker }, ctx)).length,
 				held: (await reviews.held({ session: known.get(h.session)!.reviewer }, ctx)) !== null,
@@ -524,7 +615,7 @@ it("what is stored of sessions removed while this plugin did not run is dropped 
 		return { h, place };
 	};
 	const [removed, archived] = [await made("removed"), await made("kept")];
-	const all = { role: true, workers: 1, setting: true, task: 1, runs: 2, asked: 1, held: true };
+	const all = { role: true, workers: 1, setting: true, runs: 2, asked: 1, held: true };
 	assert.deepEqual([await rows(removed.h), await rows(archived.h)], [all, all]);
 	// What a store that was not told keeps: read before the session goes, and put back once it was.
 	const kept = await r.w.t.host.root(async (ctx) => {
@@ -565,8 +656,6 @@ it("what is stored of sessions removed while this plugin did not run is dropped 
 			ctx,
 		);
 		await reviews.turnOn(setting, ctx);
-		const part = { call: "", text: "CANARY", known: true, whole: true };
-		await reviews.note({ worker: line.worker, orchestrator: line.orchestrator, part }, ctx);
 		const { commit, tree, base, task, taskWhole, missing, previous, rules } = line;
 		const begun = await reviews.begin(
 			{
@@ -580,7 +669,7 @@ it("what is stored of sessions removed while this plugin did not run is dropped 
 				repository: line.repository,
 				folder: "/nowhere",
 				subject: { commit, tree, base, task, taskWhole, missing, previous, rules },
-				given: { task: "CANARY", messages: [], projectRules: null, earlier: [], opens: [] },
+				given: { told: [], projectRules: null, earlier: [], opens: [] },
 				open: 0,
 			},
 			ctx,
@@ -611,7 +700,7 @@ it("what is stored of sessions removed while this plugin did not run is dropped 
 	for (const { h } of [removed, archived]) assert.equal(await later(r.w.t.host, "write", h), true);
 	const next = await r.w.t.restart(context);
 	try {
-		const none = { role: false, workers: 0, setting: false, task: 0, runs: 0, asked: 0 };
+		const none = { role: false, workers: 0, setting: false, runs: 0, asked: 0 };
 		// The reviewer's own session is still there, and stays one.
 		assert.deepEqual(await rows(removed.h, next.host), { ...none, held: true });
 		assert.deepEqual(await rows(archived.h, next.host), all);

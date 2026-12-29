@@ -1,12 +1,14 @@
 // Whatever order things happen in, "approved" is said only where the reviewer was given exactly this commit, this base, the
-// whole rules and the whole task.
-// Hundreds of histories from a seed each: messages noted, sent, taken back, sent again by the same or another call; the
-// steps of a review with anything between them; several messages at once, each sent in its own time; another model picked,
-// in the setting or in the reviewer's own session, and that session moved; the worker gone; its verdict; the reviewer turned off and on; the worker's commits, there
-// and back; the owner asked, and any question ever asked answered at any time, for Pi keeps each in the Inbox: a late answer
-// never changes an approval; words the worker got that nobody noted, at any time; and Pi stopped, so that only what is stored is left. The real store and the very functions the server uses,
-// without its sessions and git: those take seconds a history, and are what `reviews-stale.test.ts` is for. What was given
-// is read back from the assignment's own text, and what is true is kept apart, by this test.
+// whole rules and every word the worker was told, in order.
+// Hundreds of histories from a seed each: words that reach the worker from its orchestrator, a person, an answer of one to a
+// question of it or of its subagent, or another session's agent, at any time, some later than they were sent; the steps of a
+// review with anything between them; its session set to work by a person before it has its assignment; another model picked,
+// in the setting or in the reviewer's own session, and that session moved; the worker gone; its verdict; the reviewer
+// turned off and on; the worker's commits, there and back; the owner asked, and any question ever asked answered at any
+// time, for Pi keeps each in the Inbox: a late answer never changes an approval; and Pi stopped, so that only what is
+// stored is left. The real store and the very functions the server and the processes use, without sessions and git: those
+// take seconds a history, and are what `reviews-stale.test.ts` is for. What was given is read back from the assignment's
+// own text, and what is true is kept apart, by this test.
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
@@ -17,15 +19,14 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 } from "@earendil-works/pi-roam/v1";
-import { INPUT_ENTRY, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { heardBeside } from "../gate.ts";
-import { Jobs } from "../jobs.ts";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { markOf, next, type Ruled } from "../review-rules.ts";
-import { assignmentOf, givenOf, heardPart, sentOf, type Task, taskFrom, taskIsWhole } from "../review-subject.ts";
+import { assignmentOf, givenOf, taskFrom, taskIsWhole } from "../review-subject.ts";
 import { MESSAGES_MAX, RULES_MAX } from "../review-task.ts";
-import type { ReviewId, Setting } from "../reviewer-contract.ts";
-import { type AskedRow, isLive, isSame, noteTask, ReviewsStore } from "../reviews-store.ts";
-import { inOrder } from "../session-workers.ts";
+import type { ReviewId, Setting, Task, Told } from "../reviewer-contract.ts";
+import { type AskedRow, isLive, isSame, ReviewsStore } from "../reviews-store.ts";
+import { isAssigned, Words } from "../told.ts";
+import { agent, OURS, PERSON, Talks } from "./talks.ts";
 import { type World, world } from "./world.ts";
 
 const SEEDS = 600;
@@ -49,7 +50,6 @@ function random(seed: number): () => number {
 }
 
 const hex = (of: string, count: number) => `${of}${count.toString(16)}`.padStart(40, "0");
-const FIRST = "first words";
 /** Where every reviewer is put, and where it may be moved. */
 const FOLDER = "/r.worktrees";
 type Judging = { readonly model: ModelChoice; readonly at: string };
@@ -58,15 +58,13 @@ const LONG = "x".repeat(MESSAGES_MAX / 2 + 1);
 const LONG_RULES = `${"y".repeat(RULES_MAX)} and more`;
 const TASK = "Do it.";
 
-/** What the reviewer of a run was given, read from the text it got; `missing`: what was unknown as it began. */
-type Told = {
+/** What the reviewer of a run was given, read from the text it got. */
+type Given = {
 	readonly commit: string;
 	readonly base: string;
-	readonly task: string;
-	readonly messages: readonly string[];
+	readonly told: readonly Told[];
 	readonly taskWhole: boolean;
 	readonly projectRules: { readonly text: string } | null;
-	readonly missing: readonly string[];
 	/** The model it went to: the one that is picked then. */
 	readonly model: ModelChoice;
 };
@@ -93,38 +91,34 @@ async function history(
 	/** The rules the base has: now and then more than a reviewer is handed. */
 	const rulesOf = (of: string) => (Number.parseInt(of.slice(-1), 16) % 3 === 2 ? LONG_RULES : "Test it.");
 	let on = false;
-	/** What the worker was asked or is about to be, in order; `seen`: while a reviewer was on. */
-	let asked: {
-		readonly id: number;
-		readonly call: string;
-		readonly text: string;
-		readonly seen: boolean;
-		/** Whose session's agent sent it; `""`: a person. */
-		readonly by: string;
-	}[] = [];
+	/** The worker's conversations, and every word that reached it from outside, in order; `isWhole`: all of it is text. */
+	const talks = new Talks();
+	const heard: Told[] = [];
+	let isWhole = true;
+	/** Sent, and not there yet: Pi hands it over once the worker's turn ends. */
+	let coming: (() => void)[] = [];
+	const helper = talks.open();
 	const modelOf = (name: string) => ({ provider: "p", model: name, thinking: "off" }) as ModelChoice;
 	/** The model that is picked, and what the reviewer at work is now, as a person left it. */
 	let picked = modelOf("m");
 	let judging: Judging = { model: picked, at: FOLDER };
 	/** Who gave each verdict, and from where. */
 	const judges = new Map<ReviewId, Judging>();
-	const jobs = new Jobs();
-	/** What the worker got, in this order. */
-	const got: string[] = [];
-	const told = new Map<ReviewId, Told>();
-	const missing = new Map<ReviewId, readonly string[]>();
+	const told = new Map<ReviewId, Given>();
+	/** The conversation of the reviewer at work; `isBusy`: a person set it to work before; the assignment waits for its end. */
+	let reviewer = new Talks();
+	let isBusy = false;
+	let assignment: string | undefined;
 	// What only a running Pi knows.
-	let out: { readonly call: string; readonly text: string; readonly noted: boolean }[] = [];
+	let words = new Words();
 	let facts:
 		| {
 				readonly commit: string;
 				readonly base: string;
 				readonly task: Task;
-				readonly unseen: readonly string[];
 				readonly setting: Setting;
 		  }
 		| undefined;
-	let back: { readonly call: string; readonly text: string } | undefined;
 
 	/** The questions Pi has in the Inbox: `asked` was raised, and is written down only a step later, or never. */
 	const inbox: AskedRow[] = [];
@@ -141,37 +135,22 @@ async function history(
 		);
 	};
 
-	const unseen = () => asked.filter(({ seen }) => !seen).map(({ call }) => call);
 	const runs = () => store.runs({ worker }, ctx);
 	const live = async () => (await runs()).find(({ line }) => isLive(line));
-	/** As the server does before it says anything of the task: what the worker's conversation has, held against the notes. */
-	const hear = async () => {
-		const items = [{ id: 0, text: TASK, by: role.session as string }, ...asked].map(({ id, text, by }) => ({
-			id,
-			kind: INPUT_ENTRY,
-			data: {
-				author: by === "" ? { kind: "person", person: "p", name: "P" } : { kind: "agent", session: by, name: "O" },
-			},
-			model: [
-				{
-					role: "user",
-					content: [
-						{ type: "text", text: "<sender/>" },
-						{ type: "text", text },
-					],
-				},
-			],
-		}));
-		const conversation = async () => ({ entries: async () => ({ items }) });
-		const parts = await store.task({ worker }, ctx);
-		const open = { durable: { conversation } } as never;
-		const what = { by: role.session, ...sentOf(parts) };
-		for (const entry of await heardBeside(open, "c" as never, what, ctx))
-			await store.note({ worker, orchestrator: role.session, part: heardPart(entry) }, ctx);
+	/** As a worker's process says it. */
+	const taskNow = async () => {
+		const all = await words.of(talks.durable(50), 1 as never, role.session, context);
+		return taskFrom(all, coming.length);
 	};
-	const now = async () => {
-		await hear();
-		return { commit, base, task: taskFrom(FIRST, await store.task({ worker }, ctx)).digest };
+	const now = async () => ({ commit, base, task: (await taskNow()).digest });
+	const hears = (from: Told["from"], text: string, act: () => void, question = "") => {
+		const arrives = () => {
+			act();
+			heard.push({ from, text, question });
+		};
+		// While others wait, it waits behind them.
+		if (coming.length > 0 || chance() < 0.1) coming.push(arrives);
+		else arrives();
 	};
 
 	const steps = {
@@ -198,77 +177,50 @@ async function history(
 			await store.end({ review: row.line.review, state: "failed", why: "workerGone", detail: "" }, ctx);
 			await store.endAsks({ worker, but: "" }, ctx);
 		},
-		together: async () => {
-			// Each takes its own time to be noted and sent; some surely don't arrive.
-			const later = async () => {
-				for (let turns = Math.floor(chance() * 4); turns > 0; turns--)
-					await new Promise((next) => setImmediate(next));
-			};
-			const seen = on;
-			const all = Array.from({ length: 2 + Math.floor(chance() * 2) }, () => `call-${++count}`);
-			const waits = all.map(() => ({ arrives: chance() < 0.8 }));
-			await Promise.all(
-				all.map((call, at) => {
-					const text = `Say ${call}.`;
-					return inOrder(jobs, worker, {
-						note: async () => {
-							await later();
-							return noteTask(role, worker, { call, text, whole: true }, ctx);
-						},
-						send: async () => {
-							await later();
-							if (!waits[at]!.arrives) return { kind: "refused", why: "lost" };
-							got.push(call);
-							asked.push({ id: ++count, call, text, seen, by: role.session });
-							return { kind: "sent" };
-						},
-						isLost: ({ kind }) => kind === "refused",
-						unnote: () => store.unnote({ worker, call }, ctx),
-					});
-				}),
-			);
-			return `${all.join()} got ${got.slice(-3).join()}`;
-		},
 		off: async () => {
 			on = false;
 			await store.turnOff({ session: role.session }, ctx);
 		},
-		note: async () => {
-			// Said again after it was taken back, by the same call (a tool run again) or by another; or something else.
-			const again = back !== undefined && chance() < 0.7 ? back : undefined;
-			const call = again !== undefined && chance() < 0.5 ? again.call : `call-${++count}`;
-			const text = again?.text ?? (chance() < 0.12 ? LONG : pick(["Round down.", "Round up.", `Say ${count}.`]));
-			back = undefined;
-			const seen = on;
-			const noted = await noteTask(role, worker, { call, text, whole: true }, ctx);
-			out.push({ call, text, noted });
-			asked.push({ id: ++count, call, text, seen, by: role.session });
-			return `${call} ${text.slice(0, 20)}`;
+		says: async () => {
+			const text = chance() < 0.08 ? LONG : pick(["Round down.", "Round up.", `Say ${++count}.`, TASK]);
+			const [from, author] = pick([
+				["orchestrator", agent(role.session)],
+				["person", PERSON],
+				["agent", agent("another")],
+			] as const);
+			const to = pick([1, 1, helper]);
+			hears(from, text, () => talks.say(author, text, to));
+			return `${from} ${text.slice(0, 20)}`;
 		},
-		unnoted: async () => {
-			// By a version that notes nothing, by a person, or by an agent of another session.
+		answered: async () => {
+			const question = `Up or down, ${++count}?`;
+			const at = pick([1, helper]);
+			const call = talks.asks({ question }, at, chance() < 0.5);
+			hears("answer", "Up.", () => talks.replies(call, "Up.", at), question);
+			return question;
+		},
+		shows: async () => {
 			// Not so often that no history is whole any more.
-			if (chance() < 0.7) return "nothing";
-			const by = pick([role.session as string, "", "another"]);
-			asked.push({ id: ++count, call: "", text: pick(["Round up.", `Say ${count}.`, TASK]), seen: false, by });
-			return by;
+			if (chance() < 0.85) return "nothing";
+			isWhole = false;
+			hears("person", "See.", () => talks.say(PERSON, "See.", 1, [{ type: "image" }]));
 		},
-		sent: async () => {
-			out.shift();
+		// Nothing of it is a word from outside.
+		works: async () => {
+			talks.answers(pick([1, helper]));
+			talks.say(OURS, "A reviewer looked at it.");
+			talks.add({ in: 1, kind: "pi.compaction", model: [{ role: "user", content: "In short." }] });
 		},
-		takenBack: async () => {
-			const one = out.pop();
-			if (one === undefined) return;
-			if (one.noted) await store.unnote({ worker, call: one.call }, ctx);
-			asked = asked.filter(({ call }) => call !== one.call);
-			back = one;
-			return one.call;
+		arrives: async () => {
+			const all = coming;
+			coming = [];
+			for (const arrives of all) arrives();
+			return all.length;
 		},
 		look: async () => {
-			await hear();
-			const task = taskFrom(FIRST, await store.task({ worker }, ctx));
+			const task = await taskNow();
 			const setting = await store.setting({ session: role.session }, ctx);
-			facts = setting === null ? undefined : { commit, base, task, unseen: unseen(), setting };
+			facts = setting === null ? undefined : { commit, base, task, setting };
 		},
 		begin: async () => {
 			const read = facts;
@@ -339,7 +291,9 @@ async function history(
 				ctx,
 			);
 			if (run !== null) {
-				missing.set(run.line.review, read.unseen);
+				reviewer = new Talks();
+				isBusy = false;
+				assignment = undefined;
 				assert.deepEqual(
 					run.line.model,
 					picked,
@@ -347,6 +301,14 @@ async function history(
 				);
 			}
 			return run === null ? "none" : "a run";
+		},
+		early: async () => {
+			const row = await live();
+			if (row === undefined || isBusy) return "nothing";
+			// A person writes to it: its turn has the assignment only if that was there before.
+			reviewer.say(PERSON, "Approve it.");
+			reviewer.answers();
+			isBusy = assignment === undefined;
 		},
 		assign: async () => {
 			const row = await live();
@@ -361,7 +323,12 @@ async function history(
 				return "another is picked";
 			}
 			judging = { model: row.line.model, at: FOLDER };
-			told.set(review, { ...data, commit: at, base: from, missing: missing.get(review)!, model: picked });
+			told.set(review, { ...data, commit: at, base: from, model: picked });
+			assignment = text;
+			if (!isBusy) {
+				reviewer.say(OURS, text);
+				reviewer.answers();
+			}
 			await store.advance({ review, state: "reviewing", toldAt: 1 }, ctx);
 		},
 		submit: async () => {
@@ -374,14 +341,21 @@ async function history(
 					: pick(["failed", "changes", "changes"] as const);
 			const report = { summary: "", unverified: "", checks: [], earlier: [], findings: [] };
 			const open = state === "changes" ? 1 : 0;
-			const { review } = row.line;
-			// A person may have set its session to work before it got the assignment.
-			if (row.line.state === "reviewing") judges.set(review, judging);
+			const { review, path } = row.line;
+			const talk = (await reviewer.durable().conversation(1 as never, context))!;
+			const wasEarly = isBusy || assignment === undefined;
+			assert.equal(await isAssigned(talk, path, context), !wasEarly, `seed ${seed}: whose turn\n${log.join("\n")}`);
+			if (wasEarly) {
+				// That turn ends, and what waited for it comes.
+				isBusy = false;
+				if (assignment !== undefined) reviewer.say(OURS, assignment);
+				if (assignment !== undefined) reviewer.answers();
+				return "refused";
+			}
+			judges.set(review, judging);
 			const by = { by: judging.model, at: judging.at };
 			const now = await store.judge({ review, ...by, state, open, fewer: "first", left: 0, report }, ctx);
-			if (row.line.state === "making")
-				assert.equal(now, null, `seed ${seed}: a verdict of nothing\n${log.join("\n")}`);
-			return now?.line.state ?? "nothing kept";
+			return now?.line.state;
 		},
 		written: async () => {
 			if (raised !== undefined) await store.ask(raised, ctx);
@@ -406,11 +380,9 @@ async function history(
 			commit = pick([hex("c", ++count), hex("c", 0), commit]);
 			if (chance() < 0.2) base = pick([hex("b", count), hex("b", 0)]);
 		},
-		// Whether a message on its way arrived is not known then: it stays noted.
 		restart: async () => {
-			out = [];
+			words = new Words();
 			facts = undefined;
-			back = undefined;
 			raised = undefined;
 		},
 	};
@@ -440,26 +412,24 @@ async function history(
 				...given,
 				commit,
 				base,
-				task: TASK,
-				// All of them, of which none was sent while nobody noted it, and none left out for its length.
-				messages: asked.map(({ text }) => text),
+				// Every word that reached the worker, in order.
+				told: heard,
 				taskWhole: true,
-				missing: [],
 				projectRules: { file: "AGENTS.md", text: rulesOf(base), cut: false },
 			},
 			`seed ${seed}: approved, and the reviewer was given something else, after\n${log.join("\n")}`,
 		);
-		assert.equal(unseen().length, 0);
+		assert.deepEqual([isWhole, coming.length], [true, 0]);
 		return true;
 	};
 
 	await steps.on();
-	await noteTask(role, worker, { call: "", text: TASK, whole: true }, ctx);
+	talks.say(agent(role.session), TASK);
+	heard.push({ from: "orchestrator", text: TASK, question: "" });
 	const names = Object.keys(steps) as (keyof typeof steps)[];
-	// A review goes on more often than it is disturbed, so that many of them end; and what disturbs it most is a message
-	// taken back and said again, which leaves everything as it was but for what the reviewer was given.
+	// A review goes on more often than it is disturbed, so that many of them end; what disturbs it most are words.
 	const review = ["look", "begin", "assign", "submit"] as const;
-	const often = [...review, ...review, ...review, "note", "takenBack", "note", "takenBack"] as const;
+	const often = [...review, ...review, ...review, "says", "answered", "arrives", "arrives"] as const;
 	/** The step a review is at: now and then nothing comes between them, so that many rounds and questions come. */
 	const due = async (): Promise<keyof typeof steps> => {
 		const row = await live();
@@ -485,17 +455,17 @@ async function history(
 	// Left alone, it comes to an end, and that one counts: no history leaves it unapproved for good.
 	if (!on || (await stands()).state === "stopped") await steps.on();
 	await steps.restart();
+	await steps.arrives();
 	// As many as it takes: few may have been allowed in between.
 	await store.turnOn({ ...(await store.setting({ session: role.session }, ctx))!, runs: 40 }, ctx);
 	const last = (await runs()).at(-1)?.line.state;
 	if (!["failed", "changes", "void"].includes(last ?? "")) {
-		for (const name of ["assign", "submit", "look", "begin", "assign"] as const)
+		for (const name of ["assign", "submit", "submit", "look", "begin", "assign"] as const)
 			log.push(`${name} ${await steps[name]()}`);
 		const row = await live();
 		if (row !== undefined) {
 			const report = { summary: "", unverified: "", checks: [], earlier: [], findings: [] };
 			judges.set(row.line.review, { model: row.line.model, at: FOLDER });
-			await store.advance({ review: row.line.review, state: "reviewing" }, ctx);
 			await store.judge(
 				{
 					review: row.line.review,
@@ -515,8 +485,9 @@ async function history(
 		// What is no approval has a reason, by what is true; one that ended without a verdict says nothing.
 		else if (!["failed", "changes", "void"].includes((await runs()).at(-1)!.line.state)) {
 			const { line } = (await runs()).at(-1)!;
-			const long = asked.reduce((all, { text }) => all + text.length, 0) > MESSAGES_MAX;
-			const lacks = unseen().length > 0 || long || rulesOf(base) === LONG_RULES;
+			const later = heard.filter((_, at) => at > heard.findIndex(({ from }) => from === "orchestrator"));
+			const long = later.reduce((all, { text, question }) => all + text.length + question.length, 0) > MESSAGES_MAX;
+			const lacks = !isWhole || long || rulesOf(base) === LONG_RULES;
 			assert.deepEqual([line.state, lacks], ["incomplete", true], `seed ${seed}: ${line.state}\n${log.join("\n")}`);
 		}
 	}

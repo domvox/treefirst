@@ -1,41 +1,19 @@
 // What one run is of, as one snapshot: read once before its row is written, stored in that row, and never read again. The
 // assignment is made from the row alone (`assignmentOf`), now or after a restart, and a verdict is held to the same row. So
-// what a reviewer was given, what its verdict counts for and what `digest` stands for are one thing, whatever is noted,
-// taken back or sent again meanwhile. From data alone: no server, no git, no clock.
+// what a reviewer was given, what its verdict counts for and what `digest` stands for are one thing, whatever the worker is
+// told meanwhile. From data alone: no server, no git, no clock.
 
 import { createHash } from "node:crypto";
 import { arr, bool, int, nul, obj, oneOf, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import type { ProjectRules } from "./review-checkout.ts";
-import { assignment, fitting } from "./review-task.ts";
-import { Finding, type Missing, type ReviewLine } from "./reviewer-contract.ts";
+import { assignment, MESSAGES_MAX } from "./review-task.ts";
+import { Finding, type Missing, type ReviewLine, type Task, Told } from "./reviewer-contract.ts";
+import type { Word } from "./told.ts";
 
-/**
- * A part of what a worker was asked. `call`: which call sent it (`""`: its task). `known` false: it was sent while no
- * reviewer was on, and what it says is not kept. `whole`: of a task, that nothing it was sent before is unknown.
- */
-export const TaskPart = obj({ call: str(), text: str(), known: bool(), whole: bool() });
-export type TaskPart = Static<typeof TaskPart>;
-
-/** What a part's call starts with that the worker was told by nobody who noted it; then the entry of its conversation. */
-const HEARD = "heard:";
-export const heardPart = (entry: string): TaskPart => ({
-	call: `${HEARD}${entry}`,
-	text: "",
-	known: false,
-	whole: false,
-});
-
-/** What of the noted `parts` the orchestrator sent: the digests of what is known, and how many more. */
-export function sentOf(parts: readonly TaskPart[]): { readonly texts: string[]; readonly untold: number } {
-	const sent = parts.filter(({ call }) => !call.startsWith(HEARD));
-	const texts = sent.filter(({ known }) => known).map(({ text }) => digestOf(text));
-	return { texts, untold: sent.length - texts.length };
-}
-
-/** What a run was given beside what its line says: the task as far as it fits, the base's rules, the earlier problems. */
+/** What a run was given beside what its line says: the task, the base's rules, the earlier problems. */
 export const Given = obj({
-	task: str(),
-	messages: arr(str()),
+	/** What the worker was told, as far as it fits. */
+	told: arr(Told),
 	projectRules: union([obj({ file: str(), text: str(), cut: bool() }), nul()]),
 	/** Every blocker of this piece of work, `touched` by git's word since it was found. */
 	earlier: arr(obj({ finding: Finding, commit: str(), open: bool(), touched: oneOf("yes", "no", "notKnown") })),
@@ -44,48 +22,44 @@ export const Given = obj({
 });
 export type Given = Static<typeof Given>;
 
-/** What a worker was asked, as far as it is known. `digest` stands for all of it, for what is missing too. */
-export type Task = {
-	/** `undefined`: the task itself is not known. */
-	readonly text: string | undefined;
-	readonly messages: readonly string[];
-	readonly whole: boolean;
-	readonly digest: string;
-};
-
-/** What stands for `text` where the text itself is not wanted. */
-export const digestOf = (text: string): string => createHash("sha256").update(text).digest("hex");
-
 /**
- * The task of the worker whose first words have the digest `first`, from its noted `parts`. Each part counts by the call
- * that sent it, not by its words alone: one taken back and sent again by another call is another message, though it says
- * the same. Whatever makes it another task makes it another digest, and so ends an approval.
+ * The task of a worker from the `words` that reached it, oldest first, with `waiting` more on their way. Each counts by its
+ * place in the conversation, not by what it says alone: the same words said again are another message. Whatever makes it
+ * another task makes it another digest, and so ends an approval.
  */
-export function taskFrom(first: string, parts: readonly TaskPart[]): Task {
-	const task = parts.find(({ call }) => call === "");
-	const later = parts.filter(({ call }) => call !== "");
-	const whole = task?.whole === true && later.every(({ known }) => known);
-	const all = [first, whole, ...later.map(({ call, known, text }) => [call, known, text])];
+export function taskFrom(words: readonly Word[], waiting: number): Task {
+	const first = words.findIndex(({ from }) => from === "orchestrator");
+	const fits = new Set([first]);
+	let left = MESSAGES_MAX;
+	for (let at = words.length - 1; at >= 0; at--) {
+		if (at === first) continue;
+		left -= words[at]!.text.length + words[at]!.question.length;
+		if (left < 0) break;
+		fits.add(at);
+	}
+	const told = words.filter((_, at) => fits.has(at));
+	const all = words.map(({ id, from, text, question, whole }) => [id, from, text, question, whole]);
 	return {
-		text: task?.text,
-		messages: later.filter(({ known }) => known).map(({ text }) => text),
-		whole,
-		digest: digestOf(JSON.stringify(all)),
+		told: told.map(({ from, text, question }) => ({ from, text, question })),
+		digest: createHash("sha256")
+			.update(JSON.stringify([waiting, ...all]))
+			.digest("hex"),
+		whole: waiting === 0 && words.every(({ whole }) => whole),
+		cut: told.length < words.length,
 	};
 }
 
 /** What of `task` and of the project's rules a run is given, and what is `missing` of them. */
 export function givenOf(
-	task: Task,
+	{ told, whole, cut }: Task,
 	{ rules: projectRules, unread }: Pick<ProjectRules, "rules" | "unread">,
-): { readonly given: Pick<Given, "task" | "messages" | "projectRules">; readonly missing: Missing[] } {
-	const { messages, whole } = fitting(task.messages);
+): { readonly given: Pick<Given, "told" | "projectRules">; readonly missing: Missing[] } {
 	const missing: Missing[] = [];
-	if (!task.whole) missing.push("unknown");
-	if (!whole) missing.push("messagesCut");
+	if (!whole) missing.push("unknown");
+	if (cut) missing.push("messagesCut");
 	if (projectRules?.cut === true) missing.push("rulesCut");
 	if (unread) missing.push("rulesUnread");
-	return { given: { task: task.text ?? "", messages: [...messages], projectRules }, missing };
+	return { given: { told: [...told], projectRules }, missing };
 }
 
 /** Whether nothing of the task is `missing`. */
@@ -95,7 +69,7 @@ export const taskIsWhole = (missing: readonly Missing[]): boolean =>
 /** The assignment of the run whose row has `line` and `given`. */
 export function assignmentOf(line: ReviewLine, given: Given): string {
 	const { path, commit, base, previous, taskWhole, rules, missing } = line;
-	const { task, messages, projectRules } = given;
+	const { told, projectRules } = given;
 	const earlier = given.earlier.map(({ finding, commit: foundIn, open, touched }) => {
 		const { finding: name, kind, file, line: at, what, consequence, shown } = finding;
 		return { finding: name, kind, file, line: at, what, consequence, shown, commit: foundIn, open, touched };
@@ -109,5 +83,5 @@ export function assignmentOf(line: ReviewLine, given: Given): string {
 		rulesChanged: rules,
 		rulesUnread: missing.includes("rulesUnread"),
 	};
-	return assignment({ ...of, task, messages, projectRules, earlier });
+	return assignment({ ...of, told, projectRules, earlier });
 }

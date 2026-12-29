@@ -58,7 +58,6 @@ const stored = (h: { readonly session: string }) =>
 		const [row] = await r.o.rowsOf(h as never);
 		return {
 			setting: await store.setting({ session: h.session as never }, ctx),
-			task: row === undefined ? [] : await store.task({ worker: row.worker }, ctx),
 			runs: row === undefined ? [] : await store.runs({ worker: row.worker }, ctx),
 		};
 	}, context);
@@ -132,8 +131,9 @@ describe("a review", () => {
 		const [first] = asked.filter(({ model }) => model === "reviewer");
 		assert.equal(first!.body.includes(ANSWER), false);
 		const assigned = first!.said.at(-1)!.text;
-		assert.match(assigned, /"task": "Do told\."/);
-		assert.match(assigned, /"messages": \[\s*"Go on\."\s*\]/);
+		const { told } = JSON.parse(assigned.slice(assigned.indexOf("\n{\n") + 1));
+		const words = ["Do told.", "Go on."].map((text) => ({ from: "orchestrator", text, question: "" }));
+		assert.deepEqual(told, words);
 		assert.match(assigned, /"taskWhole": true/);
 		const sent = asked.find(({ model }) => model === "worker")!.said.findLast(({ role }) => role === "user")!.text;
 		const problems = JSON.parse(sent.slice(sent.indexOf("\n{\n") + 1)).problems;
@@ -195,16 +195,13 @@ describe("a review", () => {
 		assert.deepEqual(next.kind === "approved" && next.review.commit, git(worker.path, "rev-parse", "HEAD"));
 	});
 
-	it("does not start while the worker is at work, has nothing committed, or its task is not known", async () => {
+	it("does not start while the worker is at work, or has nothing committed", async () => {
 		const place = await r.o.project("Not yet", r.worker);
 		const h = await r.o.orchestrator(place);
 		const worker = await r.worked(h, "notyet");
 		refused(await r.ask(h, "notyet"), /no reviewer is turned on/);
 		await r.setReviewer(h);
-		refused(await r.ask(h, "notyet"), /what the worker of notyet was asked is not known here: call `start` again/);
-		started(await r.o.start(h, "notyet"));
-		assert.equal(await kind(r.ask(h, "notyet")), "incomplete");
-		assert.equal((await r.lines(h))[0]!.taskWhole, false, "messages from before are not known");
+		assert.equal(await kind(r.ask(h, "notyet")), "approved", "its conversation has all from before, too");
 		git(worker.path, "reset", "--quiet", "--hard", "origin/main");
 		refused(await r.ask(h, "notyet"), /has no commit yet/);
 		const { command, go } = r.waiting();
@@ -216,23 +213,22 @@ describe("a review", () => {
 		assert.equal((await r.lines(h)).length, 1);
 	});
 
-	it("is known not to be whole when the reviewer was off for a while", async () => {
+	it("is given what the worker was told while the reviewer was off", async () => {
 		const { h } = await r.orchestrator("Gap");
 		await r.worked(h, "gap");
 		await r.setReviewer(h, null);
 		await r.o.message(h, "gap", "unseen");
 		await r.done(h, "gap");
 		await r.setReviewer(h);
-		const answer = await r.ask(h, "gap");
-		assert.match(
-			answer.kind === "incomplete" ? answer.why : answer.kind,
-			/some messages the worker got are not known/,
-		);
-		assert.equal(await r.mark(h), "incomplete");
-		assert.equal(await kind(r.ask(h, "gap")), "incomplete", "asked again nothing starts");
+		let given: Given | undefined;
+		r.reviewers.set("gap", (its, at, asked) => {
+			given = its;
+			return approves(its, at, asked);
+		});
+		assert.equal(await kind(r.ask(h, "gap")), "approved");
+		assert.deepEqual([given!.task, given!.messages, given!.taskWhole], ["Do gap.", ["Go on."], true]);
+		assert.equal(await kind(r.ask(h, "gap")), "approved", "asked again nothing starts");
 		assert.equal((await r.lines(h)).length, 1);
-		assert.equal((await r.lines(h))[0]!.taskWhole, false);
-		assert.equal(JSON.stringify((await stored(h)).task).includes("Go on."), false, "nor is what it said kept");
 	});
 });
 
@@ -314,7 +310,7 @@ describe("a reviewer that can't be given everything", () => {
 		assert.match(ran.text, /"state":"incomplete"/);
 		assert.match(
 			ran.text,
-			/NOT approved: .*oldest messages were too long to hand on\. A person has to judge the rest/,
+			/NOT approved: .*the oldest of what the worker was told was too long to hand on\. A person has to judge the rest/,
 		);
 		const [, last] = await r.lines(h);
 		assert.deepEqual([last!.state, last!.missing, last!.open], ["incomplete", ["messagesCut"], 0]);
@@ -722,15 +718,13 @@ it("what two calls at once must not both do is refused where it is written, what
 		const run = { setting, worker, about, key: "transactions", round: 1, project, machine, repository, open: 0 };
 		const { commit, tree, base, task, taskWhole, missing, previous, rules } = line;
 		const subject = { commit, tree, base, task, taskWhole, missing, previous, rules };
-		const given = { task: "Do it.", messages: [], projectRules: null, earlier: [], opens: [] };
+		const given = { told: [], projectRules: null, earlier: [], opens: [] };
 		const begin = (over = {}) => store.begin({ ...run, folder: "/nowhere", subject, given, ...over }, ctx);
 		const both = await Promise.all([begin(), begin()]);
 		assert.deepEqual(both.map((each) => each === null).sort(), [false, true], "one under way at most");
 		const begun = both.find((each) => each !== null)!.line.review;
 		// Its folder is the one it was begun with here.
 		const there = { ...verdict, at: "/nowhere" };
-		assert.equal(await store.judge({ review: begun, ...there }, ctx), null, "nor one before the assignment");
-		assert.notEqual(await store.advance({ review: begun, state: "reviewing" }, ctx), null);
 		assert.notEqual(await store.judge({ review: begun, ...there }, ctx), null);
 		await store.turnOn({ ...setting, runs: 2 }, ctx);
 		assert.equal(await begin(), null, "not past the limit");
@@ -764,7 +758,6 @@ it("what two calls at once must not both do is refused where it is written, what
 			await store.rule({ request: name, say: "stop", person: "me" }, ctx);
 			assert.equal(await say(name), "none", "a late answer");
 			const { review: live } = (run ?? (await store.live({ orchestrator: h.session }, ctx))[0])!.line;
-			await store.advance({ review: live, state: "reviewing" }, ctx);
 			await store.judge({ review: live, ...there }, ctx);
 			await ask(`${name}, late`, "two", newest);
 			assert.equal(await say(`${name}, late`), "none", "that round is over, too");
@@ -836,7 +829,7 @@ describe("turned off", () => {
 		await r.worked(h, "never");
 		await r.o.message(h, "never");
 		await r.done(h, "never");
-		assert.deepEqual(await stored(h), { setting: null, task: [], runs: [] });
+		assert.deepEqual(await stored(h), { setting: null, runs: [] });
 		assert.equal(await r.mark(h), "none");
 	});
 });
@@ -948,15 +941,11 @@ it("an orchestrator removed for good takes its reviewer and its reviews along; t
 	const left = () =>
 		r.w.t.host.root(async (ctx) => {
 			const store = await ctx.get(ReviewsStore, {});
-			const { worker, review } = run!;
-			return [
-				await store.setting({ session: h.session }, ctx),
-				await store.one({ review }, ctx),
-				(await store.task({ worker }, ctx)).length,
-			];
+			const { review } = run!;
+			return [await store.setting({ session: h.session }, ctx), await store.one({ review }, ctx)];
 		}, context);
 	await eventually("its rows gone", async () => (await left())[1] === null);
-	assert.deepEqual(await left(), [null, null, 0]);
+	assert.deepEqual(await left(), [null, null]);
 	assert.equal(await r.o.parentOf(run!.session), place.workspace);
 	assert.equal(git(run!.path, "rev-parse", "HEAD"), run!.commit);
 });

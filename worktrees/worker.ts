@@ -5,7 +5,7 @@
 // `ReviewGate` tell the server what the gate says now.
 
 import { allow, constant, contribute, defineFacet, deny, invalid, until, withTicks } from "@earendil-works/pi-roam/v1";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { defineExtension, WorkerRuntime, withChordHost } from "@earendil-works/pi-roam/v1/worker";
 import {
 	HarnessPlugins,
@@ -22,7 +22,6 @@ import {
 	askHeld,
 	type Gated,
 	gate,
-	heardBeside,
 	heldNow,
 	type Nearest,
 	nearestOf,
@@ -34,8 +33,10 @@ import {
 } from "./gate.ts";
 import { DRAFT_SWITCHES, DraftToolsKind } from "./lifecycle-contract.ts";
 import { worktreesPlugin } from "./plugin.ts";
+import { taskFrom } from "./review-subject.ts";
 import { REVIEWS_DESCRIPTION, REVIEWS_INSTRUCTIONS, reviewTools } from "./review-tools.ts";
 import { REVIEW_SWITCHES, ReviewGate, ReviewToolsKind } from "./reviewer-contract.ts";
+import { Words } from "./told.ts";
 import { type LocationOf, worktreeTools } from "./tools.ts";
 import { WORKERS_DESCRIPTION, WORKERS_INSTRUCTIONS, workerTools } from "./worker-tools.ts";
 import { SessionGate, WORKER_SWITCHES, WorkersToolsKind } from "./workers-contract.ts";
@@ -65,6 +66,7 @@ export default defineFacet((host, self) => {
 		seed: "Worktree review tools",
 		scope: "main",
 	});
+	const words = new Words();
 	/** The gate as installed below, for `SessionGate` and `ReviewGate`; none until then. */
 	let installed: Gated | undefined;
 	host.serve(
@@ -99,11 +101,15 @@ export default defineFacet((host, self) => {
 					if (installed === undefined) return { kind: "not", why: "its gate is not installed" };
 					return reviewingNow(installed, known.main, withChordHost(worker.value.host, ctx));
 				},
-				heard: async (what, ctx) => {
+				told: async ({ by }, ctx) => {
 					const open = await until(harness, (now) => now !== undefined, ctx);
 					const known = await until(settings, (value) => value !== undefined && value !== null, ctx);
 					if (open === undefined || !known?.known) throw invalid("args", "worktrees: the session's work ended");
-					return heardBeside(open, known.main, what, withChordHost(worker.value.host, ctx));
+					const context = withChordHost(worker.value.host, ctx);
+					// What is on its way first: once it came it is among the words.
+					const { submissions } = await open.durable.inspect(context);
+					const waiting = submissions.filter(({ type, status }) => type === "input" && status === "queued").length;
+					return taskFrom(await words.of(open.durable, conversationId(known.main), by, context), waiting);
 				},
 			};
 		},
