@@ -6,7 +6,7 @@
   (`ask`, `requests` and `withdraw` of `pi__things__workspace`), with or without a worktree. Asking for rights
   (`ask_elevation`) or for a thing, and the rest of that namespace, stay blocked.
 - A reviewer, off by default. A person picks a model and a number of reviews in the orchestrator's Worktree pane. When the
-  orchestrator asks, a fresh session judges one exact commit of a worker against its task, in a checkout of its own above
+  orchestrator asks, a fresh session judges one exact commit of a worker against all the worker was told, in a checkout of its own above
   which it stands, so that nothing in the commit instructs it. Problems go to the worker; an approval counts only for that
   commit and task, is a model's opinion, and sends or merges nothing.
   Where the reviewer did not get the whole task or all rules, nothing is approved: a person judges the rest.
@@ -21,7 +21,7 @@
 
 ### Changed
 
-- While a reviewer is on, Pi stores the workers' task texts, the orchestrator's messages and the findings.
+- With a reviewer on, Pi stores its findings, and what a worker was told goes to the reviewer's provider, too.
 - The plugin needs `pi.providers`, for the model picker.
 
 ### Fixed

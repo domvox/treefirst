@@ -294,7 +294,7 @@ session of its own, in the name and at the cost of that person, with a checkout 
 **The orchestrator has to ask**, with `domko__worktrees__reviews__ask({ key, waitSeconds? })`. Nothing is reviewed by
 itself. A worker nobody asked about shows "Not reviewed".
 
-1. The worker has to be idle, with everything committed. The reviewer gets its task, the orchestrator's later messages, the
+1. The worker has to be idle, with everything committed. The reviewer gets all the worker was told, the
    earlier problems and the project's rules as they were before the change; never what the worker answered.
 2. It approves, or names problems, each with a file, a line and how it was shown. Only defects, broken rules and missing
    proof block; advice doesn't. It can't approve with a check it calls failed, unless it says why that does not concern
@@ -311,10 +311,9 @@ verdict keeps a person from sending. It is not the forge's review, which the pul
 **When the reviewer did not get everything**, its problems still go to the worker, but it approves nothing: the review is
 `incomplete`, "Judge the rest yourself", with why. A person has to judge what it did not see. That is so when
 
-- a message went to the worker while the reviewer was off, or before it was first turned on,
-- somebody else wrote to the worker: a person in its session, an agent of another session, or your answer to a question the
-  worker asked. The same goes for what its orchestrator sent while 0.4.0 or another version without a reviewer ran,
-- the orchestrator's messages to that worker are longer than 200,000 characters together: the oldest are left out,
+- something the worker was told is no text, such as a picture; or it is what people in its session said to each other, which
+  has their names; or an answer to a question that can't be found,
+- all it was told after its task is longer than 200,000 characters: the oldest is left out,
 - the project's rules at the base are longer than 60,000 characters: the end is left out,
 - the project has rules there that can't be read for certain from the base commit alone: a link that leads out of the
   repository, to nothing or in a circle, a file a git filter makes (Git LFS, git-crypt), a file or a list of names at the
@@ -324,10 +323,12 @@ verdict keeps a person from sending. It is not the forge's review, which the pul
 A file of that kind in a folder below reaches neither the worker nor the reviewer by itself, nor do the repository's skills
 and prompt templates. Name them in the task if they matter.
 
-**Have the orchestrator pass on what a review should count.** The reviewer is given only that. That somebody else wrote is
-seen in the worker's own conversation, not what they wrote; from then on no review of that worker approves: start a new
-one with the whole task. If its conversation can't be read, no approval counts. A message whose arrival is not known counts
-as sent. The first look at the pane after Pi started wakes each worker with an approval for this.
+**What the worker was told is its task**, whoever said it: its orchestrator, you in its session, your answer to a question
+that it or a subagent of it asked, or an agent of another session. A review is given every such word in the order it came,
+from the worker's own conversations, also from before the reviewer was on or while another version of this plugin ran. Each
+says whether it is the orchestrator's, a person's or an agent's; who that is, it does not say. A word more ends an approval,
+and the next review counts it. If the conversations can't be read, no approval counts and no review starts. A look at the
+pane wakes each worker with an approval for that.
 
 **Change the reviewer in the pane, not in its own session.** Another model or another folder given to that session in the
 middle of a review makes the review void for good, also if you change it back. Another model picked in the pane counts from the next review on; one that has
@@ -352,11 +353,11 @@ each, looked at when the orchestrator asks about any worker or somebody opens th
 removed or moved ends then, too. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
 The model has to be another than the worker's; the pane shows it beside the one new workers start with.
 
-**What is stored while it is on:** task texts, the orchestrator's messages and the findings, in Pi's store. Of a message sent
-while it is off only that there was one, and only for a worker something is stored of already. While a review is under way,
-also all it was given, the project's rules among it. They go when the orchestrator's session is removed for good; if that happens while this plugin is
-off or back at 0.4.0, as soon as it runs again. **The reviewer's own session keeps** its transcript, with the task, the
-messages and the rules it was assigned, until you remove that session. The code, the task and the messages go to the **second model's provider**.
+**What is stored:** each review's findings, in Pi's store, and while it is under way all it was given, the project's rules
+among it. They go when the orchestrator's session is removed for good; if that happens while this plugin is off or back at
+0.4.0, as soon as it runs again. **The reviewer's own session keeps** its transcript, with all it
+was assigned, until you remove that session. The code, the task and everything the worker was told, **what you wrote to it
+too**, go to the **second model's provider**.
 
 **Who may read a report:** everyone let in on the orchestrator's, the worker's or the reviewer's session.
 
@@ -424,7 +425,8 @@ What to know:
 - At most 16 lines are shown, those that ask first. The rest is counted, and counts as not known.
 - What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
 - Of this plugin's own [Reviewer](#reviewer) the map has only what waits for you: its question, while a decision is still
-  needed, and an incomplete review of the commit that is there, until that is approved on the forge or merged. That all its
+  needed, and an incomplete review of the commit that is there, until that is approved on the forge or merged. That a worker
+  was told something since is seen in the pane alone. That all its
   reviews are used up, or that its model can't be used, waits in the orchestrator's Worktree pane alone, at a worker whose
   last review left something open: "Nothing waits" on the map says nothing of these two. Its verdicts are in that pane, too: the map's review station is the forge's.
 - A question of the Reviewer that needs no decision any more counts, while Pi still has it in your Inbox, as one without a
