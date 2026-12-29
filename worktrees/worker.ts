@@ -4,7 +4,7 @@
 // (`worker-tools.ts`), the main conversation's only, and the Reviewer's (`review-tools.ts`). `SessionGate` and
 // `ReviewGate` tell the server what the gate says now.
 
-import { allow, constant, contribute, defineFacet, deny, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { allow, constant, contribute, defineFacet, deny, invalid, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { defineExtension, WorkerRuntime, withChordHost } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -22,6 +22,7 @@ import {
 	askHeld,
 	type Gated,
 	gate,
+	heardBeside,
 	heldNow,
 	type Nearest,
 	nearestOf,
@@ -29,6 +30,7 @@ import {
 	noting,
 	reviewerOf,
 	reviewingNow,
+	tellStrayed,
 } from "./gate.ts";
 import { DRAFT_SWITCHES, DraftToolsKind } from "./lifecycle-contract.ts";
 import { worktreesPlugin } from "./plugin.ts";
@@ -97,6 +99,12 @@ export default defineFacet((host, self) => {
 					if (installed === undefined) return { kind: "not", why: "its gate is not installed" };
 					return reviewingNow(installed, known.main, withChordHost(worker.value.host, ctx));
 				},
+				heard: async (what, ctx) => {
+					const open = await until(harness, (now) => now !== undefined, ctx);
+					const known = await until(settings, (value) => value !== undefined && value !== null, ctx);
+					if (open === undefined || !known?.known) throw invalid("args", "worktrees: the session's work ended");
+					return heardBeside(open, known.main, what, withChordHost(worker.value.host, ctx));
+				},
 			};
 		},
 		{ admit: (_params, principal) => constant(principal.kind === "server" ? allow({}) : SERVER_ONLY) },
@@ -118,9 +126,10 @@ export default defineFacet((host, self) => {
 			needed: neededBy(nearest),
 			reviewer,
 			asked: new Map(),
+			strayed: tellStrayed(session),
 		};
 		installed = gated;
-		const hooks = [gate(gated), noting(gated)];
+		const hooks = [gate(gated), ...noting(gated)];
 		// Always installed: a part's own hooks go when its last thing does.
 		own.contribute(HarnessPlugins, [defineExtension({ name: worktreesPlugin.id("gate"), hooks })]);
 		thingHarness(own, PlaceKind, (things) => {

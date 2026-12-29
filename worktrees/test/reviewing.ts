@@ -122,18 +122,23 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		return (reviewers.get(keyIn(given.task)) ?? approves)(given, turn(asked), asked);
 	};
 	const keyIn = (task: string) => /Do ([\w-]+)\./.exec(task)?.[1] ?? "";
-	const models = await httpModels({
-		worker: (asked) => {
-			const task = asked.said.find(({ role, text }) => role === "user" && /Do [\w-]+\./.test(text))?.text ?? "";
-			return (workers.get(keyIn(task)) ?? commitsOnce)(turn(asked), asked);
+	const models = await httpModels(
+		{
+			worker: (asked) => {
+				const task = asked.said.find(({ role, text }) => role === "user" && /Do [\w-]+\./.test(text))?.text ?? "";
+				return (workers.get(keyIn(task)) ?? commitsOnce)(turn(asked), asked);
+			},
+			reviewer: reviews,
+			// Another one a person may pick for it, which answers the same.
+			second: reviews,
 		},
-		reviewer: reviews,
-		// Another one a person may pick for it, which answers the same.
-		second: reviews,
-	});
+		{ twin: "reviewer" },
+	);
 	const w = await world({ dataDir: models.dataDir, prompt });
 	const choices = await models.choices(w);
 	const [worker, reviewer, second] = [choices.worker!, choices.reviewer!, choices.second!];
+	/** The reviewer's model by its very id, of another provider. */
+	const twin = choices.twin!;
 	const o = orchestration(() => w);
 
 	/** Runs `act` as the agents of `h`'s session, or as `of`'s, on session `of`'s reviews. */
@@ -218,6 +223,7 @@ export async function reviewing({ prompt = false }: { readonly prompt?: boolean 
 		worker,
 		reviewer,
 		second,
+		twin,
 		workers,
 		reviewers,
 		agents,

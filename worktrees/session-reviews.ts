@@ -78,7 +78,16 @@ import {
 } from "./review-checkout.ts";
 import { endReviews, stopReviewer } from "./review-end.ts";
 import { isClear, isJudged, judged, knownOf, markOf, next, type Ruled, type Run } from "./review-rules.ts";
-import { assignmentOf, type Given, givenOf, type Task, taskFrom, taskIsWhole } from "./review-subject.ts";
+import {
+	assignmentOf,
+	type Given,
+	givenOf,
+	heardPart,
+	sentOf,
+	type Task,
+	taskFrom,
+	taskIsWhole,
+} from "./review-subject.ts";
 import { type Asked, forWorker, isAsked, missingWords, question, REMINDER, ruledBy, STOP } from "./review-task.ts";
 import {
 	type AskAnswer,
@@ -126,6 +135,7 @@ import {
 	type Root,
 	STOPPED,
 	sends,
+	toldTo,
 	type Work,
 	workerFor,
 	workerModel,
@@ -193,6 +203,8 @@ const LOST: Readonly<Record<Exclude<NoVerdict, "none">, string>> = {
 export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs): void {
 	/** How often each session's reviewer was turned off: one being turned on meanwhile sees that it was. */
 	const offs = new Map<SessionId, number>();
+	/** When each worker was last touched as it was held against its notes: untouched since, it was told nothing more. */
+	const heardAt = new Map<WorkerRow["worker"], number>();
 	host.serve(
 		SessionReviews,
 		({ session }, principal, _admitted, self) => {
@@ -324,6 +336,14 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					);
 					return awaitWithContext(judging, ctx);
 				},
+				strayed: async ({ why }, ctx) => {
+					ownAgents();
+					await answerTo(ctx, async (own, root) => {
+						const run = await own.reviews.doneBy({ session }, root);
+						if (run !== null && isLive(run.line)) await halted(own, run, "reviewerChanged", why, root);
+					});
+					return null;
+				},
 				held: (_args, ctx) => answerTo(ctx, (own, root) => own.reviews.held({ session }, root)),
 				workerModel: async (_args, ctx) => {
 					try {
@@ -340,7 +360,7 @@ export function serveSessionReviews(host: FacetHost<PiRoamPrincipal>, jobs: Jobs
 					const row = await its(review, ctx);
 					return row === null ? null : reviewOf(row);
 				},
-				marks: (_args, ctx) => answerTo(ctx, (own, root) => marks(own, caller, ctx.abortSignal, root)),
+				marks: (_args, ctx) => answerTo(ctx, (own, root) => marks(own, caller, heardAt, ctx.abortSignal, root)),
 				discard: async ({ review }, ctx) => {
 					await person(ctx);
 					const row = await its(review, ctx);
@@ -443,6 +463,27 @@ const goingWith =
 		return isSame(now, setting) ? undefined : no(CHANGED);
 	};
 
+/**
+ * Writes down that worker `row` was told something nobody wrote down: by a version of this plugin that writes nothing down,
+ * by a person, or by another session's agent. What its own conversation has is held against what is noted, so that no
+ * version, and no switch, can hide a word. Rejects when its process can't say. Nothing is on its way to it meanwhile.
+ */
+async function noteHeard(work: Reviewing, row: WorkerRow, root: Root): Promise<void> {
+	const { worker, orchestrator } = row;
+	await work.jobs.lock(toldTo(worker), () =>
+		work.host.root(
+			async (ctx) => {
+				const noted = await work.reviews.task({ worker }, ctx);
+				const gate = await ctx.get(ReviewGate, { session: row.session as SessionId });
+				for (const entry of await gate.heard({ by: orchestrator, ...sentOf(noted) }, ctx)) {
+					await work.reviews.note({ worker, orchestrator, part: heardPart(entry) }, ctx);
+				}
+			},
+			withAbortSignal(AbortSignal.timeout(PROCESS_MS), root),
+		),
+	);
+}
+
 /** What worker `row` is asked now, as it was noted: for a new run, and to hold a finished one against. No run reads it. */
 const taskOf = async (work: Reviewing, row: WorkerRow, root: Root): Promise<Task> =>
 	taskFrom(row.digest, await work.reviews.task({ worker: row.worker }, root));
@@ -489,6 +530,12 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	}
 	const at = await standsAt(work, granted, row, root);
 	if (at.kind === "no") return no(`the worker of ${key} can't be reviewed now: ${at.why}`);
+	try {
+		await noteHeard(work, row, root);
+	} catch {
+		root.abortSignal?.throwIfAborted();
+		return no(`what the worker of ${key} was told can't be read now: ask again`);
+	}
 	const task = await taskOf(work, row, root);
 	const newest = rows.findLast(({ line }) => line.state === "changes");
 	const facts = {
@@ -504,8 +551,9 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	const after = then.kind === "owner" && then.reason === "noVerdict" ? rows.at(-1) : newest;
 	const its = ({ say, reason, after: of }: AskedRow) =>
 		say === "open" && then.kind === "owner" && reason === then.reason && of === after?.line.review;
-	// It went on, or is stopped: no other question needs an answer. While it is at work it may still change nothing.
-	if (then.kind !== "fixing") await reviews.endAsks({ worker, but: asked.findLast(its)?.request ?? "" }, root);
+	// It went on, or is stopped: no other question needs an answer. At work with the same files it may still change nothing.
+	if (then.kind !== "fixing" || newest?.line.tree !== at.tree)
+		await reviews.endAsks({ worker, but: asked.findLast(its)?.request ?? "" }, root);
 	switch (then.kind) {
 		case "running":
 			return { kind: "reviewing", review: rows.at(-1)!.line };
@@ -1174,12 +1222,21 @@ function held({ host }: Work, session: SessionId, root: Root): Promise<ReviewGat
 /** Holds the verdict of `work`'s session to itself, to git, and last to its checkout, and writes it down. */
 async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<SubmitAnswer> {
 	const { session, reviews } = work;
-	const run = await reviews.doneBy({ session }, root);
+	let run = await reviews.doneBy({ session }, root);
+	// Sent, that is written down a moment later.
+	for (const deadline = Date.now() + SETTLE_MS; run?.line.state === "making" && Date.now() < deadline; ) {
+		await pause(200, root);
+		run = await reviews.doneBy({ session }, root);
+	}
 	if (run === null) return no("this session reviews nothing");
 	const { line } = run;
 	const { review, base } = line;
 	const over = no("this review is over: nothing more is taken for it");
 	if (!isLive(line)) return over;
+	if (line.state === "making")
+		return no(
+			"whether this review's assignment arrived is not known yet, so nothing was kept: call it again in a moment",
+		);
 	if (run.given === null) {
 		await ended(work, run, "cutOff", UNGIVEN, root);
 		return { kind: "void", why: `${UNGIVEN}. This review is over` };
@@ -1238,6 +1295,7 @@ async function submit(work: Reviewing, verdict: Verdict, root: Root): Promise<Su
 async function marks(
 	work: Reviewing,
 	caller: ReturnType<typeof callerOfPrincipal>,
+	heardAt: Map<WorkerRow["worker"], number>,
 	gone: AbortSignal | undefined,
 	root: Root,
 ): Promise<ReviewMark[]> {
@@ -1261,6 +1319,24 @@ async function marks(
 	// All of them together: a disk that hangs would keep the others from being told, and whoever waits.
 	const bound = withAbortSignal(AbortSignal.timeout(MARKS_MS), root);
 	const usedUp = setting !== null && (await reviews.used({ setting: setting.setting }, root)) >= setting.runs;
+	/** Whether what `row` was told is all noted now (`noteHeard`): its process is asked only once it was touched since. */
+	const hear = async (row: WorkerRow): Promise<boolean> => {
+		const [facts] = await reaching.things.factsOf({ rows: [row.session as string as WorkspaceId] }, root);
+		if (facts !== undefined && heardAt.get(row.worker) === facts.touchedAt) return true;
+		await noteHeard(work, row, root);
+		if (facts !== undefined) heardAt.set(row.worker, facts.touchedAt);
+		return true;
+	};
+	/** Of those with a verdict that may count, all at once: the first look after a start wakes each. */
+	const hearing = new Map<WorkerRow["worker"], Promise<boolean>>();
+	for (const { worker, ...row } of workers) {
+		const last = (await reviews.runs({ worker }, root)).at(-1);
+		if (last !== undefined && isClear(last.line.state))
+			hearing.set(
+				worker,
+				hear({ worker, ...row }).catch(() => false),
+			);
+	}
 	const found: { readonly row: WorkerRow; readonly read: boolean; mark(read: boolean): ReviewMark }[] = [];
 	for (const row of workers) {
 		if (gone?.aborted === true) break;
@@ -1278,6 +1354,7 @@ async function marks(
 					const env = await reachedFor(reaching, session, row.machine as MachineId, caller, ctx);
 					const own = (await isOurs(work, row, ctx)) ? await ownOf(work, row, ctx) : undefined;
 					const at = own === undefined ? undefined : await workOf(env, own, ctx);
+					if ((await hearing.get(row.worker)) !== true) return undefined;
 					const { digest: task } = await taskOf(work, row, ctx);
 					if (at?.kind !== "work") return undefined;
 					return { commit: at.commit, base: at.base, task, clean: at.uncommitted === 0 && at.underWay === "" };

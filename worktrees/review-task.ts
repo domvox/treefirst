@@ -3,7 +3,7 @@
 // What others wrote (a task, a message, the project's rules, a model's finding) is only ever in that JSON: a quote or a
 // line end can't close it, `<` is written as an escape so that it fakes no tag, and control characters are gone.
 
-import { quotable } from "./metro-quote.ts";
+import { written } from "./metro-quote.ts";
 import type { Finding, Missing, OwnerReason } from "./reviewer-contract.ts";
 
 /** The most characters of the orchestrator's later messages a reviewer is given: the newest are kept. */
@@ -49,7 +49,7 @@ const MISSING = {
 	unknown: "some messages the worker got are not known",
 	messagesCut: "its oldest messages were too long to hand on",
 	rulesCut: "the project's rules were too long to hand on whole",
-	rulesUnread: "the project has rules that can't be read from its base commit alone",
+	rulesUnread: "the project has rules that can't be read for certain from its base commit alone",
 } as const satisfies Record<Missing, string>;
 
 /** What the reviewer did not get, in words for an agent. */
@@ -79,13 +79,16 @@ export type Assignment = {
 	readonly earlier: readonly Before[];
 };
 
+/** What an assignment starts with: a session that was sent it is a reviewer, also where nobody can be asked. */
+export const ASSIGNED = "You review one commit.";
+
 /** What the reviewer is asked to do: the only words of this plugin's it gets, and the facts they are about. */
 export function assignment(of: Assignment): string {
 	const { path, commit, base, previous, task, messages, taskWhole, projectRules, rulesUnread, rulesChanged, earlier } =
 		of;
 	const later = `First every problem in \`earlier\`, one by one, in this commit: \`touched\` is whether git has its file
 changed since. Then what changed since ${previous}, and what that could break. If a problem comes back, say why it does.`;
-	return `You review one commit. Judge it by yourself against the task. You did not write it.
+	return `${ASSIGNED} Judge it by yourself against the task. You did not write it.
 
 Checkout: ${clean(path)} (commit ${commit}, base ${base}). Commands start there. Use full paths to read files.
 Look at the change with: git diff ${base} ${commit}
@@ -181,8 +184,12 @@ const line = (text: string, max: number): string => {
 	return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 };
 
-/** `text` of a reviewer as its words, in quotes it can't leave, at most `max` characters. */
-const quoted = (text: string, max: number): string => `“${quotable(clean(text), max, Number.POSITIVE_INFINITY)}”`;
+/**
+ * `text` of others in the quotes this puts around it, at most `max` characters: as it was written, for a command says
+ * something else with other marks. Only the two signs that could end the quote are straight ones in it.
+ */
+const quoted = (text: string, max: number): string =>
+	`“${written(clean(text), max, Number.POSITIVE_INFINITY).replace(/[“”]/g, '"')}”`;
 
 const WHY = {
 	stalled: "two rounds without progress",

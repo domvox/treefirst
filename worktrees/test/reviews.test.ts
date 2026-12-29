@@ -567,6 +567,22 @@ describe("a question that needs no answer any more", () => {
 		);
 	});
 
+	it("as an ask sees other files, also while the worker is still at work on them", async () => {
+		const { h, worker, request } = await asking("At work", "atwork");
+		const { command, go } = r.waiting();
+		r.workers.set("atwork", (at) =>
+			at === 0 ? bash("git rm --quiet readme && git commit --quiet -m Fixed") : at === 1 ? bash(command) : "Done.",
+		);
+		assert.equal((await r.o.message(h, "atwork")).kind, "sent");
+		await eventually("its commit", () => git(worker.path, "log", "-1", "--format=%s") === "Fixed");
+		assert.equal(await kind(r.ask(h, "atwork", 0)), "changes");
+		assert.deepEqual(await says(h), ["none"]);
+		await r.reply(request, "Stop reviewing this task");
+		await go();
+		await r.done(h, "atwork");
+		assert.equal(await kind(r.ask(h, "atwork")), "approved");
+	});
+
 	it("as the worker went on, though no round can start for that", async () => {
 		const { h, worker, request } = await asking("Used up", "usedup", 1);
 		git(worker.path, "rm", "--quiet", "readme");
@@ -713,6 +729,8 @@ it("what two calls at once must not both do is refused where it is written, what
 		const begun = both.find((each) => each !== null)!.line.review;
 		// Its folder is the one it was begun with here.
 		const there = { ...verdict, at: "/nowhere" };
+		assert.equal(await store.judge({ review: begun, ...there }, ctx), null, "nor one before the assignment");
+		assert.notEqual(await store.advance({ review: begun, state: "reviewing" }, ctx), null);
 		assert.notEqual(await store.judge({ review: begun, ...there }, ctx), null);
 		await store.turnOn({ ...setting, runs: 2 }, ctx);
 		assert.equal(await begin(), null, "not past the limit");
@@ -746,6 +764,7 @@ it("what two calls at once must not both do is refused where it is written, what
 			await store.rule({ request: name, say: "stop", person: "me" }, ctx);
 			assert.equal(await say(name), "none", "a late answer");
 			const { review: live } = (run ?? (await store.live({ orchestrator: h.session }, ctx))[0])!.line;
+			await store.advance({ review: live, state: "reviewing" }, ctx);
 			await store.judge({ review: live, ...there }, ctx);
 			await ask(`${name}, late`, "two", newest);
 			assert.equal(await say(`${name}, late`), "none", "that round is over, too");

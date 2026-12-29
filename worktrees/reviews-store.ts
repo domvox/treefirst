@@ -207,7 +207,7 @@ export const ReviewsStore = worktreesPlugin.local("reviews-store", {
 		/**
 		 * Writes the verdict of a run under way, given by model `by` in a session that stands in `at`: `approved` as
 		 * `incomplete` where the reviewer did not get everything, and void where that is not the model or the place of the
-		 * run. `null`: it was over before, and nothing is kept.
+		 * run. `null`: it was over before, or is not known to have its assignment, and nothing is kept.
 		 */
 		judge: method(
 			obj({
@@ -651,11 +651,12 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 			return ended;
 		};
 		/** Changes run `review` while it is under way; `null`: it is over. */
-		const change = (review: ReviewId, what: Change | ((row: StoredRun) => Change), ctx: Ctx) =>
+		const change = (review: ReviewId, what: Change | ((row: StoredRun) => Change | null), ctx: Ctx) =>
 			self.tx(async (tx) => {
 				const row = await tx.get(runs, { review });
 				if (row === undefined || row.endedAt !== 0) return null;
 				const by = typeof what === "function" ? what(row as StoredRun) : what;
+				if (by === null) return null;
 				// Whoever says it is approved: not where the reviewer did not get everything.
 				const state = heldTo((by.state ?? row.state) as ReviewState, row.missing);
 				const next = { ...row, ...by, state };
@@ -761,7 +762,12 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 					const { session: _session, ...of } = made;
 					// Its run gone with its orchestrator, it is over.
 					const run = await tx.get(runs, { review: made.review });
-					return { ...of, model: run === undefined ? null : choiceOf(run), over: run?.endedAt !== 0 };
+					return {
+						...of,
+						model: run === undefined ? null : choiceOf(run),
+						machine: run?.machine ?? "",
+						over: run?.endedAt !== 0,
+					};
 				}, ctx),
 			doneBy: ({ session }, ctx) =>
 				self.tx(
@@ -817,6 +823,8 @@ export function serveReviewsStore(host: FacetHost<PiRoamPrincipal>): void {
 				change(
 					review,
 					(row) => {
+						// Whatever was said to its session, it was not the assignment: nothing is kept.
+						if (row.state !== "reviewing") return null;
 						if (!isModel(choiceOf(row), by) || parentOf(row.path) !== at) return OTHER;
 						return {
 							...rest,

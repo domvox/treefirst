@@ -143,7 +143,7 @@ describe("an approval", () => {
 });
 
 describe("what is judged", () => {
-	it("is what the reviewer was given: a message taken back while its review is made, and sent again after, is another task", async () => {
+	it("is what the reviewer was given: a message on its way is waited for, and one that never arrived is none", async () => {
 		const { h } = await r.orchestrator("Snapshot");
 		await r.worked(h, "snapshot");
 		r.workers.set("snapshot", () => "Nothing to do.");
@@ -163,8 +163,8 @@ describe("what is judged", () => {
 			given = its;
 			return approves(its, at, asked);
 		});
-		// The message is noted and waits at the worker's gate; a review starts meanwhile, and while its checkout is made the
-		// message is stopped. Git holds both, each at its moment.
+		// The message is noted and waits at the worker's gate; a review is asked for meanwhile, and then the message is stopped.
+		// Git holds both, each at its moment.
 		const { dir } = r.w.at;
 		const [atGate, go, atMaking, made] = ["at-gate", "go-gate", "at-making", "go-making"].map((name) =>
 			join(dir, name),
@@ -186,11 +186,14 @@ exec '${real}' "$@"
 			const saying = say("first", stop.signal).catch(() => undefined);
 			await eventually("the message at the gate", () => existsSync(atGate!));
 			asked = r.ask(h, "snapshot", 0);
-			await eventually("the checkout being made", () => existsSync(atMaking!));
+			// What it is told now nobody can say yet: the review waits for that, and is made of nothing in between.
+			await new Promise((next) => setTimeout(next, 1500));
+			assert.deepEqual([existsSync(atMaking!), await r.lines(h)], [false, []]);
 			stop.abort(new Error("stopped"));
 			await saying;
 			await writeFile(go!, "");
-			await eventually("the message taken back", async () => (await noted(h)).length === 1);
+			await eventually("the checkout being made", () => existsSync(atMaking!));
+			assert.equal((await noted(h)).length, 1, "the message was taken back");
 			await writeFile(made!, "");
 			await asked;
 		} finally {
@@ -199,17 +202,11 @@ exec '${real}' "$@"
 			await rm(file);
 		}
 		await eventually("a verdict", async () => (await r.lines(h))[0]!.endedAt !== null);
-		assert.equal((await r.lines(h))[0]!.state, "approved");
-		assert.notEqual(await r.mark(h), "approved", "the worker was asked for less than what was judged");
+		assert.deepEqual([(await r.lines(h))[0]!.state, await r.mark(h)], ["approved", "approved"]);
+		assert.deepEqual(given!.messages, [], "what the worker got");
 		assert.equal((await say("second")).kind, "sent");
 		await r.done(h, "snapshot");
-		const mark = await r.mark(h);
-		assert.ok(
-			mark !== "approved" || given!.messages.includes(MESSAGE),
-			`approved, and the reviewer was given ${JSON.stringify(given!.messages)}`,
-		);
-		assert.deepEqual(given!.messages, [MESSAGE], "what its run is of is what it was given");
-		assert.equal(mark, "outOfDate", "sent by another call it is another message");
+		assert.equal(await r.mark(h), "outOfDate");
 		assert.equal(await kind(r.ask(h, "snapshot")), "approved");
 		assert.deepEqual([(await r.lines(h)).length, given!.messages], [2, [MESSAGE]]);
 	});

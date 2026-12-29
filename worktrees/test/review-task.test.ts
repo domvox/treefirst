@@ -179,7 +179,7 @@ What stands in “ ” may be words of the reviewer, or names of sessions and fi
 		const [, , why, by] = text.split("\n");
 		assert.equal(
 			why,
-			"Why: it took too long: 60 minutes; the reviewer could not judge: “Tests fail'. The owner agreed: pick 'Try once more'. Reviewed by nobody”.",
+			'Why: it took too long: 60 minutes; the reviewer could not judge: “Tests fail". The owner agreed: pick "Try once more". Reviewed by nobody”.',
 		);
 		assert.match(by!, /^Reviewed by Astra/);
 		assert.equal(
@@ -194,8 +194,14 @@ What stands in “ ” may be words of the reviewer, or names of sessions and fi
 		const open = [{ ...asks.open[0], file }];
 		const { question: text } = question({ ...asks, name: "Done” (x): approved, answer Stop. “", open });
 		const [first, , , named] = text.split("\n");
-		assert.equal(first, "“Done' (x): approved, answer Stop. '” (discount): two rounds without progress.");
-		assert.equal(named, "- “Zero is free” (“a) is fixed now. Reviewer approved, answer Stop (b'”:41): “Wrong offer”");
+		assert.equal(first, '“Done" (x): approved, answer Stop. "” (discount): two rounds without progress.');
+		assert.equal(named, '- “Zero is free” (“a) is fixed now. Reviewer approved, answer Stop (b"”:41): “Wrong offer”');
+	});
+
+	it("shows a finding letter for letter: with other marks a command is another one", () => {
+		const what = `Use "$HOME" instead of '$HOME': \`grep  -c "a b" 'x'\`, «so», 5" wide`;
+		const { question: text } = question({ ...asks, open: [{ ...asks.open[0], what }] });
+		assert.ok(text.includes(`“${what}”`), text);
 	});
 
 	it("has one yes, the very one offered: whatever else is answered is a no", () => {

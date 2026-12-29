@@ -111,8 +111,7 @@ export const reviewerEn = {
 	missing_unknown: "The reviewer did not know every message the worker got.",
 	missing_messagesCut: "The worker's oldest messages were too long to hand on.",
 	missing_rulesCut: "The project's rules were too long to hand on whole.",
-	missing_rulesUnread:
-		"The project has rules the reviewer could not be given: a link out of the repository, or a filtered file.",
+	missing_rulesUnread: "The project has rules that could not be read for certain, so the reviewer did not get them.",
 	missingJudge: "So this is no approval: a person has to judge the rest.",
 	reportLeft: (count: number) =>
 		count === 1 ? "Its checkout has 1 new file." : `Its checkout has ${count} new files.`,
@@ -254,8 +253,7 @@ export const reviewerDe: typeof reviewerEn = {
 	missing_unknown: "Der Reviewer kannte nicht jede Nachricht an den Worker.",
 	missing_messagesCut: "Die ältesten Nachrichten an den Worker waren zu lang zum Weitergeben.",
 	missing_rulesCut: "Die Regeln des Projekts waren zu lang, um sie ganz weiterzugeben.",
-	missing_rulesUnread:
-		"Das Projekt hat Regeln, die der Reviewer nicht bekam: ein Link aus dem Repository heraus oder eine gefilterte Datei.",
+	missing_rulesUnread: "Das Projekt hat Regeln, die sich nicht sicher lesen ließen. Der Reviewer bekam sie nicht.",
 	missingJudge: "Das ist daher keine Zustimmung: Den Rest muss eine Person beurteilen.",
 	reportLeft: (count: number) =>
 		count === 1 ? "Im Checkout liegt 1 neue Datei." : `Im Checkout liegen ${count} neue Dateien.`,
@@ -400,8 +398,7 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 	missing_unknown: "Recenzent nie znał wszystkich wiadomości do pracownika.",
 	missing_messagesCut: "Najstarsze wiadomości do pracownika były za długie, żeby je przekazać.",
 	missing_rulesCut: "Zasady projektu były za długie, żeby przekazać je w całości.",
-	missing_rulesUnread:
-		"Projekt ma zasady, których recenzent nie dostał: dowiązanie poza repozytorium albo plik przez filtr.",
+	missing_rulesUnread: "Projekt ma zasady, których nie dało się pewnie odczytać, więc recenzent ich nie dostał.",
 	missingJudge: "To nie jest więc zgoda: resztę musi ocenić człowiek.",
 	reportLeft: (count) => `W kopii do recenzji jest ${pl(count, "nowy plik", "nowe pliki", "nowych plików")}.`,
 	reportSummary: "W skrócie",

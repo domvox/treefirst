@@ -75,7 +75,7 @@ export function next(runs: readonly Run[], ruled: readonly Ruled[], now: Now): N
 		if (rounds.length >= MAX_ROUNDS) return { kind: "owner", reason: "rounds" };
 	}
 	// It went on by itself, whatever the owner says of that it did not.
-	const moved = newest.sent > 0 && now.ended && newest.tree !== now.tree;
+	const moved = newest.sent > 0 && newest.tree !== now.tree;
 	if (!moved && newest.sent < 1 + yes(newest.review, "sameCommit")) return { kind: "send" };
 	if (!now.ended) return { kind: "fixing" };
 	if (!moved) return { kind: "owner", reason: "sameCommit" };

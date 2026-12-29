@@ -67,6 +67,8 @@ describe("what comes next", () => {
 		const found = run("changes", 2, "c");
 		const same = { ...now("d"), tree: found.tree };
 		assert.deepEqual(next([found], [], same), { kind: "owner", reason: "sameCommit" });
+		// At work on other files it is not sent the old problems again, whatever was answered.
+		assert.deepEqual(next([found], [goOn(found, "sameCommit")], now("d", false)), { kind: "fixing" });
 		const yes = [goOn(found, "sameCommit")];
 		assert.deepEqual(next([found], yes, same), { kind: "send" });
 		assert.deepEqual(next([{ ...found, sent: 2 }], yes, same), { kind: "owner", reason: "sameCommit" });

@@ -37,7 +37,11 @@ const textOf = (content: unknown): string =>
 		: ((content ?? []) as { text?: string }[]).map((each) => each.text ?? "").join("\n");
 
 /** Starts one server for `models`, by the model's name, each a provider of its own; `dataDir` offers them to a test's. */
-export async function httpModels(models: Readonly<Record<string, Model>>) {
+export async function httpModels(
+	models: Readonly<Record<string, Model>>,
+	/** Providers that offer a model of `models` under its very id, too: by the provider's name. */
+	more: Readonly<Record<string, string>> = {},
+) {
 	const asked: Asked[] = [];
 	let calls = 0;
 	const server = createServer(async (request, response) => {
@@ -75,8 +79,8 @@ export async function httpModels(models: Readonly<Record<string, Model>>) {
 	const dataDir = await realpath(await mkdtemp(join(tmpdir(), "worktrees-models-")));
 	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
 	const providers = Object.fromEntries(
-		Object.keys(models).map((id) => [
-			id,
+		[...Object.keys(models).map((id) => [id, id] as const), ...Object.entries(more)].map(([name, id]) => [
+			name,
 			{
 				baseUrl,
 				api: "openai-completions",
@@ -95,12 +99,16 @@ export async function httpModels(models: Readonly<Record<string, Model>>) {
 				kind: CompatibleKind.name,
 				from: "",
 			});
-			const all = Object.keys(models).length;
+			const all = Object.keys(models).length + Object.keys(more).length;
 			const { rows } = await until(list.list, (each) => each.rows.length === all, within("the stand-ins", ctx));
 			return Object.fromEntries(
 				rows.map((row) => [
 					row.name,
-					{ provider: idOf(CompatibleKind, row)!, model: row.name, thinking: "off" } as unknown as ModelChoice,
+					{
+						provider: idOf(CompatibleKind, row)!,
+						model: more[row.name] ?? row.name,
+						thinking: "off",
+					} as unknown as ModelChoice,
 				]),
 			);
 		});

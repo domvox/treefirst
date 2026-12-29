@@ -15,14 +15,15 @@ import {
 	until,
 	Workspace,
 	type WorkspaceId,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { TestHarness } from "@earendil-works/pi-roam/v1/testing";
 import { ResumeStore } from "../resume.ts";
-import { MAX_AT_ONCE, RUN_MINUTES } from "../reviewer-contract.ts";
+import { MAX_AT_ONCE, ReviewGate, RUN_MINUTES, SessionReviews } from "../reviewer-contract.ts";
 import { ReviewsStore } from "../reviews-store.ts";
 import { moveSession } from "../session.ts";
 import { WorktreeStore } from "../store.ts";
@@ -147,54 +148,29 @@ describe("a reviewer given another model or place in the middle of its review", 
 		assert.notEqual(await r.mark(h), "approved");
 	});
 
-	it("is void where another one answered in between, and the first hands in the verdict", async () => {
-		let isBack = () => {};
-		const back = new Promise<void>((next) => {
-			isBack = next;
-		});
-		const { h, go, session } = await underWay("backagain", async (given, at, asked) => {
-			if (at < 100 && asked.model === "reviewer" && !asked.body.includes("OTHER-ANSWERED")) return bash("sleep 0.1");
-			if (asked.model === "second") return bash("echo OTHER-ANSWERED");
-			await back;
-			return approves(given, 0, asked);
-		});
-		const from = r.models.asked.length;
-		await pick(session, r.second);
-		await go();
-		await eventually("the other one's answer", () => askedSince(from, "backagain").includes("second"));
-		await pick(session, r.reviewer);
-		isBack();
-		await verdict(h);
-		assert.deepEqual(await endings(h), [["void", "reviewerChanged"]]);
-	});
-
-	it("is void where it stands in the commit's own folder, also once it is back", async () => {
+	it("is void where it stands in the commit's own folder", async () => {
 		const { h, go, session, path } = await underWay("moved");
 		await move(session, path);
 		await go();
 		await verdict(h);
 		assert.deepEqual(await endings(h), [["void", "reviewerChanged"]]);
+	});
 
-		const tries: string[] = [];
-		let isBack = () => {};
-		const back = new Promise<void>((next) => {
-			isBack = next;
-		});
-		const other = await underWay("movedback", async (given, at, asked) => {
-			tries.push(asked.said.at(-1)!.text);
-			if (at === 0) return [["read", { path: "readme" }]];
-			// It is back before this answer, which hands the verdict in.
-			await back;
-			return approves(given, at - 1, asked);
-		});
-		await move(other.session, other.path);
-		await other.go();
-		await eventually("its try to read there", () => tries.length > 1);
-		assert.match(tries[1]!, /no longer stands in/, "its gate lets it read nothing from there");
-		await move(other.session, join(other.path, ".."));
-		isBack();
-		await verdict(other.h);
-		assert.deepEqual(await endings(other.h), [["void", "reviewerChanged"]]);
+	it("is void at once and for good, though it says nothing there and is put back: no process has to remember it", async () => {
+		for (const [key, change] of [
+			["wentthere", (session: string, path: string) => move(session, path)],
+			["othersaccount", (session: string) => pick(session, r.twin)],
+		] as const) {
+			const { h, go, session, path } = await underWay(key, () => "I am done.");
+			await change(session, path);
+			await go();
+			// Nobody asks for it, and no verdict is handed in.
+			await verdict(h);
+			assert.deepEqual(await endings(h), [["void", "reviewerChanged"]], key);
+			await move(session, join(path, ".."));
+			await pick(session, r.reviewer);
+			assert.deepEqual(await endings(h), [["void", "reviewerChanged"]], key);
+		}
 	});
 
 	it("gets no reminder on another model: its review is void at the next look", async () => {
@@ -211,6 +187,134 @@ describe("a reviewer given another model or place in the middle of its review", 
 		assert.deepEqual(await endings(h), [["void", "reviewerChanged"]]);
 		await new Promise((next) => setTimeout(next, 500));
 		assert.deepEqual(askedSince(from, "reminded"), []);
+	});
+});
+
+it("a verdict before the assignment is sent counts for nothing, whoever set the reviewer to work; after it, it does", async () => {
+	const { h } = await r.orchestrator("Early");
+	await r.worked(h, "early");
+	const stop = new AbortController();
+	await amid(
+		r.w.at.dir,
+		"before",
+		"--no-optional-locks status --porcelain=v1 -z",
+		() => stop.abort(new Error("stopped")),
+		() =>
+			h.host
+				.root(
+					async (ctx) =>
+						(await ctx.get(SessionReviews, { session: h.session })).ask({ key: "early", waitSeconds: 0 }, ctx),
+					withAbortSignal(stop.signal, context),
+				)
+				.catch(() => undefined),
+		"ls-files --others --exclude-standard",
+	);
+	const [run] = await r.lines(h);
+	assert.deepEqual([run!.state, run!.session !== ""], ["making", true]);
+	const session = run!.session as SessionId;
+	const link = await r.w.t.client({ kind: "worker", session }, context);
+	const verdict = { verdict: "approve", summary: "x", unverified: "", checks: [], earlier: [], findings: [] } as const;
+	const answer = await link.root(
+		async (ctx) => (await ctx.get(SessionReviews, { session })).submit({ ...verdict } as never, ctx),
+		context,
+	);
+	assert.deepEqual([answer.kind, (await r.lines(h))[0]!.state], ["refused", "making"], JSON.stringify(answer));
+	assert.equal(await kind(r.ask(h, "early")), "approved");
+	assert.equal((await r.lines(h)).length, 1);
+});
+
+describe("what a worker was told that nobody noted", () => {
+	/** An approved worker of `key` that does nothing more. */
+	const approved = async (key: string) => {
+		const { h } = await r.orchestrator(`Told ${key}`);
+		await r.worked(h, key);
+		r.workers.set(key, () => "Nothing to do.");
+		assert.equal(await kind(r.ask(h, key)), "approved");
+		assert.equal(await r.mark(h), "approved");
+		return { h, session: (await r.o.rowsOf(h))[0]!.session as SessionId };
+	};
+	/** Sends `text` to `session` as `author`, past this plugin: as a version does that notes nothing, or a person's page. */
+	const tell = (session: SessionId, author: unknown, requestId: string, text = "Round up after all.") =>
+		r.w.t.host.root(async (ctx) => {
+			const control = await ctx.get(SessionControl, { session });
+			await control.send({ text, requestId, author: author as never, whenBusy: "followUp" }, ctx);
+		}, context);
+
+	for (const [who, author] of [
+		["its orchestrator, while 0.4.0 ran", (h: TestHarness) => ({ kind: "agent", session: h.session, name: "Told" })],
+		["a person", () => ({ kind: "person", person: r.w.owner.person, name: "Owner" })],
+		["another session's agent", () => ({ kind: "agent", session: "s-other", name: "Other" })],
+	] as const)
+		it(`by ${who}: the approval is out of date, and the next review is incomplete`, async () => {
+			const key = `by-${author.length}${who.length}`;
+			const { h, session } = await approved(key);
+			const before = await r.o.answersOf(session);
+			await tell(session, author(h), "message:gone");
+			await eventually("its answer", async () => (await r.o.answersOf(session)) > before);
+			assert.equal(await r.mark(h), "outOfDate");
+			assert.equal(await kind(r.ask(h, key)), "incomplete");
+			assert.deepEqual(
+				(await r.lines(h)).map(({ missing }) => missing),
+				[[], ["unknown"]],
+			);
+			assert.equal(await r.mark(h), "incomplete");
+			// Known as unknown from now on, it is no other task each time.
+			assert.equal(await kind(r.ask(h, key)), "incomplete");
+			assert.equal((await r.lines(h)).length, 2);
+		});
+
+	it("is nothing where this plugin sent it", async () => {
+		const { h, session } = await approved("ours");
+		const before = await r.o.answersOf(session);
+		await tell(session, { kind: "plugin", plugin: "domko.worktrees", name: "Worktrees" }, "findings:x");
+		await eventually("its answer", async () => (await r.o.answersOf(session)) > before);
+		assert.equal(await r.mark(h), "approved");
+		assert.equal(await kind(r.ask(h, "ours")), "approved");
+	});
+
+	it("can't be told: then no approval counts, and none is given", async () => {
+		const { h } = await approved("untold");
+		const { root } = r.w.t.host;
+		// The worker's process does not say what it heard.
+		r.w.t.host.root = ((work: (ctx: never) => Promise<unknown>, ctx: never) =>
+			root.call(
+				r.w.t.host,
+				(async (own: { get(type: unknown, params: unknown): Promise<object> }) => {
+					const get = async (type: { readonly name: string }, params: unknown) => {
+						const held = await own.get(type, params);
+						if (type.name !== ReviewGate.name) return held;
+						const heard = async () => Promise.reject(new Error("no answer"));
+						return new Proxy(held, {
+							get: (target, name) => {
+								const its = name === "heard" ? heard : Reflect.get(target, name);
+								return typeof its === "function" ? its.bind(target) : its;
+							},
+						});
+					};
+					const other = new Proxy(own, {
+						get: (target, name) => {
+							const its = name === "get" ? get : Reflect.get(target, name, target);
+							return typeof its === "function" ? its.bind(target) : its;
+						},
+					});
+					return work(other as never);
+				}) as never,
+				ctx,
+			)) as never;
+		try {
+			const [row] = await r.o.rowsOf(h);
+			await tell(
+				row!.session as SessionId,
+				{ kind: "plugin", plugin: "domko.worktrees", name: "Worktrees" },
+				"touch:x",
+			);
+			await eventually("it was touched", async () => (await r.mark(h)) === "notKnown");
+			const answer = await r.ask(h, "untold");
+			assert.match(answer.kind === "refused" ? answer.why : answer.kind, /was told can't be read now/);
+		} finally {
+			r.w.t.host.root = root;
+		}
+		assert.equal(await r.mark(h), "approved");
 	});
 });
 

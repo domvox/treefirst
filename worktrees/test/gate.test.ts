@@ -18,12 +18,25 @@ import {
 	until,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { INPUT_ENTRY, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { CompatibleKind } from "@earendil-works/pi-roam/v1/providers";
 import { type ExecutionEnv, Things } from "@earendil-works/pi-roam/v1/server";
 import { type TestHarness, within } from "@earendil-works/pi-roam/v1/testing";
 import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
-import { FREE, guarded, nearestOf, neededBy, placedIn, reviewerOf } from "../gate.ts";
+import {
+	FREE,
+	type Gated,
+	gate,
+	guarded,
+	heardBeside,
+	isTold,
+	nearestOf,
+	neededBy,
+	noting,
+	placedIn,
+	reviewerOf,
+} from "../gate.ts";
+import { digestOf } from "../review-subject.ts";
 import type { Held } from "../reviewer-contract.ts";
 import { orchestration, started } from "./orchestration.ts";
 import { git, mainState, type Repositories, repositories } from "./repositories.ts";
@@ -113,6 +126,169 @@ describe("whether the session is a reviewer", () => {
 		const reviewer = reviewerOf(server(null, HELD).ask);
 		assert.equal(await reviewer(context), null);
 		assert.equal((await reviewer(context, true))?.review, HELD.review);
+	});
+});
+
+describe("a request of a reviewer", () => {
+	const model = { provider: "p", model: "m", thinking: "off" };
+	const HELD = { review: "r1", machine: "here", folder: "/f", path: "/f/p", model, over: false } as unknown as Held;
+	type Asks = { folder?: string; machine?: string; provider?: string; modelId?: string; thinking?: string };
+	/** Asks a model as `asks`, in a process that heard `held` of the server; `tells`: whether each writing succeeds. */
+	const asking = async (
+		held: Held | null | undefined,
+		asks: Asks,
+		tells: readonly boolean[] = [true],
+		first = "Hello.",
+	) => {
+		const reviewer = reviewerOf(async () => {
+			if (held === undefined) throw new Error("no server");
+			return held;
+		}, 100);
+		await reviewer(context).catch(() => undefined);
+		const told: string[] = [];
+		const { folder = "/f", machine = "here", provider = "p", modelId = "m", thinking = "off" } = asks;
+		const gated = {
+			harness: () => ({ location: async () => ({ machine, folder }) }),
+			reviewer,
+			asked: new Map(),
+			strayed: async (why: string) => {
+				told.push(why);
+				if (tells[Math.min(told.length, tells.length) - 1] !== true) throw new Error("not written");
+			},
+		} as unknown as Gated;
+		const api = {
+			conversationId: "c",
+			agent: async () => ({ model: { provider, modelId }, thinkingLevel: thinking }),
+			entries: async () => ({ items: [{ model: [{ role: "user", content: first }] }] }),
+		};
+		const stop = new AbortController();
+		const { beforeRequest } = noting(gated)[0]!.handlers as unknown as {
+			beforeRequest(request: object, api: object, ctx: unknown): Promise<unknown>;
+		};
+		let went = false;
+		const going = beforeRequest({}, api, withAbortSignal(stop.signal, context)).then(
+			() => {
+				went = true;
+			},
+			() => undefined,
+		);
+		return { going, told, stop, went: () => went };
+	};
+
+	it("goes on at once where all is as its review says, and in any session that is none", async () => {
+		for (const [held, asks] of [
+			[HELD, {}],
+			[null, { folder: "/elsewhere" }],
+			[{ ...HELD, over: true }, { folder: "/elsewhere" }],
+			[undefined, { folder: "/elsewhere" }],
+		] as const) {
+			const { going, told, went } = await asking(held, asks);
+			await going;
+			assert.deepEqual([went(), told], [true, []]);
+		}
+	});
+
+	it("goes on only once it is written down that it is another model or place, whoever's account it is", async () => {
+		const others: readonly Asks[] = [
+			{ folder: "/f/p" },
+			{ machine: "there" },
+			{ provider: "q" },
+			{ modelId: "n" },
+			{ thinking: "high" },
+		];
+		for (const asks of others) {
+			const { going, told, went } = await asking(HELD, asks, [false, true]);
+			await new Promise((next) => setTimeout(next, 300));
+			assert.deepEqual([went(), told.length], [false, 1], JSON.stringify(asks));
+			await going;
+			assert.deepEqual([went(), told.length], [true, 2], JSON.stringify(asks));
+		}
+	});
+
+	it("moved between its request and the call, it reads nothing from there; over, it reads on", async () => {
+		const gated = (over: boolean) =>
+			({
+				harness: () => ({ location: async () => ({ machine: "here", folder: "/f/p" }) }),
+				reviewer: reviewerOf(async () => ({ ...HELD, over })),
+				asked: new Map(),
+			}) as unknown as Gated;
+		const read = async (over: boolean) => {
+			const { beforeTool } = gate(gated(over)).handlers as unknown as {
+				beforeTool(call: object, api: object, ctx: unknown): Promise<{ readonly block?: string } | undefined>;
+			};
+			return beforeTool({ name: "read", arguments: { path: "/f/p/readme" } }, { conversationId: "c" }, context);
+		};
+		assert.match((await read(false))?.block ?? "", /it no longer stands in \/f/);
+		assert.equal(await read(true), undefined);
+	});
+
+	it("waits while the server can't be asked, where the conversation has an assignment; a stop ends it", async () => {
+		const { going, stop, went } = await asking(undefined, {}, [true], "<sender/>\nYou review one commit. Judge it.");
+		await new Promise((next) => setTimeout(next, 1500));
+		assert.equal(went(), false);
+		stop.abort(new Error("stopped"));
+		await going;
+		assert.equal(went(), false);
+	});
+});
+
+describe("what an agent was told", () => {
+	const AT = "s1" as SessionId;
+	const input = (author: object, text = "Go on.") => ({
+		kind: INPUT_ENTRY,
+		data: { author },
+		model: [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "<sender/>" },
+					{ type: "text", text },
+				],
+			},
+		],
+	});
+	const other = (kind: string, data: object = {}) => ({ kind, data, model: [{ role: "user", content: "Words." }] });
+	const its = { kind: "agent", session: AT, name: "O" };
+
+	it("is a person's, another agent's and a plugin's word, and an answer; never its own, this plugin's or Pi's", () => {
+		const told = [
+			input({ kind: "person", person: "p", name: "P" }),
+			input(its),
+			input({ kind: "plugin", plugin: "some.hook", name: "H" }),
+			other("pi.things.reply", { status: "resolved", answer: { text: "Round up." } }),
+			other("somebody.elses", {}),
+		];
+		const not = [
+			input({ kind: "plugin", plugin: "domko.worktrees", name: "W" }),
+			input({ kind: "subagent", conversation: "2", name: "S", outcome: "answered" }),
+			input({ kind: "conversation", conversation: "2", name: "S" }),
+			other("pi.things.reply", { status: "expired" }),
+			other("pi.things.request-status"),
+			other("pi.user"),
+			other("pi.reset"),
+			other("pi.compaction"),
+			{ kind: "pi.assistant", model: [{ role: "assistant", content: [] }] },
+		];
+		for (const [all, is] of [
+			[told, true],
+			[not, false],
+		] as const)
+			for (const each of all) assert.equal(isTold(each as never), is, JSON.stringify(each));
+	});
+
+	it("is held against what is noted by its words, as often as they were said", async () => {
+		const says = (...texts: readonly string[]) => texts.map((text, at) => ({ id: at + 1, ...input(its, text) }));
+		const heard = (items: readonly object[], texts: readonly string[], untold = 0) => {
+			const conversation = async () => ({ entries: async () => ({ items }) });
+			const what = { by: AT, texts: texts.map(digestOf), untold };
+			return heardBeside({ durable: { conversation } } as never, "1" as never, what, context);
+		};
+		assert.deepEqual(await heard(says("Do it.", "Go on."), ["Go on.", "Do it.", "Not there yet."]), []);
+		assert.deepEqual(await heard(says("Do it.", "Go on.", "Go on."), ["Do it.", "Go on."]), ["3"]);
+		assert.deepEqual(await heard(says("Do it.", "While it was off."), ["Do it."], 1), []);
+		assert.deepEqual(await heard(says("Do it.", "While it was off.", "And at 0.4.0."), ["Do it."], 1), ["3"]);
+		const person = { id: 9, ...input({ kind: "person", person: "p", name: "P" }, "Do it.") };
+		assert.deepEqual(await heard([person], ["Do it."], 1), ["9"], "the same words of another");
 	});
 });
 

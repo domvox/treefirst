@@ -4,7 +4,7 @@
 // steps of a review with anything between them; several messages at once, each sent in its own time; another model picked,
 // in the setting or in the reviewer's own session, and that session moved; the worker gone; its verdict; the reviewer turned off and on; the worker's commits, there
 // and back; the owner asked, and any question ever asked answered at any time, for Pi keeps each in the Inbox: a late answer
-// never changes an approval; and Pi stopped, so that only what is stored is left. The real store and the very functions the server uses,
+// never changes an approval; words the worker got that nobody noted, at any time; and Pi stopped, so that only what is stored is left. The real store and the very functions the server uses,
 // without its sessions and git: those take seconds a history, and are what `reviews-stale.test.ts` is for. What was given
 // is read back from the assignment's own text, and what is true is kept apart, by this test.
 
@@ -17,17 +17,18 @@ import {
 	type PiRoamPrincipal,
 	type Reference,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { INPUT_ENTRY, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { heardBeside } from "../gate.ts";
 import { Jobs } from "../jobs.ts";
 import { markOf, next, type Ruled } from "../review-rules.ts";
-import { assignmentOf, givenOf, type Task, taskFrom, taskIsWhole } from "../review-subject.ts";
+import { assignmentOf, givenOf, heardPart, sentOf, type Task, taskFrom, taskIsWhole } from "../review-subject.ts";
 import { MESSAGES_MAX, RULES_MAX } from "../review-task.ts";
 import type { ReviewId, Setting } from "../reviewer-contract.ts";
 import { type AskedRow, isLive, isSame, noteTask, ReviewsStore } from "../reviews-store.ts";
 import { inOrder } from "../session-workers.ts";
 import { type World, world } from "./world.ts";
 
-const SEEDS = 400;
+const SEEDS = 600;
 const STEPS = 60;
 
 let w: World;
@@ -93,7 +94,14 @@ async function history(
 	const rulesOf = (of: string) => (Number.parseInt(of.slice(-1), 16) % 3 === 2 ? LONG_RULES : "Test it.");
 	let on = false;
 	/** What the worker was asked or is about to be, in order; `seen`: while a reviewer was on. */
-	let asked: { readonly call: string; readonly text: string; readonly seen: boolean }[] = [];
+	let asked: {
+		readonly id: number;
+		readonly call: string;
+		readonly text: string;
+		readonly seen: boolean;
+		/** Whose session's agent sent it; `""`: a person. */
+		readonly by: string;
+	}[] = [];
 	const modelOf = (name: string) => ({ provider: "p", model: name, thinking: "off" }) as ModelChoice;
 	/** The model that is picked, and what the reviewer at work is now, as a person left it. */
 	let picked = modelOf("m");
@@ -136,7 +144,35 @@ async function history(
 	const unseen = () => asked.filter(({ seen }) => !seen).map(({ call }) => call);
 	const runs = () => store.runs({ worker }, ctx);
 	const live = async () => (await runs()).find(({ line }) => isLive(line));
-	const now = async () => ({ commit, base, task: taskFrom(FIRST, await store.task({ worker }, ctx)).digest });
+	/** As the server does before it says anything of the task: what the worker's conversation has, held against the notes. */
+	const hear = async () => {
+		const items = [{ id: 0, text: TASK, by: role.session as string }, ...asked].map(({ id, text, by }) => ({
+			id,
+			kind: INPUT_ENTRY,
+			data: {
+				author: by === "" ? { kind: "person", person: "p", name: "P" } : { kind: "agent", session: by, name: "O" },
+			},
+			model: [
+				{
+					role: "user",
+					content: [
+						{ type: "text", text: "<sender/>" },
+						{ type: "text", text },
+					],
+				},
+			],
+		}));
+		const conversation = async () => ({ entries: async () => ({ items }) });
+		const parts = await store.task({ worker }, ctx);
+		const open = { durable: { conversation } } as never;
+		const what = { by: role.session, ...sentOf(parts) };
+		for (const entry of await heardBeside(open, "c" as never, what, ctx))
+			await store.note({ worker, orchestrator: role.session, part: heardPart(entry) }, ctx);
+	};
+	const now = async () => {
+		await hear();
+		return { commit, base, task: taskFrom(FIRST, await store.task({ worker }, ctx)).digest };
+	};
 
 	const steps = {
 		on: async () => {
@@ -183,7 +219,7 @@ async function history(
 							await later();
 							if (!waits[at]!.arrives) return { kind: "refused", why: "lost" };
 							got.push(call);
-							asked.push({ call, text, seen });
+							asked.push({ id: ++count, call, text, seen, by: role.session });
 							return { kind: "sent" };
 						},
 						isLost: ({ kind }) => kind === "refused",
@@ -206,8 +242,16 @@ async function history(
 			const seen = on;
 			const noted = await noteTask(role, worker, { call, text, whole: true }, ctx);
 			out.push({ call, text, noted });
-			asked.push({ call, text, seen });
+			asked.push({ id: ++count, call, text, seen, by: role.session });
 			return `${call} ${text.slice(0, 20)}`;
+		},
+		unnoted: async () => {
+			// By a version that notes nothing, by a person, or by an agent of another session.
+			// Not so often that no history is whole any more.
+			if (chance() < 0.7) return "nothing";
+			const by = pick([role.session as string, "", "another"]);
+			asked.push({ id: ++count, call: "", text: pick(["Round up.", `Say ${count}.`, TASK]), seen: false, by });
+			return by;
 		},
 		sent: async () => {
 			out.shift();
@@ -221,6 +265,7 @@ async function history(
 			return one.call;
 		},
 		look: async () => {
+			await hear();
 			const task = taskFrom(FIRST, await store.task({ worker }, ctx));
 			const setting = await store.setting({ session: role.session }, ctx);
 			facts = setting === null ? undefined : { commit, base, task, unseen: unseen(), setting };
@@ -321,7 +366,7 @@ async function history(
 		},
 		submit: async () => {
 			const row = await live();
-			if (row === undefined || row.line.state !== "reviewing") return "nothing";
+			if (row === undefined) return "nothing";
 			const state = isFirst
 				? "changes"
 				: chance() < 0.6
@@ -330,10 +375,13 @@ async function history(
 			const report = { summary: "", unverified: "", checks: [], earlier: [], findings: [] };
 			const open = state === "changes" ? 1 : 0;
 			const { review } = row.line;
-			judges.set(review, judging);
+			// A person may have set its session to work before it got the assignment.
+			if (row.line.state === "reviewing") judges.set(review, judging);
 			const by = { by: judging.model, at: judging.at };
 			const now = await store.judge({ review, ...by, state, open, fewer: "first", left: 0, report }, ctx);
-			return now?.line.state;
+			if (row.line.state === "making")
+				assert.equal(now, null, `seed ${seed}: a verdict of nothing\n${log.join("\n")}`);
+			return now?.line.state ?? "nothing kept";
 		},
 		written: async () => {
 			if (raised !== undefined) await store.ask(raised, ctx);
@@ -447,6 +495,7 @@ async function history(
 		if (row !== undefined) {
 			const report = { summary: "", unverified: "", checks: [], earlier: [], findings: [] };
 			judges.set(row.line.review, { model: row.line.model, at: FOLDER });
+			await store.advance({ review: row.line.review, state: "reviewing" }, ctx);
 			await store.judge(
 				{
 					review: row.line.review,

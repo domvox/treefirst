@@ -12,7 +12,17 @@ import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import { beside } from "./beside.ts";
 import type { Worktree } from "./contract.ts";
-import { ADD_TIMEOUT_MS, MachineLost, onDisk, type Ran, run, succeeded, whyNot } from "./git-run.ts";
+import {
+	ADD_TIMEOUT_MS,
+	GIT_TIMEOUT_MS,
+	MachineLost,
+	onDisk,
+	type Ran,
+	run,
+	succeeded,
+	TOO_LONG,
+	whyNot,
+} from "./git-run.ts";
 import { filesOf, gitFolderOf, underWay } from "./git-state.ts";
 import { baseName, joinPath, parentOf, worktreesFolderOf } from "./names.ts";
 import { originDefault } from "./overlap.ts";
@@ -158,12 +168,16 @@ export async function rulesAt(
 		if (!trees.has(tree)) trees.set(tree, entriesIn(await asked(["ls-tree", "-z", tree])));
 		return trees.get(tree);
 	};
-	const top = await entriesOf(base);
+	const listed = await asked(["ls-tree", "-z", base]);
+	// More names than are taken from git: it is no less so the next time.
+	if (listed.kind === "failed" && listed.detail.endsWith(TOO_LONG)) return { rules: null, at: "", unread: true };
+	const top = entriesIn(listed);
 	if (top === undefined) return unreadable;
+	trees.set(base, top);
 	const named = (entries: readonly Entry[], name: string) =>
 		entries.filter((each) => plainly(each.name) === plainly(name));
 	/** The file `name` leads to in the commit; `undefined`: none of it, or this can't say. */
-	const led = async (name: string): Promise<{ readonly blob: string; readonly path: string } | undefined> => {
+	const led = async (name: string): Promise<Led | undefined> => {
 		const folders: { readonly tree: string; readonly name: string }[] = [{ tree: base, name: "" }];
 		let steps = [name];
 		for (let links = 0; steps.length > 0; ) {
@@ -194,7 +208,7 @@ export async function rulesAt(
 	for (const file of RULES) {
 		if (named(top, file).length === 0) continue;
 		const found = await led(file);
-		const text = found && (await textOf(asked, base, found));
+		const text = found && (await textOf(env, cwd, base, found, context));
 		if (text === undefined) {
 			// Pi goes on to the next name where this is no file, and so does this; but nobody here knows that it is none.
 			unread = true;
@@ -206,6 +220,9 @@ export async function rulesAt(
 	}
 	return { rules: null, at: "", unread };
 }
+
+/** A file of a commit: its content, and where it stands. */
+type Led = { readonly blob: string; readonly path: string };
 
 type Entry = { readonly mode: string; readonly type: string; readonly id: string; readonly name: string };
 
@@ -222,15 +239,28 @@ const entriesIn = (listed: Ran): readonly Entry[] | undefined =>
 
 /** The text of file `of` as commit `base` lays it out, where that is what git keeps of it; `undefined`: it may not be. */
 async function textOf(
-	asked: (args: readonly string[]) => Promise<Ran>,
+	env: ExecutionEnv,
+	cwd: string,
 	base: string,
-	{ blob, path }: { readonly blob: string; readonly path: string },
+	{ blob, path }: Led,
+	context: Context,
 ): Promise<string | undefined> {
+	const asked = (args: readonly string[]) => git(env, cwd, args, context);
 	// Git LFS keeps a pointer, git-crypt a cipher: what a filter makes of it is not asked for, as that runs a program.
-	const kinds = ["filter", "working-tree-encoding", "--", path];
-	let set = await asked(["check-attr", "-z", `--source=${base}`, ...kinds]);
-	// Git before 2.40 knows no source: by the files that are there now.
-	if (!succeeded(set)) set = await asked(["check-attr", "-z", ...kinds]);
+	const folder = await gitFolderOf(env, cwd, context);
+	if (folder === undefined) return undefined;
+	// By the commit alone, in an index of its own: git before 2.40 can't be asked of a commit, and never by the files that
+	// are there now, which the worker may have changed.
+	const index = joinPath(folder, `domko-rules-${randomUUID()}`);
+	const of = (...args: readonly string[]) =>
+		run(env, ["env", `GIT_INDEX_FILE=${index}`, "git", ...args], cwd, GIT_TIMEOUT_MS, context);
+	let set: Ran;
+	try {
+		if (!succeeded(await of("read-tree", base))) return undefined;
+		set = await of("check-attr", "--cached", "-z", "filter", "working-tree-encoding", "--", path);
+	} finally {
+		await env.remove(index, { force: true }, context).catch(() => undefined);
+	}
 	if (!succeeded(set)) return undefined;
 	const values = set.stdout.split("\0").filter((_, at) => at % 3 === 2);
 	if (values.some((value) => value !== "unspecified" && value !== "unset")) return undefined;

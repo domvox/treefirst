@@ -296,6 +296,8 @@ export const Held = obj({
 	commit: Commit,
 	/** What its verdict is taken from; `null`: its run is gone, and it over. */
 	model: union([ModelChoice, nul()]),
+	/** The machine it stands on; `""`: its run is gone. */
+	machine: str(),
 	over: bool(),
 });
 export type Held = Static<typeof Held>;
@@ -380,6 +382,8 @@ export const SessionReviews = worktreesPlugin.remote("session-reviews", {
 		),
 		ask: method(obj({ key: Key, waitSeconds: int({ min: 0, max: MAX_WAIT_SECONDS }) }), AskAnswer),
 		submit: method(Verdict, SubmitAnswer),
+		/** Written down for good by a reviewer's own process: another model is asked in it, or it stands elsewhere (`why`). */
+		strayed: method(obj({ why: Why })),
 		held: method(obj({}), union([Held, nul()])),
 		workerModel: method(obj({}), union([ModelChoice, nul()])),
 		report: method(obj({ review: ReviewId }), union([Review, nul()])),
@@ -398,13 +402,23 @@ export const ReviewGateAnswer = union([
 ]);
 export type ReviewGateAnswer = Static<typeof ReviewGateAnswer>;
 
-/** The gate of reviewer session `session`, on its worker process, for the server alone (as `SessionGate`). */
+/**
+ * The gate of reviewer session `session`, and what a worker's conversation was told, on its worker process, for the server
+ * alone (as `SessionGate`).
+ */
 export const ReviewGate = worktreesPlugin.remote("review-gate", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
-	methods: { now: method(obj({}), ReviewGateAnswer) },
+	methods: {
+		now: method(obj({}), ReviewGateAnswer),
+		/**
+		 * Which entries of the main conversation, any session's, brought it words of somebody beside those session `by` is
+		 * known to have sent it: `texts` by their digests, and `untold` more. Some of them, where they are many.
+		 */
+		heard: method(obj({ by: SessionId, texts: arr(str()), untold: int({ min: 0 }) }), arr(str())),
+	},
 });
 
 /** The review tools' switches, in the order Settings shows them. */

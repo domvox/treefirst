@@ -16,6 +16,22 @@ import { Finding, type Missing, type ReviewLine } from "./reviewer-contract.ts";
 export const TaskPart = obj({ call: str(), text: str(), known: bool(), whole: bool() });
 export type TaskPart = Static<typeof TaskPart>;
 
+/** What a part's call starts with that the worker was told by nobody who noted it; then the entry of its conversation. */
+const HEARD = "heard:";
+export const heardPart = (entry: string): TaskPart => ({
+	call: `${HEARD}${entry}`,
+	text: "",
+	known: false,
+	whole: false,
+});
+
+/** What of the noted `parts` the orchestrator sent: the digests of what is known, and how many more. */
+export function sentOf(parts: readonly TaskPart[]): { readonly texts: string[]; readonly untold: number } {
+	const sent = parts.filter(({ call }) => !call.startsWith(HEARD));
+	const texts = sent.filter(({ known }) => known).map(({ text }) => digestOf(text));
+	return { texts, untold: sent.length - texts.length };
+}
+
 /** What a run was given beside what its line says: the task as far as it fits, the base's rules, the earlier problems. */
 export const Given = obj({
 	task: str(),
@@ -37,6 +53,9 @@ export type Task = {
 	readonly digest: string;
 };
 
+/** What stands for `text` where the text itself is not wanted. */
+export const digestOf = (text: string): string => createHash("sha256").update(text).digest("hex");
+
 /**
  * The task of the worker whose first words have the digest `first`, from its noted `parts`. Each part counts by the call
  * that sent it, not by its words alone: one taken back and sent again by another call is another message, though it says
@@ -51,7 +70,7 @@ export function taskFrom(first: string, parts: readonly TaskPart[]): Task {
 		text: task?.text,
 		messages: later.filter(({ known }) => known).map(({ text }) => text),
 		whole,
-		digest: createHash("sha256").update(JSON.stringify(all)).digest("hex"),
+		digest: digestOf(JSON.stringify(all)),
 	};
 }
 

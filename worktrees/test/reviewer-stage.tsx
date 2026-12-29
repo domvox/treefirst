@@ -108,6 +108,7 @@ export async function open(says: Says = {}, options: ComponentPageOptions = {}) 
 						},
 						ask: async () => ({ kind: "refused", why: "" }),
 						submit: async () => ({ kind: "refused", why: "" }),
+						strayed: async () => null,
 						held: async () => null,
 						workerModel: async () => says.workerModel ?? null,
 						report: async ({ review }) => {

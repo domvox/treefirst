@@ -20,6 +20,7 @@ import {
 	type Context,
 	type JsonValue,
 	type SessionId,
+	sleep,
 	until,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
@@ -27,13 +28,18 @@ import {
 	type ConversationKey,
 	conversationId,
 	conversationKey,
+	inputAuthor,
 	type Location,
+	saidParts,
 } from "@earendil-works/pi-roam/v1/harness";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
 import {
+	CompactionTask,
 	type ConversationId,
 	chord,
+	type EntryRecord,
 	GenerationTask,
+	type HookApi,
 	type HookRegistration,
 	hook,
 	ToolTask,
@@ -41,7 +47,10 @@ import {
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { SessionWorktree, type Worktree } from "./contract.ts";
 import { below, joinPath, parentOf } from "./names.ts";
+import { worktreesPlugin } from "./plugin.ts";
 import { quickLook } from "./review-checkout.ts";
+import { digestOf } from "./review-subject.ts";
+import { ASSIGNED } from "./review-task.ts";
 import { type Held, type ReviewGateAnswer, SessionReviews } from "./reviewer-contract.ts";
 import type { GateAnswer } from "./workers-contract.ts";
 import { standing } from "./worktree-git.ts";
@@ -96,6 +105,8 @@ export type Gated = {
 	readonly reviewer: Reviewer;
 	/** What each conversation asked its model as, since this process began (`noting`). */
 	readonly asked: Asked;
+	/** Has the server write down why this reviewer's review is void; rejects when that is not known to be written. */
+	strayed(why: string, context: Context): Promise<unknown>;
 };
 /** Where a conversation stood as it asked, and which model it asked: every one there was. */
 export type Asked = Map<ConversationKey, { readonly places: Map<string, Location>; readonly models: Set<string> }>;
@@ -104,7 +115,11 @@ export type Asked = Map<ConversationKey, { readonly places: Map<string, Location
 const modelKey = (provider: string, model: string, thinking: string) => JSON.stringify([provider, model, thinking]);
 
 /** What the session's reviewer role is: `null`, it has none. `anew`: asked of the server now, whatever was known. */
-export type Reviewer = (context: Context, anew?: boolean) => Promise<Held | null>;
+export type Reviewer = {
+	(context: Context, anew?: boolean): Promise<Held | null>;
+	/** What it was when it was last heard; `undefined`: never yet. */
+	known(): Held | null | undefined;
+};
 
 /** How long a call waits to hear whether its session is a reviewer (a cold server, a reload) before it is blocked. */
 const REVIEWER_MS = 15_000;
@@ -114,6 +129,18 @@ export const askHeld =
 	(session: SessionId) =>
 	(context: Context): Promise<Held | null> =>
 		chord(async (ctx) => (await ctx.get(SessionReviews, { session })).held({}, ctx), context);
+
+/** Has the server write down why the review of session `session` is void (`Gated.strayed`). */
+export const tellStrayed =
+	(session: SessionId): Gated["strayed"] =>
+	(why, context) => {
+		const bound = withAbortSignal(AbortSignal.timeout(REVIEWER_MS), context);
+		const telling = chord(
+			async (ctx) => (await ctx.get(SessionReviews, { session })).strayed({ why: why.slice(0, 1000) }, ctx),
+			bound,
+		);
+		return awaitWithContext(telling, bound);
+	};
 
 /**
  * Whether a session is a reviewer, asked with `ask`, `waitMs` at most: rejects when that isn't known by then, and asks anew
@@ -133,7 +160,7 @@ export function reviewerOf(ask: (context: Context) => Promise<Held | null>, wait
 		known = held ?? (known ? { ...known, over: true } : null);
 		return known;
 	};
-	return async (context, anew = false) => {
+	const reviewer = async (context: Context, anew = false) => {
 		if (known === null && !anew) return null;
 		while (asking !== undefined && !anew) {
 			const under = asking;
@@ -153,29 +180,85 @@ export function reviewerOf(ask: (context: Context) => Promise<Held | null>, wait
 			if (asking === mine) asking = undefined;
 		}
 	};
+	return Object.assign(reviewer, { known: () => known });
 }
 
 /** A tool call's arguments as a hook sees them. */
 type Arguments = { readonly [name: string]: JsonValue };
 
+/** How long a step waits before it is tried anew to write down that its reviewer is another one. */
+const AGAIN_MS = 1_000;
+
 /**
- * Notes which model a conversation asks, and where it stands then: that is whose instruction files the model is sent. One
- * changed and changed back between two looks shows only here. Nobody is asked for it, so no session waits for anything.
+ * Looks at which model a conversation asks, and where it stands then: that is whose instruction files the model is sent. A
+ * reviewer that is not what its review says is written down as such with the review, for good, before the request goes on:
+ * one changed back later, or a process that knows nothing of it, changes nothing. While that can't be written, the
+ * request waits; a stop ends it. No other session waits for anything here.
  */
-export function noting({ harness, asked }: Pick<Gated, "harness" | "asked">): HookRegistration {
-	return hook(GenerationTask, {
-		beforeRequest: async (_request, api, context) => {
-			const key = conversationKey(api.conversationId);
-			const at = await harness()?.location(key, context);
-			const { model, thinkingLevel } = await api.agent(context);
-			if (!asked.has(key)) asked.set(key, { places: new Map(), models: new Set() });
-			const its = asked.get(key)!;
-			if (at !== undefined) its.places.set(`${at.machine}\n${at.folder}`, at);
-			if (model !== undefined) its.models.add(modelKey(model.provider, model.modelId, thinkingLevel ?? "off"));
-			return undefined;
-		},
-	});
+export function noting(gated: Gated): readonly HookRegistration[] {
+	const look = async (api: HookApi, context: Context): Promise<undefined> => {
+		const key = conversationKey(api.conversationId);
+		const at = await gated.harness()?.location(key, context);
+		const { model, thinkingLevel } = await api.agent(context);
+		const asks = model && modelKey(model.provider, model.modelId, thinkingLevel ?? "off");
+		if (!gated.asked.has(key)) gated.asked.set(key, { places: new Map(), models: new Set() });
+		const its = gated.asked.get(key)!;
+		if (at !== undefined) its.places.set(`${at.machine}\n${at.folder}`, at);
+		if (asks !== undefined) its.models.add(asks);
+		while (!(await isWritten(gated, api, at, asks, context))) await sleep(AGAIN_MS, context);
+		return undefined;
+	};
+	return [
+		hook(GenerationTask, { beforeRequest: (_request, api, context) => look(api, context) }),
+		// Its summary is what the model goes on from.
+		hook(CompactionTask, { beforeCompact: (_compaction, api, context) => look(api, context) }),
+	];
 }
+
+/** Whether a conversation that asks model `asks` at `at` is no reviewer, is as its review says, or is written down as not. */
+async function isWritten(
+	gated: Gated,
+	api: HookApi,
+	at: Location | undefined,
+	asks: string | undefined,
+	context: Context,
+): Promise<boolean> {
+	// Not heard yet: one that got no assignment goes on, and waits for no server.
+	if (gated.reviewer.known() === undefined && !(await isAssigned(api, context))) return true;
+	let held: Held | null;
+	try {
+		held = await gated.reviewer(context);
+	} catch {
+		context.abortSignal?.throwIfAborted();
+		return false;
+	}
+	if (held === null || held.over) return true;
+	const why =
+		at !== undefined && !standsIn(held, at) ? elsewhere(held) : asks === modelOf(held) ? undefined : other(held);
+	if (why === undefined) return true;
+	try {
+		await gated.strayed(why, context);
+		return true;
+	} catch {
+		context.abortSignal?.throwIfAborted();
+		return false;
+	}
+}
+
+/** Whether a conversation's first entries have a reviewer's assignment. */
+async function isAssigned(api: HookApi, context: Context): Promise<boolean> {
+	const { items } = await api.entries({ order: "ascending" }, PAGE, undefined, context);
+	return items.some(({ model }) =>
+		model?.some((each) => each.role === "user" && JSON.stringify(each.content).includes(ASSIGNED)),
+	);
+}
+
+const standsIn = (held: Held, at: Location): boolean => at.machine === held.machine && at.folder === held.folder;
+const modelOf = ({ model }: Held): string | undefined =>
+	model === null ? undefined : modelKey(model.provider, model.model, model.thinking);
+const elsewhere = ({ folder }: Held): string => `it no longer stands in ${folder}, or stood elsewhere`;
+const other = ({ model }: Held): string =>
+	`another model than ${model?.model}, or the same of another provider, answers in it, or did`;
 
 /** The gate's hook (see the file's head). */
 export function gate(gated: Gated): HookRegistration {
@@ -299,35 +382,97 @@ async function astray(
 	const now = await open?.location(key, context);
 	if (open === undefined || now === undefined) return undefined;
 	const its = asked.get(key);
-	for (const at of [now, ...(its?.places.values() ?? [])]) {
-		if (at.machine === now.machine && at.folder === held.folder) continue;
-		const env = at.machine === now.machine ? await open.env(at, context) : null;
-		if (env === undefined) return undefined;
-		// It may be another way to write the same place; one that can't be read is another.
-		const real = await env?.canonicalPath(env.cwd, context);
-		if (real?.ok !== true || real.value !== held.folder)
-			return `it no longer stands in ${held.folder}, or stood elsewhere`;
-	}
-	const other = `another model than ${held.model?.model}, by which its review is, answers in it, or did`;
-	const { model } = held;
-	const own = model && modelKey(model.provider, model.model, model.thinking);
-	for (const each of its?.models ?? []) if (each !== own) return other;
+	for (const at of [now, ...(its?.places.values() ?? [])]) if (!standsIn(held, at)) return elsewhere(held);
+	const own = modelOf(held);
+	for (const each of its?.models ?? []) if (each !== own) return other(held);
 	const said = await open.durable.conversation(conversation, context);
 	const next = await said?.agent(context);
 	if (
 		next?.model !== undefined &&
 		modelKey(next.model.provider, next.model.modelId, next.thinkingLevel ?? "off") !== own
 	)
-		return other;
-	// Before this process began only the answers say it, which name the model but not whose account it is of.
+		return other(held);
+	// Each request was looked at before it went (`noting`); this is what the answers say of it.
 	type Cursor = Parameters<NonNullable<typeof said>["entries"]>[2];
 	for (let cursor: Cursor, more = said !== undefined; more; more = cursor !== undefined) {
 		const page = await said!.entries({}, PAGE, cursor, context);
 		const messages = page.items.flatMap((entry) => entry.model ?? []);
-		if (messages.some((each) => each.role === "assistant" && each.model !== model?.model)) return other;
+		if (messages.some((each) => each.role === "assistant" && each.model !== held.model?.model)) return other(held);
 		cursor = page.next;
 	}
 	return undefined;
+}
+
+/** What Pi or this plugin writes to an agent as a user's message, and nobody said: no words of a person or another agent. */
+const NOBODYS: ReadonlySet<string> = new Set([
+	// An agent's own notes for a fresh context, a summary, and a plugin's word that a run goes on.
+	"pi.reset",
+	"pi.compaction",
+	"pi.user",
+	// That a request was granted or an elevation ended. An answer to a question is somebody's word (`pi.things.reply`).
+	"pi.things.request-status",
+	"pi.things.elevation-ended",
+]);
+
+/** Whether an entry brought its agent the words of somebody else: of a person, another session's agent, or who knows. */
+export function isTold(entry: Pick<EntryRecord, "kind" | "data" | "model">): boolean {
+	if (entry.model?.[0]?.role !== "user") return false;
+	const author = inputAuthor(entry);
+	if (author === undefined) {
+		if (entry.kind !== "pi.things.reply") return !NOBODYS.has(entry.kind);
+		return (entry.data as { answer?: unknown } | undefined)?.answer !== undefined;
+	}
+	// Its own subagents work for it; and the findings of a review the reviewer knows.
+	if (author.kind === "subagent" || author.kind === "conversation") return false;
+	return author.kind !== "plugin" || author.plugin !== worktreesPlugin.name;
+}
+
+/**
+ * What conversation `key` was told beside what session `by` is known to have told it (`ReviewGate.heard`): `texts` by their
+ * digests, one for each time it was said, and `untold` more whose words nobody kept. By the words, which Pi keeps as they
+ * were sent: the ids it keeps are its own.
+ */
+export async function heardBeside(
+	open: Pick<OpenHarness, "durable">,
+	key: ConversationKey,
+	{ by, texts, untold }: { readonly by: SessionId; readonly texts: readonly string[]; readonly untold: number },
+	context: Context,
+): Promise<string[]> {
+	const said = await open.durable.conversation(conversationId(key), context);
+	if (said === undefined) throw new Error("worktrees: the conversation is not there");
+	const left = new Map<string, number>();
+	for (const text of texts) left.set(text, (left.get(text) ?? 0) + 1);
+	const heard: string[] = [];
+	const others: string[] = [];
+	type Cursor = Parameters<typeof said.entries>[2];
+	for (let cursor: Cursor, more = true; more; more = cursor !== undefined) {
+		const page = await said.entries({ order: "ascending" }, PAGE, cursor, context);
+		for (const entry of page.items) {
+			if (!isTold(entry)) continue;
+			const author = inputAuthor(entry);
+			const isIts = author?.kind === "agent" && author.session === by;
+			const text = isIts ? digestOf(wordsIn(entry)) : "";
+			const times = left.get(text) ?? 0;
+			if (times > 0) left.set(text, times - 1);
+			else (isIts ? others : heard).push(String(entry.id));
+		}
+		cursor = page.next;
+	}
+	// Which of its own they were nobody can say: that there are more is what counts.
+	return [...heard, ...others.slice(untold)].slice(0, HEARD_MAX);
+}
+
+/** More than are ever looked through one by one: one is enough. */
+const HEARD_MAX = 100;
+
+/** What the sender of input `entry` said, without what Pi puts around it. */
+function wordsIn(entry: Pick<EntryRecord, "kind" | "data" | "model">): string {
+	const [message] = entry.model ?? [];
+	if (message?.role !== "user") return "";
+	if (typeof message.content === "string") return message.content;
+	return saidParts(message.content, entry)
+		.map((part) => (part.type === "text" ? part.text : ""))
+		.join("\n");
 }
 
 /** What a reviewer's gate says of its main conversation `key` now, by the checks a command of its goes through. */

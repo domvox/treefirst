@@ -119,7 +119,7 @@ export const no = (why: string): No => ({ kind: "refused", why: why.slice(0, 200
 const roleOf = (session: SessionId) => `role of\n${session}`;
 export const sends = (session: SessionId) => `sends\n${session}`;
 /** What the orchestrator tells one worker, noted and sent; `sends` is taken within it. */
-const told = (worker: WorkerRow["worker"]) => `told\n${worker}`;
+export const toldTo = (worker: WorkerRow["worker"]) => `told\n${worker}`;
 
 /** Serves `SessionWorkers` on `host`, its work in flight in `jobs`. */
 export function serveSessionWorkers(host: FacetHost<PiRoamPrincipal>, jobs: Jobs): void {
@@ -799,7 +799,7 @@ export function inOrder(
 		unnote(): Promise<unknown>;
 	},
 ): Promise<MessageAnswer> {
-	return jobs.lock(told(worker), async () => {
+	return jobs.lock(toldTo(worker), async () => {
 		const noted = await note();
 		if (typeof noted !== "boolean") return noted;
 		const sent = await send();
