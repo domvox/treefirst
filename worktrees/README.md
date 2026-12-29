@@ -409,7 +409,7 @@ pull request, checks, review and merge. An orchestrator's workers are there from
   forge.
 - **It says what it knows.** "Not yet", "not known", "out of date" and "failed" each have a sign of their own. An approval
   and checks count for the very commit in the worktree, with nothing uncommitted. Skipped checks are never told as passed.
-  "Approved, checks passed" is not "can be merged": conflicts and the forge's own rules are not read.
+  "Approved, tests passed" is not "can be merged": conflicts and the forge's own rules are not read.
 - **Two lines meet** where their commits change the same files, by name alone.
 - **For whom:** a person sees the sessions Pi shows them. What git and the forge say of one is for those with Configure on
   its agents and Use on its machine.

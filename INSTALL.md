@@ -60,7 +60,7 @@ The desktop app updates itself. **After every update, repeat the [switch check](
 
 Stop all sessions and workers first. **While the plugin is removed, nothing holds the agents.**
 
-1. Turn off the orchestrator, and settle any uncertain removal or pull request in the pane.
+1. Let the workers finish, and settle any uncertain removal or pull request in the pane. Then turn the orchestrator off. **Turned on again it no longer reaches the workers it had:** it can’t message or read them, or have them reviewed, and they still count to its eight until you archive them. Their sessions, worktrees and branches stay, and you can write to them yourself.
 2. If you installed from the HTTPS address, choose **Check for updates** in **Plugins**, apply any update under **Source** on the plugin’s page and go to step 5.
 3. For a folder install, keep the old folder. Unpack the new version into another one.
 4. On the old plugin’s page in Pi choose **Remove**, or run `pi-roam plugin remove "$PWD"` in the old folder. Then [install](#install) the new one.
@@ -68,16 +68,16 @@ Stop all sessions and workers first. **While the plugin is removed, nothing hold
 
 Worktrees, branches, drafts, records and the switch stay.
 
-**From 0.4.0 to 0.5.0:** load every open Pi page anew after the upgrade. The [reviewer](worktrees/README.md#reviewer) stays off until you turn it on. [Metro](worktrees/README.md#metro) needs no setup: choose **+ → Metro** in a session. If a folder ran an unreleased build of 0.5.0, don’t keep that Pi’s data: its tables may differ.
+**From 0.4.0 to 0.5.0:** load every open Pi page anew after the upgrade. The [reviewer](worktrees/README.md#reviewer) stays off until you turn it on. [Metro](worktrees/README.md#metro) needs no setup: choose **+ → Metro** in a session. **Only for those who tried an unreleased build of 0.5.0:** its tables may differ, and the plugin may then block every session of that Pi. Try such builds only in a separate test Pi, and start the release with a new one.
 
 ## Go back
 
-Follow the upgrade steps with the old folder and the Pi Roam version it needs. An older version may not know newer records, such as a pull request that was asked for. Check the forge before you send again.
+Follow the upgrade steps with the old folder and the Pi Roam version it needs. An older version may not know newer records. Check the forge before you send again.
 
-**From 0.5.0 to 0.4.0:** turn the reviewer off and let its reviews end first. Then 0.4.0 works on with your worktrees, workers, drafts and records.
+**From 0.5.0 to 0.4.0:** let the reviews under way end, then turn the reviewer off: turning it off ends them at once, without a verdict. Version 0.4.0 works on with your worktrees, workers’ sessions, drafts and records.
 
 - Sessions once made as reviewers are ordinary sessions there. Archive them, or remove them with their transcript.
-- Checkouts named `review-…` in `<repository>.worktrees` stay, locked. Remove them in the Worktree pane of 0.5.0 before, or by hand [as below](#remove).
+- Checkouts named `review-…` in `<repository>.worktrees` stay, locked. Remove them in the Worktree pane of 0.5.0 before, which shows the newest 20 reviews, or by hand [as below](#remove).
 - Reviews and findings stay in Pi’s store, unread. If you remove an orchestrator for good while 0.4.0 runs, they go once 0.5.0 runs again.
 - Skipped checks look passed again: that is how 0.4.0 counts them.
 

@@ -15,7 +15,7 @@ The pane shows its **last reading**. Use **Refresh** for changes elsewhere. If P
   <a href="demo/treefirst-x.mp4"><img width="520" src="images/poster.png" alt="Open the 39-second silent demo. The pane flags a shared file, then asks before opening a pull request. After a restart the same request is still open."></a>
 </p>
 
-The film shows version 0.4.0, without Metro and the reviewer. The film and all pictures use scripted models and forges in a made-up shop repository.
+The film and the older pictures, all but those of Metro and the reviewer, show version 0.4.0. All of them show a made-up shop, with no real model or forge.
 
 ## Try it in a test project
 
@@ -48,7 +48,7 @@ Choose **+ → Metro** in a session. Every session of the project with a worktre
   <img width="820" src="images/metro.png" alt="Metro with six sessions of an example shop. Two things wait: Cart’s approved pull request and a question of the agent in Notes. Search and Discount change one shared file. For Stock list the git server says nothing, so its stations are not known.">
 </p>
 
-**It only shows.** Metro never sends or merges. “Not known” and “out of date” never look like “passed”. “Approved, checks passed” is what the forge said at the last reading: [look before you merge](worktrees/README.md#metro).
+**It only shows.** Metro never sends or merges. “Not known” and “out of date” never look like “passed”. “Approved, tests passed” is what the forge said at the last reading: [look before you merge](worktrees/README.md#metro).
 
 ## Let another model review
 
@@ -79,7 +79,7 @@ In the pane, choose **Prepare pull request…** and fill in the draft. **Review 
 
 ## What was tested
 
-RESULTS_README
+On one Mac, version 0.5.0 passed 674 server tests and 246 Chromium page tests. A whole project from start to merge (80 checks) and the upgrade from 0.4.0 and back (172 checks) passed with a real Pi Roam and Git, and stand-ins for models, forge and person. **It has not run on Linux yet.**
 
 **No run of 0.5.0 used a real model or a real forge.** Version 0.4.0 was tried with real GitHub and Forgejo with a scripted model, and with real GPT-6.3 Astra with a scripted forge. The reviewer and Metro have only met stand-ins so far. [Test details and gaps](TESTED.md)
 
