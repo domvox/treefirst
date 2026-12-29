@@ -233,7 +233,7 @@ describe("a request of a reviewer", () => {
 });
 
 describe("what an agent was told", () => {
-	const AT = "s1" as SessionId;
+	const AT = "s1" as never;
 	const input = (author: object, text = "Go on.") => ({
 		kind: INPUT_ENTRY,
 		data: { author },

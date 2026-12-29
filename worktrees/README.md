@@ -305,28 +305,32 @@ itself. A worker nobody asked about shows "Not reviewed".
 worker. A report's words stand on a ground of their own, along one line, under "Nothing here checked them".
 
 **What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
-committed or another message to the worker makes it "Approval out of date", also a message sent while the reviewer is off. It sends, merges and opens nothing, and no
+committed or another message to the worker makes it "Approval out of date", whoever sent it, also while the reviewer is off. It sends, merges and opens nothing, and no
 verdict keeps a person from sending. It is not the forge's review, which the pull request shows.
 
 **When the reviewer did not get everything**, its problems still go to the worker, but it approves nothing: the review is
 `incomplete`, "Judge the rest yourself", with why. A person has to judge what it did not see. That is so when
 
 - a message went to the worker while the reviewer was off, or before it was first turned on,
+- somebody else wrote to the worker: a person in its session, an agent of another session, or your answer to a question the
+  worker asked. The same goes for what its orchestrator sent while 0.4.0 or another version without a reviewer ran,
 - the orchestrator's messages to that worker are longer than 200,000 characters together: the oldest are left out,
 - the project's rules at the base are longer than 60,000 characters: the end is left out,
-- the project has rules there that can't be read from the base commit alone: a link that leads out of the repository, to
-  nothing or in a circle, or a file a git filter makes (Git LFS, git-crypt). A link within the repository is followed.
+- the project has rules there that can't be read for certain from the base commit alone: a link that leads out of the
+  repository, to nothing or in a circle, a file a git filter makes (Git LFS, git-crypt), a file or a list of names at the
+  top of the repository larger than about 1 MB. A link within the repository is followed.
 
 **Which rules it gets:** the one file Pi gives a worker at the top of the repository (`AGENTS.md`, `CLAUDE.md` and so on).
 A file of that kind in a folder below reaches neither the worker nor the reviewer by itself, nor do the repository's skills
 and prompt templates. Name them in the task if they matter.
 
-**It does not know** what a person writes straight to a worker, and nothing here says so: an approval stays then until the
-worker changes something. Have the orchestrator pass on what the review should count. A message whose arrival at the
-worker is not known counts as sent.
+**Have the orchestrator pass on what a review should count.** The reviewer is given only that. That somebody else wrote is
+seen in the worker's own conversation, not what they wrote; from then on no review of that worker approves: start a new
+one with the whole task. If its conversation can't be read, no approval counts. A message whose arrival is not known counts
+as sent. The first look at the pane after Pi started wakes each worker with an approval for this.
 
 **Change the reviewer in the pane, not in its own session.** Another model or another folder given to that session in the
-middle of a review makes the review void. Another model picked in the pane counts from the next review on; one that has
+middle of a review makes the review void for good, also if you change it back. Another model picked in the pane counts from the next review on; one that has
 begun and has not got its assignment is void, and nothing goes to the model before.
 
 **No reviews with a sparse checkout.** Where the main checkout leaves files out, a commit can't be laid out whole: turning the
@@ -375,6 +379,9 @@ Also to know:
 
 - **Asked at the next look.** The pane may say that a question is in an Inbox before it is there: it is raised as the
   orchestrator asks again. Tell it to go on.
+- **"Whether this session is a reviewer … can't be told now"**, in every session and again after a restart of Pi: this
+  plugin's store does not open, and its gate lets no agent's tool run. Turn the plugin off to go on. Then nothing holds
+  agents to their worktrees, nor a reviewer to reading.
 - **An incomplete review stays at the top of the pane** until the worker commits, gets a message or is archived, also after
   you judged the rest yourself. Metro drops it once the pull request is approved on the forge or merged.
 

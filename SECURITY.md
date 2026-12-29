@@ -14,7 +14,7 @@ On this repository’s GitHub page, open **Security → Report a vulnerability**
 - **Worktrees share Git data** including branches, tags, the stash, configuration and remotes. Filters named by the repository (LFS, for example) still run. Turning hooks off is a setting a command can undo.
 - **Ports, databases, caches and services are shared.** A session’s subagents share its worktree.
 - **A reviewer’s shell is no sandbox either.** It can write, push, read secrets and use the network as you can. The plugin notices a committed file that was changed in its checkout, not a change undone in the same command, nor anything written elsewhere.
-- **A reviewer’s approval is a model’s opinion, not a security check.** It reads code others wrote, which may try to sway it. A person who writes to the reviewer can sway it, too. A duplicate of its session is not held as a reviewer is.
+- **A reviewer’s approval is a model’s opinion, not a security check.** It reads code others wrote, which may try to sway it. A person who writes to the reviewer can sway it, too. It is given only what the orchestrator sent the worker: once anybody else wrote to that worker, no review of it approves. A duplicate of its session is not held as a reviewer is.
 - **No limit on tokens or money.** The reviewer’s limit counts reviews. Workers have none.
 - **Other tools.** While a worktree is required, the plugin blocks agents from using MCP tools, typing in terminals or running unrecognized tools, even inside their own worktree.
 - **Questions from agents.** An agent may ask people of its session a question, with or without a worktree, and can put any text in it. It is the agent’s word: check what it claims, and put no passwords in an answer. Asking for rights stays blocked.
