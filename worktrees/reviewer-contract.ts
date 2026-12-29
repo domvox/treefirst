@@ -84,8 +84,8 @@ export const Setting = obj({
 export type Setting = Static<typeof Setting>;
 
 /**
- * What a reviewer did not get of what its commit has to hold to: of what the worker was told what is no text, or not
- * there yet (`unknown`); its oldest (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length;
+ * What a reviewer did not get of what its commit has to hold to: of what the worker was told what is no text
+ * (`unknown`); its oldest (`messagesCut`), or the end of the project's rules (`rulesCut`), for their length;
  * or rules the worker may have got and git alone does not give (`rulesUnread`).
  */
 export const Missing = oneOf("unknown", "messagesCut", "rulesCut", "rulesUnread");
@@ -404,10 +404,10 @@ export const Told = obj({
 export type Told = Static<typeof Told>;
 
 /**
- * What a worker was told, which is its task: what a review is given and held to. `digest` stands for all of it. `whole`:
- * none of it is a picture, say, or still on its way; `cut`: the oldest is left out for its length, but for the first words.
+ * What a worker was told, which is its task: what a review is given and held to. `digest` stands for all of it. `waiting`:
+ * how many more are still on their way to it. `whole`: none of it is a picture, say; `cut`: the oldest is left out for its length, but for the first words.
  */
-export const Task = obj({ told: arr(Told), digest: str(), whole: bool(), cut: bool() });
+export const Task = obj({ told: arr(Told), digest: str(), waiting: int({ min: 0 }), whole: bool(), cut: bool() });
 export type Task = Static<typeof Task>;
 
 /** What a reviewer's gate says: it holds the main conversation to review `review`, its checkout intact, or why not. */

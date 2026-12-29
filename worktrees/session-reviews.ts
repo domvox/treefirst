@@ -169,6 +169,9 @@ const AUTHOR: InputAuthor = { kind: "plugin", plugin: worktreesPlugin.name, name
 const OFF =
 	"no reviewer is turned on for this session. A person turns it on in its Worktree pane; don't work around it";
 const CHANGED = "a person changed the reviewer meanwhile, so nothing was started: ask again";
+const UNSEEN =
+	"the person who turned the reviewer on can't read this worker's session, so it can't be reviewed in their name: they " +
+	"have to be let in there, or somebody who is turns the reviewer on";
 /** Why a run under way ends whose row does not say what it was given: nothing could be held to it. */
 const UNGIVEN = "what it was given is not known any more";
 const UNSURE = "ask for the review again: it gets them once";
@@ -441,12 +444,15 @@ async function personStands(
 
 /** Whether a call under `granted` and `setting` may go on now: the role, the reviewer and its person's rights. */
 const goingWith =
-	(work: Reviewing, granted: Granted, setting: Setting, signal: AbortSignal | undefined): Going =>
+	(work: Reviewing, granted: Granted, setting: Setting, row: WorkerRow, signal: AbortSignal | undefined): Going =>
 	async (root) => {
 		const stopped = await goingUnder(work, granted, signal)(root);
 		if (stopped !== undefined) return stopped;
 		if (!(await personStands(work, setting.person, granted.role, root)))
 			return no("the person who turned the reviewer on may no longer make its sessions here");
+		// Its words go into a session of that person: only where they may read them anyway.
+		const caller = { kind: "person", person: setting.person } as const;
+		if (!(await ticksOn(work.host, row.session as SessionId, caller, root)).includes("read")) return no(UNSEEN);
 		const now = await settingOf(granted.role, root);
 		if (now === null) return no(OFF);
 		return isSame(now, setting) ? undefined : no(CHANGED);
@@ -483,7 +489,7 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	const { granted, row } = found;
 	const setting = await settingOf(granted.role, root);
 	if (setting === null) return no(OFF);
-	const going = goingWith(work, granted, setting, signal);
+	const going = goingWith(work, granted, setting, row, signal);
 	const stopped = await going(root);
 	if (stopped !== undefined) return stopped;
 	await endLost(work, root);
@@ -796,6 +802,8 @@ async function startRun(
 	const { key } = row;
 	if ((await answersOf(work, row.session, root)).state === "working")
 		return no(`the worker of ${key} is at work: read it with \`waitSeconds\`, and ask again once it ended`);
+	if (task.waiting > 0)
+		return no(`a message is still on its way to the worker of ${key}: ask again once it has read it`);
 	const dirty = unfinished(key, at);
 	if (dirty !== undefined) return dirty;
 	if (at.commit === at.base) return no(`the worker of ${key} has no commit yet on top of origin's default branch`);
@@ -943,13 +951,13 @@ const LATE = `${RUN_MINUTES} minutes`;
  */
 async function notAnyMore(
 	work: Reviewing,
-	{ granted, setting, run: { line } }: Carrying,
+	{ granted, setting, row, run: { line } }: Carrying,
 	root: Root,
 ): Promise<{ readonly why: NoVerdict; readonly detail: string } | undefined> {
 	const on = await settingOf(granted.role, root);
 	if (on?.setting === line.setting && !isModel(on.model, line.model))
 		return { why: "reviewerChanged", detail: "a person picked another model before it began" };
-	const stopped = await goingWith(work, granted, setting, undefined)(root);
+	const stopped = await goingWith(work, granted, setting, row, undefined)(root);
 	return stopped && { why: "turnedOff", detail: stopped.why };
 }
 
@@ -1018,7 +1026,8 @@ async function carriedOn(
 				{
 					workspace: role.project,
 					name: `Review: ${of.row.name}`.slice(0, 200),
-					input: { model: line.model, location: { kind: "folder", location } },
+					// What people wrote to the worker goes there, and its session may be closed to others: so is this, from the start.
+					input: { model: line.model, location: { kind: "folder", location }, shared: false },
 					by: { kind: "person", person: setting.person },
 				},
 				root,
@@ -1065,6 +1074,8 @@ async function assigned(
 	const against = async (ctx: Root) => {
 		const stopped = await notAnyMore(work, of, ctx);
 		if (stopped !== undefined) return stopped;
+		if ((await sessionNow(session, ctx))?.isPrivate !== true)
+			return { why: "notHeld", detail: "its session was opened to others before it began" } as const;
 		const stray = await strayed(work, run, session, ctx);
 		if (stray !== undefined) return { why: "reviewerChanged", detail: stray } as const;
 		const above = await instructionsAbove(await reached(work, run.machine, ctx), line.repository, ctx);

@@ -74,12 +74,12 @@ describe("what a session was told", () => {
 		assert.notEqual((await taskOf(talks, 1)).digest, (await taskOf(talks)).digest, "one on its way is known to be");
 	});
 
-	it("is not whole with a picture, people's own talk, an answer to nobody knows what, or a word on its way", async () => {
-		const with_ = async (act: (talks: Talks) => void, waiting = 0) => {
+	it("is not whole with a picture, people's own talk, or an answer to nobody knows what; a word on its way is counted", async () => {
+		const with_ = async (act: (talks: Talks) => void) => {
 			const talks = new Talks();
 			talks.say(agent(O), "Do it.");
 			act(talks);
-			return givenOf(await taskOf(talks, waiting), NO_RULES).missing;
+			return givenOf(await taskOf(talks), NO_RULES).missing;
 		};
 		assert.deepEqual(
 			await with_((talks) => talks.say(PERSON, "See.", 1, [{ type: "text", text: "a file's text" }])),
@@ -90,7 +90,7 @@ describe("what a session was told", () => {
 			"unknown",
 		]);
 		assert.deepEqual(await with_((talks) => talks.replies("call_gone", "Yes")), ["unknown"]);
-		assert.deepEqual(await with_(() => {}, 1), ["unknown"]);
+		assert.equal((await taskOf(new Talks(), 1)).waiting, 1);
 	});
 
 	it("keeps the task and the newest words where all are too many, and says so", async () => {
