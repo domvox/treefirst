@@ -443,20 +443,32 @@ async function personStands(
 }
 
 /** Whether a call under `granted` and `setting` may go on now: the role, the reviewer and its person's rights. */
-const goingWith =
-	(work: Reviewing, granted: Granted, setting: Setting, row: WorkerRow, signal: AbortSignal | undefined): Going =>
+const goingUnderSetting =
+	(work: Reviewing, granted: Granted, setting: Setting, signal: AbortSignal | undefined): Going =>
 	async (root) => {
 		const stopped = await goingUnder(work, granted, signal)(root);
 		if (stopped !== undefined) return stopped;
 		if (!(await personStands(work, setting.person, granted.role, root)))
 			return no("the person who turned the reviewer on may no longer make its sessions here");
-		// Its words go into a session of that person: only where they may read them anyway.
-		const caller = { kind: "person", person: setting.person } as const;
-		if (!(await ticksOn(work.host, row.session as SessionId, caller, root)).includes("read")) return no(UNSEEN);
 		const now = await settingOf(granted.role, root);
 		if (now === null) return no(OFF);
 		return isSame(now, setting) ? undefined : no(CHANGED);
 	};
+
+/** The same with worker `row`: its words go into a session of the setting's person, so only where they may read them. */
+const goingWith =
+	(work: Reviewing, granted: Granted, setting: Setting, row: WorkerRow, signal: AbortSignal | undefined): Going =>
+	async (root) => {
+		const stopped = await goingUnderSetting(work, granted, setting, signal)(root);
+		if (stopped !== undefined) return stopped;
+		const caller = { kind: "person", person: setting.person } as const;
+		if ((await ticksOn(work.host, row.session as SessionId, caller, root)).includes("read")) return undefined;
+		// One that was archived nobody can read.
+		return no((await isPlaced(row, root)) ? UNSEEN : goneOf(row));
+	};
+
+const goneOf = ({ key }: WorkerRow): string =>
+	`the worker of ${key} was archived, removed or moved by a person, or its worktree was replaced`;
 
 /**
  * What worker `row` was told until now: for a new run, and to hold a finished one against. No run reads it again. Its own
@@ -489,9 +501,8 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 	const { granted, row } = found;
 	const setting = await settingOf(granted.role, root);
 	if (setting === null) return no(OFF);
-	const going = goingWith(work, granted, setting, row, signal);
-	const stopped = await going(root);
-	if (stopped !== undefined) return stopped;
+	const off = await goingUnderSetting(work, granted, setting, signal)(root);
+	if (off !== undefined) return off;
 	await endLost(work, root);
 	if (!row.started) return no(`the worker of ${key} has not got its task yet: start it again with the same key`);
 	if (!(await isOurs(work, row, root))) {
@@ -499,8 +510,11 @@ async function decide(work: Reviewing, key: string, signal: AbortSignal | undefi
 		for (const run of await reviews.live({ orchestrator: work.session }, root))
 			if (run.line.worker === row.worker) await halted(work, run, "workerGone", "", root);
 		await reviews.endAsks({ worker: row.worker, but: "" }, root);
-		return no(`the worker of ${key} was archived, removed or moved by a person, or its worktree was replaced`);
+		return no(goneOf(row));
 	}
+	const going = goingWith(work, granted, setting, row, signal);
+	const stopped = await going(root);
+	if (stopped !== undefined) return stopped;
 	const { worker } = row;
 	let rows = await reviews.runs({ worker }, root);
 	const last = rows.at(-1);
@@ -803,7 +817,9 @@ async function startRun(
 	if ((await answersOf(work, row.session, root)).state === "working")
 		return no(`the worker of ${key} is at work: read it with \`waitSeconds\`, and ask again once it ended`);
 	if (task.waiting > 0)
-		return no(`a message is still on its way to the worker of ${key}: ask again once it has read it`);
+		return no(
+			`a message is still on its way to the worker of ${key}: ask again once it has read it. One a Stop left waiting is read with the next: send the worker a message`,
+		);
 	const dirty = unfinished(key, at);
 	if (dirty !== undefined) return dirty;
 	if (at.commit === at.base) return no(`the worker of ${key} has no commit yet on top of origin's default branch`);

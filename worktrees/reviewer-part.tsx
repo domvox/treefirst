@@ -225,6 +225,7 @@ function ReviewerSetting({
 			<ul className={styles.costs} data-worktrees-reviewer-cost="">
 				<li>{provider === undefined ? t("reviewerCode") : t("reviewerCodeTo", plain(provider.name))}</li>
 				<li>{t("reviewerCost")}</li>
+				<li>{t("reviewerQuotes")}</li>
 				<li>{t("reviewerShell")}</li>
 			</ul>
 			<RowList>

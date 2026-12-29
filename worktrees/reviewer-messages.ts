@@ -26,6 +26,7 @@ export const reviewerEn = {
 		`The code, the task and everything a worker is told, by you too, go to that model's provider: ${provider}.`,
 	reviewerCost:
 		"Each review is a session in your name, and costs you what its model costs. The limit counts reviews, not money.",
+	reviewerQuotes: "Its report may quote what people wrote to a worker, for everyone who is let in on this session.",
 	reviewerShell:
 		"It can run commands, which is no sandbox. Its approval is a model's opinion, never a security check.",
 	reviewerModel: "It has to be another model than the worker's: that is checked at each start.",
@@ -169,6 +170,8 @@ export const reviewerDe: typeof reviewerEn = {
 		`Code, Aufgabe und alles, was einem Worker gesagt wird, auch von dir, gehen an den Anbieter dieses Modells: ${provider}.`,
 	reviewerCost:
 		"Jedes Review ist eine Sitzung in deinem Namen und kostet dich, was ihr Modell kostet. Die Grenze zählt Reviews, nicht Geld.",
+	reviewerQuotes:
+		"Sein Bericht kann zitieren, was Menschen einem Worker geschrieben haben, für alle, die in dieser Sitzung zugelassen sind.",
 	reviewerShell:
 		"Er kann Befehle ausführen, und das ist keine Sandbox. Seine Zustimmung ist die Meinung eines Modells, nie eine Sicherheitsprüfung.",
 	reviewerModel: "Es muss ein anderes Modell sein als das des Workers: Das wird bei jedem Start geprüft.",
@@ -315,6 +318,8 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 		`Kod, zadanie i wszystko, co usłyszy pracownik, także od Ciebie, trafia do dostawcy tego modelu: ${provider}.`,
 	reviewerCost:
 		"Każda recenzja to sesja w Twoim imieniu i kosztuje Cię tyle, co jej model. Limit liczy recenzje, a nie pieniądze.",
+	reviewerQuotes:
+		"Jego raport może cytować to, co ludzie napisali do pracownika. Przeczyta go każdy, kto ma dostęp do tej sesji.",
 	reviewerShell:
 		"Może uruchamiać polecenia, a to nie jest sandbox. Jego zgoda to opinia modelu, nigdy kontrola bezpieczeństwa.",
 	reviewerModel: "To musi być inny model niż u pracownika. Sprawdzane jest to przy każdym starcie.",

@@ -86,6 +86,10 @@ describe("the reviewer's setting", () => {
 			text("[data-worktrees-reviewer-cost]"),
 			/The code, the task and everything a worker is told, by you too, go to that model's provider/,
 		);
+		assert.match(
+			text("[data-worktrees-reviewer-cost]"),
+			/report may quote what people wrote.*everyone who is let in/,
+		);
 		assert.match(text("[data-worktrees-reviewer]"), /never a security check/);
 		assert.equal(document.querySelector("[data-worktrees-reviewer-off]") === null, true);
 		assert.deepEqual(calls, []);

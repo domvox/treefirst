@@ -382,7 +382,10 @@ describe("what a worker is told", () => {
 		await go();
 		await eventually("its rest", async () => !(await isWorking(r.w.t.host, session, context)));
 		const answer = await r.ask(h, "onitsway");
-		assert.match(answer.kind === "refused" ? answer.why : answer.kind, /still on its way to the worker/);
+		assert.match(
+			answer.kind === "refused" ? answer.why : answer.kind,
+			/still on its way to the worker.*send the worker a message/,
+		);
 		assert.equal((await r.lines(h)).length, 1);
 		r.workers.set("onitsway", () => "Read.");
 		assert.equal((await r.o.message(h, "onitsway")).kind, "sent");
@@ -498,6 +501,19 @@ describe("a run nobody asks about any more", () => {
 			return Object.fromEntries(await Promise.all(each));
 		}, context);
 		assert.deepEqual(ends, { "gone-a": ["workerGone"], "gone-b": ["workerGone"], stays: ["none"] });
+		await held.go();
+	});
+
+	it("ends as its own archived worker is asked about, which is said as it is", async () => {
+		const { h, place } = await r.orchestrator("Archived asked");
+		const held = r.waiting();
+		r.reviewers.set("archivedasked", (_given, at) => (at === 0 ? bash(held.command) : "ok"));
+		const { session } = await r.worked(h, "archivedasked");
+		assert.equal(await kind(r.ask(h, "archivedasked", 0)), "reviewing");
+		await archive(session, place);
+		const answer = await r.ask(h, "archivedasked", 0);
+		assert.match(answer.kind === "refused" ? answer.why : answer.kind, /was archived, removed or moved by a person/);
+		assert.deepEqual(await endings(h), [["failed", "workerGone"]]);
 		await held.go();
 	});
 
