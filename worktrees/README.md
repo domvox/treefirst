@@ -328,7 +328,10 @@ that it or a subagent of it asked, or an agent of another session. A review is g
 from the worker's own conversations, also from before the reviewer was on or while another version of this plugin ran. Each
 says whether it is the orchestrator's, a person's or an agent's; who that is, it does not say. A word more ends an approval,
 and the next review counts it. If the conversations can't be read, no approval counts and no review starts. A look at the
-pane wakes each worker with an approval for that.
+pane wakes each worker with an approval for that. While a message is still on its way to a worker, no review of it starts.
+
+**A mention brings its content along.** What you mention with `@` in a worker's session, a file or another session, reaches
+the worker with its text and names, and so the reviewer and its provider.
 
 **Change the reviewer in the pane, not in its own session.** Another model or another folder given to that session in the
 middle of a review makes the review void for good, also if you change it back. Another model picked in the pane counts from the next review on; one that has
@@ -359,7 +362,10 @@ among it. They go when the orchestrator's session is removed for good; if that h
 was assigned, until you remove that session. The code, the task and everything the worker was told, **what you wrote to it
 too**, go to the **second model's provider**.
 
-**Who may read a report:** everyone let in on the orchestrator's, the worker's or the reviewer's session.
+**Who may read what.** The reviewer's session is private from the start: only the person who turned the reviewer on is let
+in, beside Admins of the project and above, who see every private session. It has all the worker was told. They have to be able to read the worker's session, too, or no review of it starts.
+A report and its row are for everyone let in on the orchestrator's or the worker's session. **A report may quote what
+people wrote to a worker**, also in a session that is closed to those who read the orchestrator's.
 
 **The commit gives the reviewer no instructions through Pi.** Its session stands above the checkout, so no `AGENTS.md`, skill,
 prompt template or `.pi/mcp.json` of the commit is loaded, and no review starts while such a file lies in
@@ -383,6 +389,8 @@ Also to know:
 - **"Whether this session is a reviewer … can't be told now"**, in every session and again after a restart of Pi: this
   plugin's store does not open, and its gate lets no agent's tool run. Turn the plugin off to go on. Then nothing holds
   agents to their worktrees, nor a reviewer to reading.
+- **While Pi's server can't be reached**, a reviewer's next request waits, and tries again each second until you stop it.
+  So does any conversation that quotes the reviewer's assignment, as long as nobody can say that it is none.
 - **An incomplete review stays at the top of the pane** until the worker commits, gets a message or is archived, also after
   you judged the rest yourself. Metro drops it once the pull request is approved on the forge or merged.
 

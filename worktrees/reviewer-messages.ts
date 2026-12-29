@@ -144,7 +144,7 @@ export const reviewerEn = {
 		"The review and its session stay, and so does the worker's branch. Files git ignores there go. Nothing is forced: with new or changed files git refuses.",
 	discardKept: (why: string) => `It stays: ${why}`,
 	discardUnclear: (why: string) => `How that ended is not known. Look at it by hand. ${why}`,
-	openReviewer: "Reviewer session",
+	openReviewer: "Reviewer session (private)",
 };
 
 export const reviewerDe: typeof reviewerEn = {
@@ -291,7 +291,7 @@ export const reviewerDe: typeof reviewerEn = {
 		"Das Review und seine Sitzung bleiben, der Branch des Workers auch. Dateien, die git dort ignoriert, gehen verloren. Nichts wird erzwungen: Bei neuen oder geänderten Dateien weigert sich git.",
 	discardKept: (why: string) => `Er bleibt: ${why}`,
 	discardUnclear: (why: string) => `Wie das ausging, ist nicht bekannt. Sieh von Hand nach. ${why}`,
-	openReviewer: "Reviewer-Sitzung",
+	openReviewer: "Reviewer-Sitzung (privat)",
 };
 
 export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof reviewerEn)[K] } = {
@@ -434,5 +434,5 @@ export const reviewerPl: { readonly [K in keyof typeof reviewerEn]: (typeof revi
 		"Recenzja i jej sesja zostają, gałąź pracownika też. Znikną pliki, które git tam pomija. Nic nie dzieje się na siłę: przy nowych albo zmienionych plikach git odmówi.",
 	discardKept: (why) => `Zostaje: ${why}`,
 	discardUnclear: (why) => `Nie wiadomo, jak to się skończyło. Sprawdź ręcznie. ${why}`,
-	openReviewer: "Sesja recenzenta",
+	openReviewer: "Sesja recenzenta (prywatna)",
 };

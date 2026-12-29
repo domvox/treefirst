@@ -44,7 +44,8 @@ export function taskFrom(words: readonly Word[], waiting: number): Task {
 		digest: createHash("sha256")
 			.update(JSON.stringify([waiting, ...all]))
 			.digest("hex"),
-		whole: waiting === 0 && words.every(({ whole }) => whole),
+		waiting,
+		whole: words.every(({ whole }) => whole),
 		cut: told.length < words.length,
 	};
 }

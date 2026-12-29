@@ -370,6 +370,26 @@ describe("what a worker is told", () => {
 		assert.equal(await kind(r.ask(h, "queued")), "approved");
 	});
 
+	it("starts no review while something is still on its way to it: that is said, and none is counted", async () => {
+		const { h, session } = await approved("onitsway");
+		const { command, go } = r.waiting();
+		r.workers.set("onitsway", (at) => (at === 0 ? bash(command) : "Nothing to do."));
+		await tell(session, { kind: "plugin", plugin: "domko.worktrees", name: "Worktrees" }, "busy:y");
+		await eventually("its work", () => isWorking(r.w.t.host, session, context));
+		await tell(session, { kind: "plugin", plugin: "some.hook", name: "Hook" }, "news", "The build is red.");
+		// A Stop leaves what a plugin sent where it was.
+		await r.w.t.host.root(async (ctx) => (await ctx.get(SessionControl, { session })).stop({}, ctx), context);
+		await go();
+		await eventually("its rest", async () => !(await isWorking(r.w.t.host, session, context)));
+		const answer = await r.ask(h, "onitsway");
+		assert.match(answer.kind === "refused" ? answer.why : answer.kind, /still on its way to the worker/);
+		assert.equal((await r.lines(h)).length, 1);
+		r.workers.set("onitsway", () => "Read.");
+		assert.equal((await r.o.message(h, "onitsway")).kind, "sent");
+		await r.done(h, "onitsway");
+		assert.equal(await kind(r.ask(h, "onitsway")), "approved");
+	});
+
 	it("can't be told: then no approval counts, and none is given", async () => {
 		const { h } = await approved("untold");
 		const { root } = r.w.t.host;

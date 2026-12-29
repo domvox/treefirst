@@ -258,6 +258,8 @@ async function history(
 			}
 			isAsked = then.kind === "owner";
 			if (then.kind !== "start") return then.kind;
+			// None starts while something is on its way to the worker.
+			if (task.waiting > 0) return "waits";
 			const rules = rulesOf(from);
 			const cut = rules.length > RULES_MAX;
 			const { given, missing: lacks } = givenOf(task, {

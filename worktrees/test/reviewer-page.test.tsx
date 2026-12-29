@@ -480,7 +480,10 @@ describe("a review", () => {
 		await waitFor(() => assert.equal(all('[data-worktrees-review="incomplete"]').length, 1));
 		const row = text('[data-worktrees-review="incomplete"]');
 		assert.match(row, /no approval: not all was judged, though no problem was found.*commit 01234567/);
-		assert.match(row, /oldest messages were too long.*rules were too long.*no approval: a person has to judge/);
+		assert.match(
+			row,
+			/oldest of what the worker was told was too long.*rules were too long.*no approval: a person has to judge/,
+		);
 		assert.doesNotMatch(row, /approved/i);
 	});
 
