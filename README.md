@@ -45,7 +45,7 @@ Workers can [ask you a question](worktrees/README.md#what-the-gate-does). It wai
 Choose **+ → Metro** in a session. Every session of the project with a worktree is a line: its copy, commits, pull request, checks, review and merge. What waits for you stands on top.
 
 <p align="center">
-  <img width="820" src="images/metro.png" alt="ALT_METRO">
+  <img width="820" src="images/metro.png" alt="Metro with six sessions of an example shop. Two things wait: Cart’s approved pull request and a question of the agent in Notes. Search and Discount change one shared file. For Stock list the git server says nothing, so its stations are not known.">
 </p>
 
 **It only shows.** Metro never sends or merges. “Not known” and “out of date” never look like “passed”. “Approved, checks passed” is what the forge said at the last reading: [look before you merge](worktrees/README.md#metro).
@@ -55,7 +55,7 @@ Choose **+ → Metro** in a session. Every session of the project with a worktre
 Off until you turn it on in the orchestrator’s Worktree pane. When the orchestrator asks, a fresh session on the model you chose judges [one exact commit](worktrees/README.md#reviewer) against everything the worker was told. Problems go back to the worker. After two rounds without progress you are asked.
 
 <p align="center">
-  <img width="560" src="images/reviewer.png" alt="ALT_REVIEWER">
+  <img width="560" src="images/reviewer.png" alt="The reviewer approved Cart and found one problem in Discount. Its report names discount.js line 7, what follows from it and how it was shown, under the words: Nothing here checked them.">
 </p>
 
 **An approval is a model’s opinion, not a security check**, and it holds for that commit alone. The code and what you wrote to the worker go to that model’s provider. Each review costs you what the model costs: the limit counts reviews, not money.
