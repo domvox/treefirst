@@ -3,6 +3,9 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, it } from "node:test";
 import {
 	type Ctx,
@@ -26,11 +29,15 @@ import { type World, world } from "./world.ts";
 
 let w: World;
 let model: Awaited<ReturnType<typeof standIn>>;
+/** The worker is at work until this file is there, however slow the machine is. */
+let gate: string;
 before(async () => {
-	model = await standIn("cd / && sleep 4");
+	gate = join(await realpath(await mkdtemp(join(tmpdir(), "worktrees-gate-"))), "go");
+	model = await standIn(`cd / && while [ ! -e '${gate}' ]; do sleep 0.05; done`);
 	w = await world({ dataDir: model.dataDir });
 });
 after(async () => {
+	await writeFile(gate, "");
 	await w?.close();
 	model?.close();
 });
@@ -68,6 +75,7 @@ it("a worker's worktree stays while it works, and goes after", async () => {
 			JSON.stringify(answer),
 		);
 	assert.equal(existsSync(path), true);
+	await writeFile(gate, "");
 	assert.equal((await read(h, "a")).kind, "read");
 	let last = await inspect();
 	// The worker tells the server that it ended a moment after.
