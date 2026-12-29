@@ -19,10 +19,10 @@ git clone https://github.com/domvox/treefirst
 cd treefirst
 ```
 
-Alternatively, download the source archive for **v0.4.0** from **Releases** and unpack it. Put the folder on the machine running Pi Roam. For either method, use the root folder containing both `package.json` and `worktrees/`.
+Alternatively, download the source archive for **v0.5.0** from **Releases** and unpack it. Put the folder on the machine running Pi Roam. For either method, use the root folder containing both `package.json` and `worktrees/`.
 
 1. Start Pi Roam. As the Pi owner, open **Plugins → Add plugin**.
-2. Enter the full path of the root folder. Choose **Look up** and look for **Worktrees** version **0.4.0**.
+2. Enter the full path of the root folder. Choose **Look up** and look for **Worktrees** version **0.5.0**.
 3. Choose **Install**. Keep the folder in place and use a separate clone for development. Pi runs the plugin from this folder.
 
 Pi Roam 1.12.0 also accepts a Git repository’s HTTPS address directly in **Add plugin**. Without a tag or commit, Pi follows the default branch. Use the release archive for a fixed version.
@@ -68,9 +68,18 @@ Stop all sessions and workers first. **While the plugin is removed, nothing hold
 
 Worktrees, branches, drafts, records and the switch stay.
 
+**From 0.4.0 to 0.5.0:** load every open Pi page anew after the upgrade. The [reviewer](worktrees/README.md#reviewer) stays off until you turn it on. [Metro](worktrees/README.md#metro) needs no setup: choose **+ → Metro** in a session. If a folder ran an unreleased build of 0.5.0, don’t keep that Pi’s data: its tables may differ.
+
 ## Go back
 
 Follow the upgrade steps with the old folder and the Pi Roam version it needs. An older version may not know newer records, such as a pull request that was asked for. Check the forge before you send again.
+
+**From 0.5.0 to 0.4.0:** turn the reviewer off and let its reviews end first. Then 0.4.0 works on with your worktrees, workers, drafts and records.
+
+- Sessions once made as reviewers are ordinary sessions there. Archive them, or remove them with their transcript.
+- Checkouts named `review-…` in `<repository>.worktrees` stay, locked. Remove them in the Worktree pane of 0.5.0 before, or by hand [as below](#remove).
+- Reviews and findings stay in Pi’s store, unread. If you remove an orchestrator for good while 0.4.0 runs, they go once 0.5.0 runs again.
+- Skipped checks look passed again: that is how 0.4.0 counts them.
 
 ## Remove
 

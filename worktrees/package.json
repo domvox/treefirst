@@ -1,6 +1,6 @@
 {
 	"name": "domko-worktrees",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "Agents of a project that needs isolation only change files in the session's own verified git worktree.",
 	"keywords": [
 		"pi-roam-plugin"

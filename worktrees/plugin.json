@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "domko.worktrees",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"title": "Worktrees",
 	"description": "Agents of a project that needs isolation only change files in the session's own verified git worktree.",
 	"icon": "call_split",

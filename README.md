@@ -1,6 +1,6 @@
 # Treefirst · Git worktrees for Pi Roam
 
-Treefirst gives each worker its own Git worktree and asks before it pushes.
+Treefirst gives each worker its own Git worktree, shows who works and what waits for you, and asks before it pushes.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/hero-dark.svg">
@@ -15,7 +15,7 @@ The pane shows its **last reading**. Use **Refresh** for changes elsewhere. If P
   <a href="demo/treefirst-x.mp4"><img width="520" src="images/poster.png" alt="Open the 39-second silent demo. The pane flags a shared file, then asks before opening a pull request. After a restart the same request is still open."></a>
 </p>
 
-The film and screenshots use a scripted model and forge in a made-up shop repository.
+The film shows version 0.4.0, without Metro and the reviewer. The film and all pictures use scripted models and forges in a made-up shop repository.
 
 ## Try it in a test project
 
@@ -38,6 +38,28 @@ Cart and Discount both changed `lib/prices.mjs`. **Same files** compares [commit
   <img width="365" src="images/same-files.png" alt="Cart’s pane flags the file lib/prices.mjs on Discount’s branch.">
 </p>
 
+Workers can [ask you a question](worktrees/README.md#what-the-gate-does). It waits in Pi’s Inbox, and your answer goes back to the worker.
+
+## See it all in Metro
+
+Choose **+ → Metro** in a session. Every session of the project with a worktree is a line: its copy, commits, pull request, checks, review and merge. What waits for you stands on top.
+
+<p align="center">
+  <img width="820" src="images/metro.png" alt="ALT_METRO">
+</p>
+
+**It only shows.** Metro never sends or merges. “Not known” and “out of date” never look like “passed”. “Approved, checks passed” is what the forge said at the last reading: [look before you merge](worktrees/README.md#metro).
+
+## Let another model review
+
+Off until you turn it on in the orchestrator’s Worktree pane. When the orchestrator asks, a fresh session on the model you chose judges [one exact commit](worktrees/README.md#reviewer) against everything the worker was told. Problems go back to the worker. After two rounds without progress you are asked.
+
+<p align="center">
+  <img width="560" src="images/reviewer.png" alt="ALT_REVIEWER">
+</p>
+
+**An approval is a model’s opinion, not a security check**, and it holds for that commit alone. The code and what you wrote to the worker go to that model’s provider. Each review costs you what the model costs: the limit counts reviews, not money.
+
 ## Review and send
 
 In the pane, choose **Prepare pull request…** and fill in the draft. **Review and send…** shows the destination, branch and commit. You confirm before the plugin pushes or opens a [pull request](worktrees/README.md#pull-request).
@@ -57,9 +79,9 @@ In the pane, choose **Prepare pull request…** and fill in the draft. **Review 
 
 ## What was tested
 
-On macOS, version 0.4.0 passed 310 server tests and 105 Chromium page tests. On Linux, 306 server tests passed, three were skipped and one SSH test failed. It passed on its own after we set a Git name and email address.
+RESULTS_README
 
-Separate runs used real GitHub and Forgejo with a scripted model, and real GPT-6.3 Astra with a scripted forge. No run paired a real model with a real forge. [Test details and gaps](TESTED.md)
+**No run of 0.5.0 used a real model or a real forge.** Version 0.4.0 was tried with real GitHub and Forgejo with a scripted model, and with real GPT-6.3 Astra with a scripted forge. The reviewer and Metro have only met stand-ins so far. [Test details and gaps](TESTED.md)
 
 ## Origin and license
 
