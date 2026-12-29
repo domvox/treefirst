@@ -1,6 +1,6 @@
 # Treefirst · Git worktrees for Pi Roam
 
-Treefirst gives each worker its own Git worktree, shows who works and what waits for you, and asks before it pushes.
+Treefirst gives each worker its own Git worktree, shows who’s working and what needs your attention, and asks before it pushes.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/hero-dark.svg">
@@ -11,11 +11,21 @@ Treefirst gives each worker its own Git worktree, shows who works and what waits
 
 The pane shows its **last reading**. Use **Refresh** for changes elsewhere. If Pi loses the reply when opening a pull request, check GitHub or Forgejo before you answer the prompt. A Pi update can leave the plugin unloaded and agents unrestricted. [Read the limits](SECURITY.md).
 
+## See it all in Metro
+
+**[Watch the Treefirst 0.5.0 preview](demo/treefirst-0.5.0-preview.mp4)** · 38.2 seconds · silent MP4
+
+In the film, compare PR #5 at 0:14 with PR #3 at 0:18. Both show three passing tests. Only #5 has a current approval.
+
 <p align="center">
-  <a href="demo/treefirst-x.mp4"><img width="520" src="images/poster.png" alt="Open the 39-second silent demo. The pane flags a shared file, then asks before opening a pull request. After a restart the same request is still open."></a>
+  <a href="demo/treefirst-0.5.0-preview.mp4"><img width="820" src="images/metro.png" alt="Open the Metro preview. In this example, Cart’s approved pull request and a question from Notes need attention. Search and Discount share a file. Gift cards has three passing tests but a stale approval. Stock list’s forge status is unknown."></a>
 </p>
 
-The film and the older pictures, all but those of Metro and the reviewer, show version 0.4.0. All of them show a made-up shop, with no real model or forge.
+Choose **+ → Metro** in a session. Each line follows one of the project’s worktrees from local commits through a pull request, tests, review and merge. Yellow marks what’s waiting for you at the top of the map. Lines meet where two branches changed the same file. Git may still be able to merge them cleanly.
+
+**Metro is read-only.** Its Review station shows the forge’s last response. Unknown, failed and out-of-date results have distinct symbols. Even with passing tests and current approval, [check the pull request before you merge](worktrees/README.md#metro).
+
+The film shows the real 0.5.0 UI and its native motion in a synthetic repository. The models, forge responses and owner actions are scripted. The [live pilots](TESTED.md) were separate. The Metro and reviewer screenshots show the rendered 0.5.0 UI with synthetic data. All other images show 0.4.0.
 
 ## Try it in a test project
 
@@ -40,25 +50,15 @@ Cart and Discount both changed `lib/prices.mjs`. **Same files** compares [commit
 
 Workers can [ask you a question](worktrees/README.md#what-the-gate-does). It waits in Pi’s Inbox, and your answer goes back to the worker.
 
-## See it all in Metro
-
-Choose **+ → Metro** in a session. Every session of the project with a worktree is a line: its copy, commits, pull request, checks, review and merge. What waits for you stands on top.
-
-<p align="center">
-  <img width="820" src="images/metro.png" alt="Metro with six sessions of an example shop. Two things wait: Cart’s approved pull request and a question of the agent in Notes. Search and Discount change one shared file. For Stock list the git server says nothing, so its stations are not known.">
-</p>
-
-**It only shows.** Metro never sends or merges. “Not known” and “out of date” never look like “passed”. “Approved, tests passed” is what the forge said at the last reading: [look before you merge](worktrees/README.md#metro).
-
 ## Let another model review
 
-Off until you turn it on in the orchestrator’s Worktree pane. When the orchestrator asks, a fresh session on the model you chose judges [one exact commit](worktrees/README.md#reviewer) against everything the worker was told. Problems go back to the worker. After two rounds without progress you are asked.
+**Off by default.** Choose a different model in the orchestrator’s Worktree pane. When the orchestrator asks, a fresh private session reviews [one exact commit](worktrees/README.md#reviewer) against everything the worker was told. Findings go back to the worker. If the number of open problems fails to drop for two rounds in a row, Pi asks in your Inbox whether to continue.
 
 <p align="center">
-  <img width="560" src="images/reviewer.png" alt="The reviewer approved Cart and found one problem in Discount. Its report names discount.js line 7, what follows from it and how it was shown, under the words: Nothing here checked them.">
+  <img width="560" src="images/reviewer.png" alt="The reviewer approved Cart and flagged a bug in Discount. Its report shows how an empty cart can end up with a negative total.">
 </p>
 
-**An approval is a model’s opinion, not a security check**, and it holds for that commit alone. The code and what you wrote to the worker go to that model’s provider. Each review costs you what the model costs: the limit counts reviews, not money.
+The model’s verdict is separate from forge approval. A new commit, an uncommitted change or another message to the worker invalidates the model’s approval. **A model review provides no security guarantee.** The reviewer’s provider receives the code and everything the worker was told. You pay for model use. The review limit puts no cap on spending.
 
 ## Review and send
 
@@ -77,16 +77,22 @@ In the pane, choose **Prepare pull request…** and fill in the draft. **Review 
 
 [Go on later](worktrees/README.md#go-on-later) saves the worktree state and a note for a fresh context in the same session.
 
+**Historical demo** · [Treefirst 0.4.0](demo/treefirst-x.mp4) (39 seconds, silent) · [Poster](images/poster.png)
+
+The pane flags a shared file and asks before opening a pull request. The same request stays open after a restart. The 0.4.0 film and images use a sample shop with a scripted model and forge.
+
 ## What was tested
 
 On one Mac, version 0.5.0 passed 1,172 scripted checks: 674 server tests, 246 Chromium page tests, 80 checks in a project from start to merge, and 172 checks in the upgrade from 0.4.0 and back.
 
+In a separate [native macOS smoke test](TESTED.md#native-macos-smoke-test-for-050), Pi Roam 1.12.0 loaded the local candidate. Treefirst blocked a write in the primary checkout. The same command succeeded in the session’s new worktree, the only place the file appeared.
+
 Separate disposable Linux pilots used real Pi Roam, local models and Forgejo. Two synthetic pull requests went through draft, push, checks and approval by a second Forgejo account. Pi restarted without reopening the first. The second failed its tests, was corrected, lost its old approval and got a new one before the operator merged it. A distinct local reviewer approved one exact commit in a private session; its approval became out of date when that commit changed.
 
-The full Linux server suite and real GitHub have not been tested with 0.5.0. A memory safety limit stopped the second live reviewer run before it could judge a defect. Negative AI verdicts, findings handoff and stalled-worker escalation have scripted coverage. [Test details and gaps](TESTED.md)
+For 0.5.0, the full Linux server suite, live GitHub and installation over HTTPS remain untested. A memory safety limit stopped the second live reviewer run before it could judge a defect. Negative AI verdicts, findings handoff and stalled-worker escalation have scripted coverage. [Test details and gaps](TESTED.md)
 
 ## Origin and license
 
 A modified fork of Pepijn Senders’ [`atlas.worktrees` 0.1.1](https://github.com/PepijnSenders/pi-roam-plugins/tree/9fe38debd781c480f26e82edeb9c0afe678f204c). Pepijn Senders does not maintain or endorse this fork. It is independent of Earendil, the makers of Pi Roam.
 
-[MIT license](LICENSE) · [Reference](worktrees/README.md) · [Changes](worktrees/CHANGELOG.md) · [Run the checks](CONTRIBUTING.md)
+[MIT license](LICENSE) · [Reference](worktrees/README.md) · [Release highlights](CHANGELOG.md) · [Full history](worktrees/CHANGELOG.md) · [Run the checks](CONTRIBUTING.md)

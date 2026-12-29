@@ -1,0 +1,15 @@
+# Treefirst release highlights
+
+The [complete changelog](worktrees/CHANGELOG.md) is the canonical history, including earlier releases and changes before the fork.
+
+## 0.5.0
+
+Requires Pi Roam 1.12.0.
+
+- **[Metro](worktrees/README.md#metro)** is a read-only map of the project’s worktrees from local commits through pull requests, checks, review and merge. Yellow marks decisions waiting for you. Lines meet where branches changed the same file.
+- The **[optional reviewer](worktrees/README.md#reviewer)** is off by default. On request, another model reviews one exact commit against the worker’s instructions. A new commit invalidates its approval. If progress stalls, Pi asks whether to continue. The provider receives code and instructions, and reviews may cost money. The model picker requires `pi.providers`.
+- **Inbox questions** let agents ask for input even before they have a worktree. Answering grants no additional permissions.
+- **Polish** joins English and German in the Worktree pane and Metro.
+- The Worktree pane now groups **neutral and skipped checks** together and excludes both from the pass count.
+
+To [upgrade from 0.4.0](INSTALL.md#upgrade), stop sessions and workers first. Reload every open Pi page afterward and [check the switch](INSTALL.md#check-the-switch). Existing worktrees, branches and drafts carry over. See the [rollback instructions](INSTALL.md#go-back) before going back.

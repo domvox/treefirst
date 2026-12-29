@@ -37,6 +37,16 @@ In the reviewer run, the local worker passed 3/3 tests in its own worktree. A di
 
 The Forgejo pilot initially tried the same model for worker and reviewer; Treefirst refused that review as designed. The distinct-model pilot above verified the approval and invalidation path. It did **not** complete the real negative AI verdict, findings handoff or stalled-worker escalation. Those scenarios still have scripted coverage. The pilot scripts needed corrections to the test reporter assertion, a reused request ID, draft-preview arguments and initial origin default-branch metadata. The plugin did not change. The 46 assertions are not a single 46/46 run; 49 were logged, including three checks repeated during corrections.
 
+## Native macOS smoke test for 0.5.0
+
+**Passed on 29 December 2026.** The exact candidate above was installed from local source and loaded in the standard Pi Roam 1.12.0 desktop app. The worktree guard was enabled only in a private test project with a synthetic repository and a local bare `origin`.
+
+1. In the primary checkout, Treefirst explicitly blocked the agent’s `echo x > marker` before the shell ran. No file appeared.
+2. Choosing **Create worktree** in the native window moved the session into a new worktree. The same command succeeded there. A check on disk found `marker` containing `x` only in that worktree. The primary checkout and bare origin were unchanged.
+3. The Worktree pane correctly reported that the local origin had no web forge. Pull request status was unknown and sending was disabled. Nothing was pushed.
+
+Metro opened with no worker lines. The clean worktree was removed in the app and the test project was archived.
+
 ## Earlier runs with version 0.4.0
 
 | Environment | What the run covered | Result |
@@ -47,7 +57,7 @@ The Forgejo pilot initially tried the same model for worker and reviewer; Treefi
 | Real GPT-6.3 Astra in Pi Roam, scripted forge | Blocked write, two workers at once, restart, follow-up, main unchanged | 29/29 |
 | Install from this repository’s public HTTPS address, npm on the PATH | In the app’s page and by command | 15/15 and 16/16 |
 
-The film and the older pictures show 0.4.0. They use a made-up repository, a scripted model and a scripted forge.
+The [historical 0.4.0 demo](demo/treefirst-x.mp4) and the older pictures use a made-up repository, a scripted model and a scripted forge.
 
 **npm is needed to install from an address** · Without npm on the PATH, both of those installs failed with “installing its dependencies failed”.
 
@@ -56,7 +66,8 @@ The film and the older pictures show 0.4.0. They use a made-up repository, a scr
 - **A second real AI reviewer verdict finding a defect, real findings handoff and stalled-worker escalation.** The second live review was stopped by the memory admission check. These paths ran with scripted models.
 - **The full Linux server suite.** The real integration pilots ran on Linux, but the server test suite has not run there since 0.4.0. An SSH machine other than the same Mac, or a slow connection, has not been tested.
 - **Real GitHub.** The live forge in the 0.5.0 pilot was Forgejo.
-- Installing 0.5.0 from the HTTPS address, or in the native macOS app window.
+- Installing 0.5.0 from the repository’s HTTPS address.
+- A live forge or full Metro orchestration in the native macOS app.
 - Pi Roam after 1.12.0, an actual desktop app update, Windows, Safari or phones.
 - A real screen reader. German and Polish texts have not been checked by an independent native reader.
 - Git before 2.40, LFS and git-crypt in a real repository, submodules, very large repositories, a full disk.
