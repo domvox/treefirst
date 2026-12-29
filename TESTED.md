@@ -1,10 +1,14 @@
 # What was tested
 
-Treefirst 0.5.0 on Pi Roam 1.12.0, on one Mac (macOS 27.3.1, Apple silicon).
+Treefirst 0.5.0 on Pi Roam 1.12.0. The scripted suites ran on one Mac (macOS 27.3.1, Apple silicon). Separate real-model pilots ran in disposable Linux containers on 29 December 2026.
 
-**Read this first.** Pi Roam, the plugin and Git were real in the server tests, the project run and the upgrade run. The models and the forge were **stand-ins** everywhere: scripts that answer by rule. Page tests and simulations use a made-up server or world. **No run of 0.5.0 used a real model, real GitHub or real Forgejo**, so nothing here shows how well a real reviewer judges code.
+**Read this first.** The scripted tests use real Pi Roam, the plugin and Git, but scripts stand in for models and the forge. Page tests and simulations use a made-up server or world. The Linux pilots below used real local models and, in one run, real Forgejo. Their repositories contained synthetic data only. Neither run establishes general model quality or replaces the full Linux server suite.
 
-## Version 0.5.0
+The results apply to the code candidate `fba6b1efc8b7188f12f77325bd58d9f10ec07e64`, with Git tree `c92d9bd4bc58eb163593ab60ba22eae81b449c03` for `worktrees/`. This is a later documentation-only revision. The tested plugin tree is unchanged.
+
+## Version 0.5.0: scripted checks
+
+1,172/1,172 checks passed across the four counted suites below. The type, format and plugin checks are separate.
 
 | What ran | Real | Stand-in | Result |
 | --- | --- | --- | --- |
@@ -18,7 +22,22 @@ Treefirst 0.5.0 on Pi Roam 1.12.0, on one Mac (macOS 27.3.1, Apple silicon).
 - **The reviewer over SSH:** part of the server tests. The “remote” machine is the same Mac over loopback, with a home and keys of its own. It includes a lost connection during a review.
 - **Simulations:** part of the server tests, without real sessions or Git. Thousands of short random histories change commits, pull requests, settings and messages between any two steps. They look for an approval or a “passed” that was not so.
 
-## Version 0.4.0, not repeated for 0.5.0
+## Version 0.5.0: real pilots
+
+These are separate integration runs, not additional scripted test totals. The operator was a script calling the same methods as the pane; a second account on the disposable Forgejo supplied actual approvals and did the merges. No production repository or user data was used.
+
+| Environment | What the run covered | Observed result |
+| --- | --- | --- |
+| Linux, Pi Roam, real Inkling 2 Mini local model, Forgejo 17.0.5 | Worker isolation, Inbox question and answer, drafts with no remote writes, exact push preview, PR opening, restart, real commit checks and second-account approvals, two explicit operator merges | 46 passing assertions across the recorded stages, including 11 checks of Metro against Git and Forgejo |
+| Linux, Pi Roam, real Inkling 2 Mini worker and Qwen3.8 27B reviewer | Independent model review of one exact commit, private reviewer session, complete task, test execution, stale verdict after a changed commit | 13 distinct passed assertions (16 logged, three repeats). The second review did not run because its model could not safely fit in memory. |
+
+In the Forgejo run, the first pull request stayed at the same commit through a Pi restart, with no duplicate. Its tests passed (2/2). On the second pull request, the tests actually failed despite approval; Metro did not offer to merge. The worker fixed the defect, the push updated that same pull request, and the new tests passed (3/3). The old approval was out of date. A new approval made the merge wait for the operator. Final main passed 4/4 tests, and the primary checkout stayed unchanged.
+
+In the reviewer run, the local worker passed 3/3 tests in its own worktree. A different local model read the complete task, ran the tests in a private reviewer session and approved the exact commit. The reviewer did not change the worker checkout. A planted defect then made the tests fail and invalidated that approval. A second real reviewer request was queued but never sent because the memory admission check stopped it.
+
+The Forgejo pilot initially tried the same model for worker and reviewer; Treefirst refused that review as designed. The distinct-model pilot above verified the approval and invalidation path. It did **not** complete the real negative AI verdict, findings handoff or stalled-worker escalation. Those scenarios still have scripted coverage. The pilot scripts needed corrections to the test reporter assertion, a reused request ID, draft-preview arguments and initial origin default-branch metadata. The plugin did not change. The 46 assertions are not a single 46/46 run; 49 were logged, including three checks repeated during corrections.
+
+## Earlier runs with version 0.4.0
 
 | Environment | What the run covered | Result |
 | --- | --- | --- |
@@ -34,8 +53,9 @@ The film and the older pictures show 0.4.0. They use a made-up repository, a scr
 
 ## Not tested on 0.5.0
 
-- **A real model as worker or reviewer, a real forge, or both together.**
-- **Linux.** The server tests have not run there since 0.4.0. An SSH machine other than the same Mac, or a slow connection.
+- **A second real AI reviewer verdict finding a defect, real findings handoff and stalled-worker escalation.** The second live review was stopped by the memory admission check. These paths ran with scripted models.
+- **The full Linux server suite.** The real integration pilots ran on Linux, but the server test suite has not run there since 0.4.0. An SSH machine other than the same Mac, or a slow connection, has not been tested.
+- **Real GitHub.** The live forge in the 0.5.0 pilot was Forgejo.
 - Installing 0.5.0 from the HTTPS address, or in the native macOS app window.
 - Pi Roam after 1.12.0, an actual desktop app update, Windows, Safari or phones.
 - A real screen reader. German and Polish texts have not been checked by an independent native reader.

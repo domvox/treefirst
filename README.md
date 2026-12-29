@@ -79,9 +79,11 @@ In the pane, choose **Prepare pull request…** and fill in the draft. **Review 
 
 ## What was tested
 
-On one Mac, version 0.5.0 passed 674 server tests and 246 Chromium page tests. A whole project from start to merge (80 checks) and the upgrade from 0.4.0 and back (172 checks) passed with a real Pi Roam and Git, and stand-ins for models, forge and person. **It has not run on Linux yet.**
+On one Mac, version 0.5.0 passed 1,172 scripted checks: 674 server tests, 246 Chromium page tests, 80 checks in a project from start to merge, and 172 checks in the upgrade from 0.4.0 and back.
 
-**No run of 0.5.0 used a real model or a real forge.** Version 0.4.0 was tried with real GitHub and Forgejo with a scripted model, and with real GPT-6.3 Astra with a scripted forge. The reviewer and Metro have only met stand-ins so far. [Test details and gaps](TESTED.md)
+Separate disposable Linux pilots used real Pi Roam, local models and Forgejo. Two synthetic pull requests went through draft, push, checks and approval by a second Forgejo account. Pi restarted without reopening the first. The second failed its tests, was corrected, lost its old approval and got a new one before the operator merged it. A distinct local reviewer approved one exact commit in a private session; its approval became out of date when that commit changed.
+
+The full Linux server suite and real GitHub have not been tested with 0.5.0. A memory safety limit stopped the second live reviewer run before it could judge a defect. Negative AI verdicts, findings handoff and stalled-worker escalation have scripted coverage. [Test details and gaps](TESTED.md)
 
 ## Origin and license
 
