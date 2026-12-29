@@ -21,9 +21,12 @@ export function askedIn(text: string): Asked {
 }
 
 /**
- * Starts one, its first answer `command`; `dataDir` is a data directory whose `models.json` offers it to a test's server.
+ * Starts one, its first answer `command`, or a call of tool `name` with `args`; `dataDir` is a data directory whose `models.json` offers it to a test's server.
  */
-export async function standIn(command = "pwd -P > marker && git add marker && git commit --quiet -m Marker") {
+export async function standIn(
+	command = "pwd -P > marker && git add marker && git commit --quiet -m Marker",
+	[name, args]: readonly [string, object] = ["bash", { command }],
+) {
 	const asked: Asked[] = [];
 	const server = createServer(async (request, response) => {
 		let body = "";
@@ -38,7 +41,7 @@ export async function standIn(command = "pwd -P > marker && git add marker && gi
 			index: 0,
 			id: "call_1",
 			type: "function",
-			function: { name: "bash", arguments: JSON.stringify({ command }) },
+			function: { name, arguments: JSON.stringify(args) },
 		};
 		const done = messages.at(-1).role === "tool";
 		const chunk = (delta: object, finish_reason: string | null = null) =>

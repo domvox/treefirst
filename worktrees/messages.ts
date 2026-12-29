@@ -3,7 +3,9 @@
 
 import type { Refusal } from "./contract.ts";
 import { lifecycleDe, lifecycleEn } from "./lifecycle-messages.ts";
+import { metroDe, metroEn } from "./metro-messages.ts";
 import { worktreesPlugin } from "./plugin.ts";
+import { reviewerDe, reviewerEn } from "./reviewer-messages.ts";
 
 export const messages = worktreesPlugin.messages({
 	en: {
@@ -26,6 +28,8 @@ export const messages = worktreesPlugin.messages({
 		needsConfigure: "You need Configure on this session's agents.",
 		unreachableMachine: "The machine can't be reached now.",
 		noFolder: (folder: string) => `${folder} can't be read on this machine.`,
+		sparseReviewer:
+			"This repository has a sparse checkout: files are left out of it on purpose, so no whole commit can be laid out to review. Nothing was changed. Turn it off with `git sparse-checkout disable`, or do without the reviewer here.",
 		noSession: "This session is archived or removed.",
 		notPresent: "You are not in this session.",
 		toolsTitle: "Worktree tools",
@@ -112,6 +116,8 @@ export const messages = worktreesPlugin.messages({
 		toolRead: "Read its workers' answers and commits",
 		toolList: "List its workers",
 		...lifecycleEn,
+		...reviewerEn,
+		...metroEn,
 	},
 	de: {
 		kindTitle: "Worktrees",
@@ -133,6 +139,8 @@ export const messages = worktreesPlugin.messages({
 		needsConfigure: "Du brauchst Konfigurieren für die Agenten dieser Sitzung.",
 		unreachableMachine: "Die Maschine ist gerade nicht erreichbar.",
 		noFolder: (folder: string) => `${folder} kann auf dieser Maschine nicht gelesen werden.`,
+		sparseReviewer:
+			"Dieses Repository hat einen Sparse-Checkout: Dateien fehlen darin mit Absicht, daher lässt sich kein ganzer Commit zum Prüfen auslegen. Nichts wurde geändert. Schalte ihn mit `git sparse-checkout disable` ab, oder verzichte hier auf den Reviewer.",
 		noSession: "Diese Sitzung ist archiviert oder entfernt.",
 		notPresent: "Du bist nicht in dieser Sitzung.",
 		toolsTitle: "Worktree-Werkzeuge",
@@ -221,6 +229,8 @@ export const messages = worktreesPlugin.messages({
 		toolRead: "Antworten und Commits der eigenen Worker lesen",
 		toolList: "Die eigenen Worker auflisten",
 		...lifecycleDe,
+		...reviewerDe,
+		...metroDe,
 	},
 });
 

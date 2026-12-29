@@ -4,9 +4,11 @@
 
 import {
 	bool,
+	type Context,
 	EpochMs,
 	eq,
 	type FacetHost,
+	gt,
 	int,
 	method,
 	nul,
@@ -18,9 +20,12 @@ import {
 	union,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
+import { Things } from "@earendil-works/pi-roam/v1/server";
 import { WorktreeId } from "./contract.ts";
+import type { Checks } from "./lifecycle-contract.ts";
 import { worktreesPlugin } from "./plugin.ts";
 import { NewRecord, ResumeRecord } from "./readiness-contract.ts";
+import { forgetRemoved, type NextSession } from "./removed.ts";
 
 /** Every record, and every write. */
 export const ResumeStore = worktreesPlugin.local("resume-store", {
@@ -65,8 +70,31 @@ const Records = worktreesPlugin.table("resume-records", {
 
 /** Serves `ResumeStore` on `host`. */
 export function serveResumeStore(host: FacetHost<PiRoamPrincipal>): void {
+	let isSwept = false;
 	host.serve(ResumeStore, (_params, self) => {
 		const records = self.table(Records);
+		const forget = (session: SessionId, ctx: Context) =>
+			self.tx(async (tx) => {
+				const its = query(Records).where((r) => eq(r.session, session));
+				for await (const { worktree } of tx.rows(records, its)) tx.delete(records, { worktree });
+				return null;
+			}, ctx);
+		const things = self.get(Things, {});
+		self.open(
+			async (ctx) => {
+				if (isSwept) return;
+				const find: NextSession = (last, own) =>
+					self.tx(async (tx) => {
+						const next = query(Records)
+							.where((r) => gt(r.session, last as SessionId))
+							.orderBy((r) => r.session, "asc");
+						return (await tx.page(records, next, 1)).items[0]?.session;
+					}, own);
+				await forgetRemoved(things, [find], forget, ctx);
+				isSwept = true;
+			},
+			() => undefined,
+		);
 		return {
 			of: ({ worktree }, ctx) =>
 				self.tx(async (tx) => {
@@ -94,22 +122,25 @@ export function serveResumeStore(host: FacetHost<PiRoamPrincipal>): void {
 					if ((await tx.get(records, { worktree })) !== undefined) tx.delete(records, { worktree });
 					return null;
 				}, ctx),
-			forget: ({ session }, ctx) =>
-				self.tx(async (tx) => {
-					const its = query(Records).where((r) => eq(r.session, session));
-					for await (const { worktree } of tx.rows(records, its)) tx.delete(records, { worktree });
-					return null;
-				}, ctx),
+			forget: ({ session }, ctx) => forget(session, ctx),
 		};
 	});
 }
+
+/** True of a record of any version. */
+const UNRECORDED = "Skipped ones are not recorded; version 0.4.0 counted them as passed.";
+
+/** What is recorded of `checks`: not how many were skipped, which 0.4.0 has no place for and which are none that passed. */
+export const countsOf = ({ passed, failed, pending }: Checks): Checks => ({ passed, failed, pending });
 
 /** What an agent of the same session goes on from: `record` of the worktree on `branch`, which still stands so. */
 export function resumeText(branch: string, record: ResumeRecord): string {
 	const { commit, uncommitted, pull, pullKnown, pullCommit, checks, note, at } = record;
 	const when = new Date(at).toISOString();
 	const counts =
-		checks === null ? "not known" : `${checks.passed} passed, ${checks.failed} failed, ${checks.pending} not done`;
+		checks === null
+			? "not known"
+			: `${checks.passed} passed, ${checks.failed} failed, ${checks.pending} not done. ${UNRECORDED}`;
 	return [
 		"Go on with the work in this session's own git worktree. Look at its state with git before you change anything.",
 		"",

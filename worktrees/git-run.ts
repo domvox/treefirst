@@ -25,6 +25,9 @@ export const ADD_TIMEOUT_MS = 180_000;
 /** The most output a command may print before it is stopped: every answer read here is far smaller. */
 const STDOUT_MAX = 1024 * 1024;
 
+/** How the detail of a command that was stopped for that ends. */
+export const TOO_LONG = "printed more than 1 MiB";
+
 /** The error output kept: a command's words for a failure fit in its start. */
 const STDERR_MAX = 8 * 1024;
 
@@ -123,7 +126,7 @@ export async function run(
 	);
 	if (result.ok) return { kind: "ran", exitCode: result.value.exitCode, stdout, stderr };
 	context.abortSignal?.throwIfAborted();
-	if (tooLong) return { kind: "failed", detail: `${argv[0]} printed more than 1 MiB` };
+	if (tooLong) return { kind: "failed", detail: `${argv[0]} ${TOO_LONG}` };
 	if (result.error.code === "spawn_error") {
 		// A folder that is gone fails just as a program that is not there does.
 		const there = await onDisk(env, cwd, context);

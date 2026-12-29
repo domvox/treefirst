@@ -19,8 +19,8 @@ import type { Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { PlaceKind } from "./contract.ts";
 
-/** A live session: its name and the place right above it. */
-export type LiveSession = { readonly name: string; readonly parent: WorkspaceId };
+/** A live session: its name, the place right above it, and whether only those let in on it itself see it. */
+export type LiveSession = { readonly name: string; readonly parent: WorkspaceId; readonly isPrivate: boolean };
 
 /** Session `session` as it is now; `undefined`: archived, removed, or no session. */
 export async function sessionNow(session: string, root: Ctx<PiRoamPrincipal>): Promise<LiveSession | undefined> {
@@ -29,7 +29,7 @@ export async function sessionNow(session: string, root: Ctx<PiRoamPrincipal>): P
 		try {
 			const info = await until(place.info, () => true, root);
 			if (info.kind !== SessionWorkspace.name || info.parent === null) return undefined;
-			return { name: info.name, parent: info.parent };
+			return { name: info.name, parent: info.parent, isPrivate: info.present && info.private };
 		} finally {
 			place.release();
 		}

@@ -20,6 +20,10 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
   session's worktree there.
 - **An orchestrator**, off by default: one session of a project that a person lets start workers, each a session with
   its own worktree. See [Orchestrator](#orchestrator).
+- **A reviewer**, off by default: when the orchestrator asks, a fresh session on another model judges one commit of a
+  worker against its task. See [Reviewer](#reviewer).
+- **Metro**, a map of all sessions of a project with a worktree: who works, what waits for you, how far each is. See
+  [Metro](#metro).
 - **Pull request** in the pane, on GitHub or Forgejo: how the branch stands, a draft an agent may write, and sending it
   after a person's yes. See [Pull request](#pull-request).
 - **Other open worktrees** in the pane: which of them change files this one changes. See
@@ -30,13 +34,24 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
 
 ## What the gate does
 
-| Tool | Where the switch is on |
-|---|---|
-| `read`, `codemode`, `info`, the docs tools, the subagent tools, a terminal's `list`, `read` and `capture` | run |
-| the orchestrator's `start`, `message`, `read` and `list` | run; the server refuses them without the role |
-| `domko__worktrees__drafts__propose` | runs; it only writes a draft in Pi |
-| `bash`, `write`, `edit` | run only in the session's own verified worktree |
-| everything else: opening or typing in terminals, MCP servers, making things, switching plugins, unknown tools | blocked |
+| Tool | Where the switch is on | In a reviewer's session, whatever the switch says |
+|---|---|---|
+| `read`, `codemode` | run | run; `read` takes a relative path from the checkout |
+| `info`, the docs tools, the subagent tools, a terminal's `list`, `read` and `capture` | run | blocked |
+| the orchestrator's `start`, `message`, `read` and `list` | run; the server refuses them without the role | blocked |
+| `domko__worktrees__drafts__propose` | runs; it only writes a draft in Pi | blocked |
+| `domko__worktrees__reviews__ask` | runs; the server refuses it without a reviewer | blocked |
+| `domko__worktrees__reviews__submit` | runs; the server refuses it | runs; the server decides |
+| `pi__things__workspace__ask`, `requests` and `withdraw`: ask people of the session a question, see how it stands, take it back | run | blocked |
+| `bash` | runs only in the session's own verified worktree | runs only while its review is under way and its checkout is the very commit |
+| `write`, `edit` | run only in the session's own verified worktree | blocked |
+| everything else: opening or typing in terminals, MCP servers, asking for rights (`ask_elevation`) or for a thing (`request`), making, sharing or changing things, switching plugins, unknown tools | blocked | blocked |
+
+A question needs no worktree. It waits in the Inbox of the people who may answer, and the answer goes back to the agent
+that asked. An answer gives no rights and lifts no block. The agent writes the question, its choices and its reason, and
+can put any text there: read it as the agent's word, not as Pi's or this plugin's. `requests` and `withdraw` reach what
+this session's agents asked for, not other sessions'. `withdraw` also closes a request for rights or for a thing that the
+session left open earlier. It only takes back: it approves nothing.
 
 Verified means, asked of git at each call: the folder is there; it is a linked worktree, not the main checkout; it is
 the one made for this very session, as git recorded when it made it, of the same repository; and it is on its own branch
@@ -49,7 +64,7 @@ A session is never put back in the main checkout to go on.
 
 **Disable here** on the switch does not turn the gate off: agents then can't read it, and every call that
 needs it is blocked, `bash`, `write` and `edit` among them, each after waiting those 15 seconds. What the table's first
-three rows name still runs. To turn it off at a place, **Override here** and switch it off; while it is disabled
+seven rows name still runs. To turn it off at a place, **Override here** and switch it off; while it is disabled
 there, first take that back (the project's settings → **Disabled here** → **Enable**).
 
 ## Create and Attach
@@ -204,7 +219,8 @@ workers"** in its Worktree pane. Its main agent can then, without a click per wo
 
 A `read` waits at most 120 seconds; ask again for longer tasks, and read the answer once more after the worker is idle.
 
-There is no tool to stop, merge, push, archive or delete: a person does that.
+There is no tool to stop, merge, push, archive or delete: a person does that. The server stops only its own
+[reviewers](#reviewer), when their review is over early.
 
 **Who may turn it on:** a person with Configure on the session and Use of its machine who may make sessions in the
 project. The project's Worktrees switch must be on and the session must stand in a repository. A project has one
@@ -268,6 +284,162 @@ What to know before turning it on:
   off waits for a message on its way.
 - Two workers' branches may change the same files. A worker's Worktree pane says so when a person opens it ("Other open
   worktrees"); no agent is told, and nothing is stopped or merged.
+
+## Reviewer
+
+Off until a person turns it on in the orchestrator's Worktree pane, with a model and a number of reviews. A reviewer is a
+session of its own, in the name and at the cost of that person, with a checkout of exactly one commit
+(`<repository>.worktrees/review-<id>`, on no branch).
+
+**The orchestrator has to ask**, with `domko__worktrees__reviews__ask({ key, waitSeconds? })`. Nothing is reviewed by
+itself. A worker nobody asked about shows "Not reviewed".
+
+1. The worker has to be idle, with everything committed. The reviewer gets all the worker was told, the
+   earlier problems and the project's rules as they were before the change; never what the worker answered.
+2. It approves, or names problems, each with a file, a line and how it was shown. Only defects, broken rules and missing
+   proof block; advice doesn't. It can't approve with a check it calls failed, unless it says why that does not concern
+   this commit. Its report shows both: judge the reason yourself.
+3. The worker gets the problems word for word, as reports and not as orders. The next `ask` reviews its new commit.
+
+**In the pane**, which is in English, German and Polish, what waits for a person stands at the very top and leads to its
+worker. A report's words stand on a ground of their own, along one line, under "Nothing here checked them".
+
+**What an approval is.** A model's opinion of one commit and one task, **no security check**. Another commit, a file not
+committed or another message to the worker makes it "Approval out of date", whoever sent it, also while the reviewer is off. It sends, merges and opens nothing, and no
+verdict keeps a person from sending. It is not the forge's review, which the pull request shows.
+
+**When the reviewer did not get everything**, its problems still go to the worker, but it approves nothing: the review is
+`incomplete`, "Judge the rest yourself", with why. A person has to judge what it did not see. That is so when
+
+- something the worker was told is no text, such as a picture; or it is what people in its session said to each other, which
+  has their names; or an answer to a question that can't be found,
+- all it was told after its task is longer than 200,000 characters: the oldest is left out,
+- the project's rules at the base are longer than 60,000 characters: the end is left out,
+- the project has rules there that can't be read for certain from the base commit alone: a link that leads out of the
+  repository, to nothing or in a circle, a file a git filter makes (Git LFS, git-crypt), a file or a list of names at the
+  top of the repository larger than about 1 MB. A link within the repository is followed.
+
+**Which rules it gets:** the one file Pi gives a worker at the top of the repository (`AGENTS.md`, `CLAUDE.md` and so on).
+A file of that kind in a folder below reaches neither the worker nor the reviewer by itself, nor do the repository's skills
+and prompt templates. Name them in the task if they matter.
+
+**What the worker was told is its task**, whoever said it: its orchestrator, you in its session, your answer to a question
+that it or a subagent of it asked, or an agent of another session. A review is given every such word in the order it came,
+from the worker's own conversations, also from before the reviewer was on or while another version of this plugin ran. Each
+says whether it is the orchestrator's, a person's or an agent's; who that is, it does not say. A word more ends an approval,
+and the next review counts it. If the conversations can't be read, no approval counts and no review starts. A look at the
+pane wakes each worker with an approval for that. While a message is still on its way to a worker, no review of it starts.
+
+**A mention brings its content along.** What you mention with `@` in a worker's session, a file or another session, reaches
+the worker with its text and names, and so the reviewer and its provider.
+
+**Change the reviewer in the pane, not in its own session.** Another model or another folder given to that session in the
+middle of a review makes the review void for good, also if you change it back. Another model picked in the pane counts from the next review on; one that has
+begun and has not got its assignment is void, and nothing goes to the model before.
+
+**No reviews with a sparse checkout.** Where the main checkout leaves files out, a commit can't be laid out whole: turning the
+reviewer on is refused, and so is each `ask`, before a review is counted. Files whose line ends don't match
+`.gitattributes` look changed to git from the start: such a review ends as "not held", and does count.
+
+**When it stops and asks you.** After two rounds in a row without fewer open problems, five rounds, two reviews without a
+verdict, or when the worker ended with the same files as were reviewed, the person who turned it on gets a question in Pi's Inbox. A
+yes gives one more try; no, or declining, ends the reviews of that worker. Afterwards tell the orchestrator to go on: the
+answer wakes nobody. An answer is good for the reviewer it was asked for: turned on anew, or by another person, it is
+another one, whose person is asked anew. **When a question lapses:** that the worker
+changed nothing is no question any more once it changed files and the orchestrator asked again. A limit is: after two
+rounds without progress, five rounds or two reviews without a verdict the question stands until you answer, whatever the
+worker does. Each says so itself. Any of them needs no answer once the worker was archived or the reviewer turned off, and
+an answer then changes nothing. Pi lets no plugin take a question out of the Inbox: it goes when you answer it, or after 7 days. Turning it on takes it over from another person, whose reviews under way end.
+
+**Limits:** 10 reviews at first, 40 at most, each counted as it starts, also one that fails; two at once; 60 minutes
+each, looked at when the orchestrator asks about any worker or somebody opens the pane. A review whose worker was archived,
+removed or moved ends then, too. **Tokens and money are not limited**, neither of the reviews nor of the workers' fixes.
+The model has to be another than the worker's; the pane shows it beside the one new workers start with.
+
+**What is stored:** each review's findings, in Pi's store, and while it is under way all it was given, the project's rules
+among it. They go when the orchestrator's session is removed for good; if that happens while this plugin is off or back at
+0.4.0, as soon as it runs again. **The reviewer's own session keeps** its transcript, with all it
+was assigned, until you remove that session. The code, the task and everything the worker was told, **what you wrote to it
+too**, go to the **second model's provider**.
+
+**Who may read what.** The reviewer's session is private from the start: only the person who turned the reviewer on is let
+in, beside Admins of the project and above, who see every private session. It has all the worker was told. They have to be able to read the worker's session, too, or no review of it starts.
+A report and its row are for everyone let in on the orchestrator's or the worker's session. **A report may quote what
+people wrote to a worker**, also in a session that is closed to those who read the orchestrator's.
+
+**The commit gives the reviewer no instructions through Pi.** Its session stands above the checkout, so no `AGENTS.md`, skill,
+prompt template or `.pi/mcp.json` of the commit is loaded, and no review starts while such a file lies in
+`<repository>.worktrees`. A commit that changes such files says so beside its verdict.
+
+**Its shell is no sandbox.** It may run tests, and so anything else you could. `git` is asked before each command and at the
+end whether the checkout is still the commit; with a committed file changed the review is void. A change made and undone in
+one command, or anything written elsewhere, is not noticed.
+
+A session once made as a reviewer stays one: when its review is over it can only read, also after its orchestrator was
+removed. A duplicate a person makes of it is an ordinary session, and so is the reviewer's own while this plugin is off or
+back at 0.4.0. **Remove checkout** under a finished review takes its folder away, never forced: git refuses with new or changed
+files. The files git ignores go with it.
+
+Turning the reviewer or the orchestrator off ends its reviews at once, and a verdict handed in later is not taken.
+
+Also to know:
+
+- **Asked at the next look.** The pane may say that a question is in an Inbox before it is there: it is raised as the
+  orchestrator asks again. Tell it to go on.
+- **"Whether this session is a reviewer … can't be told now"**, in every session and again after a restart of Pi: this
+  plugin's store does not open, and its gate lets no agent's tool run. Turn the plugin off to go on. Then nothing holds
+  agents to their worktrees, nor a reviewer to reading.
+- **While Pi's server can't be reached**, a reviewer's next request waits, and tries again each second until you stop it.
+  So does any conversation that quotes the reviewer's assignment, as long as nobody can say that it is none.
+- **An incomplete review stays at the top of the pane** until the worker commits, gets a message or is archived, also after
+  you judged the rest yourself. Metro drops it once the pull request is approved on the forge or merged.
+
+## Metro
+
+A map of one project, for a person to look at. **+ → Metro** opens it beside a session, and the project has it as a view of
+its own. Each session right in the project that has a worktree of its own is a line with six stations: its copy, commits,
+pull request, checks, review and merge. An orchestrator's workers are there from their start.
+
+- **What waits for you** stands above the map: a question or request of an agent, the [Reviewer](#reviewer)'s question
+  whether it goes on with a worker, a review of its that is incomplete, an approved pull request whose checks passed, a
+  draft to send, commits to push, an agent that stopped with an error, a worktree to repair. A question or request without
+  a line, as an orchestrator's own, is counted there and is in your Inbox. "Nothing waits" is said only when none is open
+  and that is known of every line.
+- **It only shows.** Metro sends, merges, fetches and changes nothing. A line leads to its session, a pull request to the
+  forge.
+- **It says what it knows.** "Not yet", "not known", "out of date" and "failed" each have a sign of their own. An approval
+  and checks count for the very commit in the worktree, with nothing uncommitted. Skipped checks are never told as passed.
+  "Approved, tests passed" is not "can be merged": conflicts and the forge's own rules are not read.
+- **Two lines meet** where their commits change the same files, by name alone.
+- **For whom:** a person sees the sessions Pi shows them. What git and the forge say of one is for those with Configure on
+  its agents and Use on its machine.
+- **Movement** is one small pulse for each agent at work and a short moment when something changed. It rests while hidden,
+  and with reduced motion.
+
+What to know:
+
+- It is as old as its last reading, which it names. While somebody looks, git is read again after 10 minutes, 2 while an
+  agent works, and the forge after 5, 15 without an open pull request; both also once an agent stopped. A pull request that
+  merged the very commit that is there is asked about again only on **Refresh** or when something else is there.
+- **Refresh** reads again what is older than 5 seconds, of the forge 15: pressed twice in a row it may show the same.
+  Metro never fetches: origin's default branch is as your last fetch left it.
+- What an agent or a reviewer wrote is shown letter for letter on a ground of its own, without only what nobody sees or what
+  turns the direction of writing. Above the map it is cut to one line's worth; the details have all of it.
+- With several pull requests of one branch it says so, and nothing of any of them. It reads the first 50 of a list, so
+  another one beyond that may stay unseen.
+- Checks that ended without a verdict (neutral) are told as skipped. Two looks compare numbers: other checks with the same
+  numbers look the same.
+- A request placed at the project by an agent whose session you can't see is in your Inbox alone: Metro says nothing of it.
+- At most 16 lines are shown, those that ask first. The rest is counted, and counts as not known.
+- What it remembers of pull requests is lost at a restart, and after 30 minutes without anyone looking.
+- Of this plugin's own [Reviewer](#reviewer) the map has only what waits for you: its question, while a decision is still
+  needed, and an incomplete review of the commit that is there, until that is approved on the forge or merged. That a worker
+  was told something since is seen in the pane alone. That all its
+  reviews are used up, or that its model can't be used, waits in the orchestrator's Worktree pane alone, at a worker whose
+  last review left something open: "Nothing waits" on the map says nothing of these two. Its verdicts are in that pane, too: the map's review station is the forge's.
+- A question of the Reviewer that needs no decision any more counts, while Pi still has it in your Inbox, as one without a
+  line.
+- While it reads, "Go on later" may ask you to try again.
 
 ## Same files in two worktrees
 

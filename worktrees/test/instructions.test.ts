@@ -4,7 +4,8 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, idOf, type SessionId, ThingsList, until } from "@earendil-works/pi-roam/v1";
@@ -27,7 +28,12 @@ import { type Placed, type World, world } from "./world.ts";
 let w: World;
 let model: ModelChoice;
 let models: Awaited<ReturnType<typeof standIn>>;
+/** This test's own home: `~/.config/pi/AGENTS.md` of whoever runs it would reach the sessions here and their workers. */
+let home: string;
+const HOME = process.env.HOME;
 before(async () => {
+	home = await realpath(await mkdtemp(join(tmpdir(), "worktrees-home-")));
+	process.env.HOME = home;
 	models = await standIn();
 	w = await world({ dataDir: models.dataDir, prompt: true });
 	const pi = await w.t.host.root(async (root) => (await root.get(Things, {})).pi({}, root), context);
@@ -41,6 +47,9 @@ before(async () => {
 after(async () => {
 	await w?.close();
 	models?.close();
+	if (HOME === undefined) delete process.env.HOME;
+	else process.env.HOME = HOME;
+	await rm(home, { recursive: true, force: true });
 });
 afterEach(() => assert.deepEqual(w.t.errors, []));
 

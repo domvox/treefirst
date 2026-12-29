@@ -1,3 +1,39 @@
+## [0.5.0]
+
+Needs Pi Roam 1.12.0. What 0.4.0 stored stays and is read as before; going back to 0.4.0 works, with the limits named in
+[`INSTALL.md`](../INSTALL.md#go-back).
+
+### Added
+
+- **Metro**, a map of a project that only shows: each session with a worktree of its own is a line from its copy over
+  commits, pull request, checks and review to the merge. What waits for you stands above it. Open it with "+" in a
+  session, or as a view of the project. It says "not known" where git or the forge don't say.
+- **A reviewer**, off by default. A person picks a model and a number of reviews in the orchestrator's Worktree pane. When
+  the orchestrator asks, a fresh, private session judges one exact commit of a worker against all the worker was told, in a
+  checkout of its own. It stands above that checkout, so nothing in the commit instructs it. Problems go to the worker. An
+  approval is a model's opinion of that commit and task alone, and sends or merges nothing. Where the reviewer did not get
+  the whole task or all rules, nothing is approved: a person judges the rest.
+- The gate holds a reviewer's session to reading, `bash` in its unchanged checkout, and handing its verdict in, whatever
+  the switch says, for as long as that session exists and this version runs.
+- The person who turned the reviewer on is asked in Pi's Inbox when the rounds make no progress. Metro shows that, too.
+- **Questions.** Where a worktree is needed, agents may ask people of their session a question, see how it stands and take
+  it back (`ask`, `requests` and `withdraw` of `pi__things__workspace`), with or without a worktree. Asking for rights
+  (`ask_elevation`) or for a thing, and the rest of that namespace, stay blocked.
+- The Worktree pane and Metro in Polish, beside English and German. "polski" appears in Pi's list of languages for it;
+  Pi's own words stay English there.
+
+### Changed
+
+- With a reviewer on, Pi stores its findings, and what a worker was told goes to the provider of the reviewer's model, too.
+- The plugin needs `pi.providers`, for the model picker.
+- A page of 0.4.0 left open during the upgrade can't read the pull request part until it is loaded anew.
+
+### Fixed
+
+- Checks a forge skipped, or ended without a verdict (neutral), are no longer told as passed: the pane says how many were
+  skipped, and marks nothing as passed when none passed. A record for going on later counts them as nothing.
+- What is stored of a session goes also when it was removed for good while this plugin was off: once it runs again.
+
 ## [0.4.0]
 
 Needs Pi Roam 1.12.0. The first release of this fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT), as

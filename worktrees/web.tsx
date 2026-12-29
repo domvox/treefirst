@@ -1,17 +1,21 @@
 // The Worktrees plugin's web facet: the place switch's Settings part, the Worktree pane as a side entry of a session view, its chip in a session's header and in a session's composer footer
-// (the coding app's own session screen draws no header items), the tools kinds' Settings parts and make forms, and the
+// (the coding app's own session screen draws no header items), Metro as a side entry and as a view of a project, the tools kinds' Settings parts and make forms, and the
 // plugin's texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CallSplitIcon, CheckRow, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { CallSplitIcon, CheckRow, thingPage, workspaceView } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { PlaceKind, TOOL_SWITCHES, WorktreesToolsKind } from "./contract.ts";
-import { WorktreePane } from "./contract.web.ts";
+import { MetroPane, WorktreePane } from "./contract.web.ts";
 import { DRAFT_SWITCHES, DraftToolsKind } from "./lifecycle-contract.ts";
 import { messages } from "./messages.ts";
+import { METRO_INFO, MetroIcon, MetroPaneView, MetroView, MetroWhole } from "./metro-pane.tsx";
+import { polish } from "./pane-polish.ts";
 import { PlaceSettings } from "./place-settings.tsx";
 import { worktreesPlugin } from "./plugin.ts";
+import { REVIEW_SWITCHES, ReviewToolsKind } from "./reviewer-contract.ts";
 import { WORKER_SWITCHES, WorkersToolsKind } from "./workers-contract.ts";
 import { ComposerChip, HeaderChip } from "./worktree-chip.tsx";
 import { WorktreePaneView } from "./worktree-pane.tsx";
@@ -33,7 +37,20 @@ export default defineFacet((_host, self) => {
 			component: WorktreePaneView,
 		}),
 		{ slot: "header", part: worktreesPlugin.id("chip"), component: HeaderChip },
+		sidePart({
+			token: MetroPane,
+			title: messages.message("metroTitle"),
+			icon: MetroIcon,
+			component: MetroPaneView,
+		}),
 	]);
+	workspaceView(self, {
+		id: MetroView,
+		title: messages.message("metroTitle"),
+		component: MetroWhole,
+		read: METRO_INFO,
+		kinds: [Project],
+	});
 	composerPart(self, { slot: "footer", part: worktreesPlugin.id("composer-chip"), component: ComposerChip });
 	switchesPage(self, WorktreesToolsKind, {
 		makeRow: CheckRow,
@@ -69,5 +86,17 @@ export default defineFacet((_host, self) => {
 			list: { label: messages.message("toolList") },
 		},
 	});
-	self.contribute(Translations, messages.translations);
+	switchesPage(self, ReviewToolsKind, {
+		makeRow: CheckRow,
+		title: messages.message("reviewsTitle"),
+		icon: CallSplitIcon,
+		switches: REVIEW_SWITCHES,
+		note: messages.message("reviewsNote"),
+		hiddenLine: messages.message("reviewsHidden"),
+		labels: {
+			ask: { label: messages.message("toolAsk") },
+			submit: { label: messages.message("toolSubmit") },
+		},
+	});
+	self.contribute(Translations, [...messages.translations, polish]);
 });

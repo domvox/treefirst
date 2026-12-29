@@ -107,7 +107,11 @@ type Says = {
 	readonly phone?: boolean;
 };
 
+/** Whether the newest look waits for the case to answer it. */
+let held = false;
+
 async function show(says: Says, part: "pull" | "removal") {
+	held = false;
 	const asked: string[] = [];
 	page = await pageWith(
 		{
@@ -120,9 +124,16 @@ async function show(says: Says, part: "pull" | "removal") {
 						propose: async () => "written" as const,
 						look: async () => {
 							asked.push("look");
+							const next = says.looks?.shift();
+							// One the case answers when it likes may be out as long as it likes; any other is waited for (`press`).
+							held = next instanceof Promise;
+							const answered = () => {
+								held = false;
+							};
+							if (next instanceof Promise) next.then(answered, answered);
 							if (says.lost === true && asked.filter((each) => each === "look").length > 1)
 								throw invalid("args", "worktrees: the machine stopped answering");
-							return (await says.looks?.shift()) ?? says.now ?? NOW;
+							return (await next) ?? says.now ?? NOW;
 						},
 						draft: async ({ title, body, base }) => {
 							asked.push(`draft ${title}|${body}|${base}`);
@@ -183,12 +194,27 @@ async function show(says: Says, part: "pull" | "removal") {
 	return asked;
 }
 
+/** Whether the button `selector` finds waits for what it asked for. */
+const isBusy = (selector: string) => find(selector)?.getAttribute("aria-busy") === "true";
 const find = (selector: string) => document.querySelector<HTMLElement>(selector);
 const reads = (selector: string, words: RegExp) =>
 	waitFor(() => assert.match(find(selector)?.textContent ?? "", words));
+/**
+ * Presses what `selector` finds, once what was asked for is drawn: how the branch stands comes after the draft and above
+ * it, so a button found before that moves away from under the mouse, and one pressed before that is still busy.
+ */
 const press = async (selector: string) => {
 	await waitFor(() => assert.ok(find(selector), selector));
+	const settled = () => waitFor(() => assert.ok(held || !isBusy("[data-worktrees-refresh]"), "a look is still out"));
+	await settled();
+	await page.loaded();
+	// A look that an earlier press asks for begins only once that press is drawn.
+	await settled();
 	await page.user.click(find(selector)!);
+};
+const isOff = (selector: string) => {
+	const button = find(selector) as HTMLButtonElement;
+	return button.disabled || button.getAttribute("aria-disabled") === "true";
 };
 /** A press of the mouse where a button is that takes none. */
 const pressDisabled = async (selector: string) => {
@@ -333,10 +359,6 @@ describe("the pull request's part", () => {
 	});
 	const UNSEEN = /^Pull request #12 was opened, but the forge does not show it\. No other one is opened/;
 	const UNCLEAR = /^One was asked for, and it is not known whether it was opened/;
-	const isOff = (selector: string) => {
-		const button = find(selector) as HTMLButtonElement;
-		return button.disabled || button.getAttribute("aria-disabled") === "true";
-	};
 
 	it("never says there is none once it is opened: not while it reads again, nor before the forge shows it", async () => {
 		const again = Promise.withResolvers<BranchNow>();
@@ -420,6 +442,21 @@ describe("the pull request's part", () => {
 	});
 
 	const checks = { passed: 3, failed: 0, pending: 0 };
+	for (const [counts, words, mark] of [
+		[{ passed: 0, failed: 0, pending: 0, skipped: 1 }, /1 check skipped, none passed/, "skipped"],
+		[{ passed: 2, failed: 0, pending: 0, skipped: 3 }, /2 checks passed · 3 skipped/, "passed"],
+		[{ passed: 0, failed: 1, pending: 0, skipped: 2 }, /1 failed · 2 skipped/, "failed"],
+		[{ passed: 0, failed: 0, pending: 1, skipped: 2 }, /1 running · 2 skipped/, "pending"],
+	] as const)
+		it(`tells skipped checks apart from those that passed (${mark})`, async () => {
+			await show({ now: { ...NOW, pull: PULL, onOrigin: "same", checks: counts } }, "pull");
+			await reads(`[data-worktrees-checks=${mark}]`, words);
+			if (counts.passed === 0) {
+				assert.equal(find("[data-worktrees-checks=passed]"), null);
+				assert.doesNotMatch(find("[data-worktrees-checks]")!.textContent!, /\d checks? passed/);
+			}
+		});
+
 	it("says so when the checks are not of the last commit here", async () => {
 		await show({ now: { ...NOW, commit: "f".repeat(40), pull: PULL, onOrigin: "behind", checks } }, "pull");
 		await reads("[data-worktrees-checks-other]", /is at 01234567, not at the last commit here/);
@@ -540,9 +577,7 @@ describe("the pull request's part", () => {
 		await waitFor(() => assert.equal(asked.filter((each) => each === "look").length, 2));
 		later.resolve(NOW);
 		await reads("[data-worktrees-pull-state=none]", /No pull request yet/);
-		await waitFor(() =>
-			assert.equal((find("[data-worktrees-review]") as HTMLButtonElement).getAttribute("aria-disabled"), null),
-		);
+		await waitFor(() => assert.equal(isOff("[data-worktrees-review]"), false));
 		await confirm("[data-worktrees-plan]");
 		await waitFor(() => assert.ok(asked.includes("open seal-1")));
 	});

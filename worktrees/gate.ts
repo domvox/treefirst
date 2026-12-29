@@ -9,10 +9,21 @@
 //   own `pwd` and stops, `write` and `edit` get the file's full path.
 // - Everything else is blocked: terminals, MCP servers, plugin switches, and any tool this file has not heard of.
 //
+// A reviewer's session is held first, and whatever the switch says (`reviewing`): it reads, hands its verdict in, and runs
+// `bash` in its checkout while git says that is still the very commit. Nothing else, subagents too.
+//
 // Whatever goes wrong here blocks (Durable blocks a call whose hook throws, too). It is no sandbox: a command that
 // passed may still name any path (`README.md`, "What this does not protect from").
 
-import { type Context, type JsonValue, type SessionId, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	awaitWithContext,
+	type Context,
+	type JsonValue,
+	type SessionId,
+	sleep,
+	until,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import {
 	type ConversationKey,
 	conversationId,
@@ -20,10 +31,23 @@ import {
 	type Location,
 } from "@earendil-works/pi-roam/v1/harness";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/server";
-import { type ConversationId, chord, type HookRegistration, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	CompactionTask,
+	type ConversationId,
+	chord,
+	GenerationTask,
+	type HookApi,
+	type HookRegistration,
+	hook,
+	ToolTask,
+} from "@earendil-works/pi-roam/v1/worker";
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { SessionWorktree, type Worktree } from "./contract.ts";
 import { below, joinPath, parentOf } from "./names.ts";
+import { quickLook } from "./review-checkout.ts";
+import { ASSIGNED } from "./review-task.ts";
+import { type Held, type ReviewGateAnswer, SessionReviews } from "./reviewer-contract.ts";
+import { isAssigned } from "./told.ts";
 import type { GateAnswer } from "./workers-contract.ts";
 import { standing } from "./worktree-git.ts";
 
@@ -40,8 +64,16 @@ export const FREE: ReadonlySet<string> = new Set([
 	"domko__worktrees__workers__message",
 	"domko__worktrees__workers__read",
 	"domko__worktrees__workers__list",
+	// Nor do these: the server has another session look at a commit, or takes what it says.
+	"domko__worktrees__reviews__ask",
+	"domko__worktrees__reviews__submit",
 	"pi__docs__tools__list",
 	"pi__docs__tools__read",
+	// A question to people of the session, its state, and taking it back: text in Pi. Not the rest of that namespace:
+	// `ask_elevation` asks for rights, `request` for a thing. `withdraw` closes one of those, too, if still open.
+	"pi__things__workspace__ask",
+	"pi__things__workspace__requests",
+	"pi__things__workspace__withdraw",
 	// A subagent's own calls are gated as the main agent's are.
 	"pi__subagents__tools__spawn",
 	"pi__subagents__tools__send",
@@ -64,17 +96,182 @@ export type Needed = (context: Context) => Promise<boolean | undefined>;
 /** What the gate reads: the session, its open harness and the switch. */
 export type Gated = {
 	readonly session: SessionId;
-	readonly harness: () => Pick<OpenHarness, "location" | "env"> | undefined;
+	readonly harness: () => Pick<OpenHarness, "location" | "env" | "durable"> | undefined;
 	readonly needed: Needed;
+	readonly reviewer: Reviewer;
+	/** What each conversation asked its model as, since this process began (`noting`). */
+	readonly asked: Asked;
+	/** Has the server write down why this reviewer's review is void; rejects when that is not known to be written. */
+	strayed(why: string, context: Context): Promise<unknown>;
 };
+/** Where a conversation stood as it asked, and which model it asked: every one there was. */
+export type Asked = Map<ConversationKey, { readonly places: Map<string, Location>; readonly models: Set<string> }>;
+
+/** A model as one text: the provider someone set up here, its model, and how hard it thinks. */
+const modelKey = (provider: string, model: string, thinking: string) => JSON.stringify([provider, model, thinking]);
+
+/** What the session's reviewer role is: `null`, it has none. `anew`: asked of the server now, whatever was known. */
+export type Reviewer = {
+	(context: Context, anew?: boolean): Promise<Held | null>;
+	/** What it was when it was last heard; `undefined`: never yet. */
+	known(): Held | null | undefined;
+};
+
+/** How long a call waits to hear whether its session is a reviewer (a cold server, a reload) before it is blocked. */
+const REVIEWER_MS = 15_000;
+
+/** What the server says now of session `session` as a reviewer. */
+export const askHeld =
+	(session: SessionId) =>
+	(context: Context): Promise<Held | null> =>
+		chord(async (ctx) => (await ctx.get(SessionReviews, { session })).held({}, ctx), context);
+
+/** Has the server write down why the review of session `session` is void (`Gated.strayed`). */
+export const tellStrayed =
+	(session: SessionId): Gated["strayed"] =>
+	(why, context) => {
+		const bound = withAbortSignal(AbortSignal.timeout(REVIEWER_MS), context);
+		const telling = chord(
+			async (ctx) => (await ctx.get(SessionReviews, { session })).strayed({ why: why.slice(0, 1000) }, ctx),
+			bound,
+		);
+		return awaitWithContext(telling, bound);
+	};
+
+/**
+ * Whether a session is a reviewer, asked with `ask`, `waitMs` at most: rejects when that isn't known by then, and asks anew
+ * the next time. That it is none is kept, so any other session waits for it once, and not at all where it was asked as the
+ * session opened (`worker.ts`): a reviewer is told nothing before the server had its gate ask anew (`reviewingNow`). That
+ * it is one is asked each time, as its review ends. The store keeps which sessions were ever made as reviewers, so one whose
+ * orchestrator was removed is one still, and over; should it be known no more, it is so here all the same.
+ */
+export function reviewerOf(ask: (context: Context) => Promise<Held | null>, waitMs = REVIEWER_MS): Reviewer {
+	let known: Held | null | undefined;
+	/** The question under way: whoever comes meanwhile waits for its answer, too. */
+	let asking: { readonly answer: Promise<Held | null>; readonly by: Context } | undefined;
+	const asked = async (context: Context): Promise<Held | null> => {
+		const bound = withAbortSignal(AbortSignal.timeout(waitMs), context);
+		// Bound here, too: whoever is asked may not heed it.
+		const held = await awaitWithContext(ask(bound), bound);
+		known = held ?? (known ? { ...known, over: true } : null);
+		return known;
+	};
+	const reviewer = async (context: Context, anew = false) => {
+		if (known === null && !anew) return null;
+		while (asking !== undefined && !anew) {
+			const under = asking;
+			try {
+				return await awaitWithContext(under.answer, context);
+			} catch (error) {
+				context.abortSignal?.throwIfAborted();
+				if (under.by.abortSignal?.aborted !== true) throw error;
+				// Who asked was stopped, which says nothing of the answer: the next one asks, for all who still wait.
+			}
+		}
+		const mine = { answer: asked(context), by: context };
+		asking = mine;
+		try {
+			return await mine.answer;
+		} finally {
+			if (asking === mine) asking = undefined;
+		}
+	};
+	return Object.assign(reviewer, { known: () => known });
+}
 
 /** A tool call's arguments as a hook sees them. */
 type Arguments = { readonly [name: string]: JsonValue };
+
+/** How long a step waits before it is tried anew to write down that its reviewer is another one. */
+const AGAIN_MS = 1_000;
+
+/**
+ * Looks at which model a conversation asks, and where it stands then: that is whose instruction files the model is sent. A
+ * reviewer that is not what its review says is written down as such with the review, for good, before the request goes on:
+ * one changed back later, or a process that knows nothing of it, changes nothing. While that can't be written, the
+ * request waits; a stop ends it. No other session waits for anything here.
+ */
+export function noting(gated: Gated): readonly HookRegistration[] {
+	const look = async (api: HookApi, context: Context): Promise<undefined> => {
+		const key = conversationKey(api.conversationId);
+		const at = await gated.harness()?.location(key, context);
+		const { model, thinkingLevel } = await api.agent(context);
+		const asks = model && modelKey(model.provider, model.modelId, thinkingLevel ?? "off");
+		if (!gated.asked.has(key)) gated.asked.set(key, { places: new Map(), models: new Set() });
+		const its = gated.asked.get(key)!;
+		if (at !== undefined) its.places.set(`${at.machine}\n${at.folder}`, at);
+		if (asks !== undefined) its.models.add(asks);
+		while (!(await isWritten(gated, api, at, asks, context))) await sleep(AGAIN_MS, context);
+		return undefined;
+	};
+	return [
+		hook(GenerationTask, { beforeRequest: (_request, api, context) => look(api, context) }),
+		// Its summary is what the model goes on from.
+		hook(CompactionTask, { beforeCompact: (_compaction, api, context) => look(api, context) }),
+	];
+}
+
+/** Whether a conversation that asks model `asks` at `at` is no reviewer, is as its review says, or is written down as not. */
+async function isWritten(
+	gated: Gated,
+	api: HookApi,
+	at: Location | undefined,
+	asks: string | undefined,
+	context: Context,
+): Promise<boolean> {
+	// Not heard yet: one that got no assignment goes on, and waits for no server.
+	if (gated.reviewer.known() === undefined && !(await looksAssigned(api, context))) return true;
+	let held: Held | null;
+	try {
+		held = await gated.reviewer(context);
+	} catch {
+		context.abortSignal?.throwIfAborted();
+		return false;
+	}
+	if (held === null || held.over) return true;
+	const why =
+		at !== undefined && !standsIn(held, at) ? elsewhere(held) : asks === modelOf(held) ? undefined : other(held);
+	if (why === undefined) return true;
+	try {
+		await gated.strayed(why, context);
+		return true;
+	} catch {
+		context.abortSignal?.throwIfAborted();
+		return false;
+	}
+}
+
+/** Whether a conversation's first entries have a reviewer's assignment, as far as that can be told without its review. */
+async function looksAssigned(api: HookApi, context: Context): Promise<boolean> {
+	const { items } = await api.entries({ order: "ascending" }, PAGE, undefined, context);
+	return items.some(({ model }) =>
+		model?.some((each) => each.role === "user" && JSON.stringify(each.content).includes(ASSIGNED)),
+	);
+}
+
+const standsIn = (held: Held, at: Location): boolean => at.machine === held.machine && at.folder === held.folder;
+const modelOf = ({ model }: Held): string | undefined =>
+	model === null ? undefined : modelKey(model.provider, model.model, model.thinking);
+const elsewhere = ({ folder }: Held): string => `it no longer stands in ${folder}, or stood elsewhere`;
+const other = ({ model }: Held): string =>
+	`another model than ${model?.model}, or the same of another provider, answers in it, or did`;
 
 /** The gate's hook (see the file's head). */
 export function gate(gated: Gated): HookRegistration {
 	return hook(ToolTask, {
 		beforeTool: async (call, api, context) => {
+			let held: Held | null;
+			try {
+				held = await gated.reviewer(context);
+			} catch {
+				context.abortSignal?.throwIfAborted();
+				return {
+					block:
+						"worktrees: nothing was run: whether this session is a reviewer, which only reads, can't be told now. " +
+						"Try it again in a moment.",
+				};
+			}
+			if (held !== null) return reviewing(gated, held, call.name, call.arguments as Arguments, api, context);
 			if (FREE.has(call.name)) return undefined;
 			const needed = await gated.needed(context);
 			if (needed === false) return undefined;
@@ -83,8 +280,8 @@ export function gate(gated: Gated): HookRegistration {
 				return blocked(`${call.name} can't be held to a worktree, so it is off where one is needed`);
 			const found = await verified(gated, api.conversationId, context);
 			if (typeof found === "string") return blocked(found);
-			const held = await pinned(call.name, call.arguments as Arguments, found, context);
-			return typeof held === "string" ? blocked(held) : { arguments: held };
+			const args = await pinned(call.name, call.arguments as Arguments, found, context);
+			return typeof args === "string" ? blocked(args) : { arguments: args };
 		},
 	});
 }
@@ -102,6 +299,124 @@ export async function heldNow(gated: Gated, key: ConversationKey, context: Conte
 		? { kind: "not", why: found.slice(0, 2000) }
 		: { kind: "held", worktree: found.own.worktree };
 }
+
+/** The tools of a reviewer that pass as they are: a script's own calls come to the gate each. */
+const REVIEWS: ReadonlySet<string> = new Set(["codemode", "domko__worktrees__reviews__submit"]);
+
+/** What the gate does with a call of a reviewer's session (see the file's head). */
+async function reviewing(
+	gated: Gated,
+	held: Held,
+	name: string,
+	args: Arguments,
+	{ conversationId: conversation }: { readonly conversationId: ConversationId },
+	context: Context,
+): Promise<{ readonly block: string } | { readonly arguments: Arguments } | undefined> {
+	const no = (why: string) => ({
+		block:
+			`worktrees: nothing was run. This session reviews one commit, and ${why}. Don't work around this: end with the ` +
+			"tool domko__worktrees__reviews__submit.",
+	});
+	if (REVIEWS.has(name)) return undefined;
+	if (name === "read") {
+		if (typeof args.path !== "string") return no("the call has no path");
+		// Over, it reads on wherever a person takes it.
+		const stray = held.over ? undefined : await astray(gated, held, conversation, context);
+		if (stray !== undefined) return no(stray);
+		return /^(~|\/|file:)/.test(args.path)
+			? undefined
+			: { arguments: { ...args, path: joinPath(held.path, args.path) } };
+	}
+	if (name !== "bash") return no(`${name} is off in it: it reads, runs commands in its checkout, and submits`);
+	if (typeof args.command !== "string") return no("the call has no command");
+	const why = await loose(gated, held, conversation, context);
+	return why === undefined ? { arguments: { ...args, command: within(args.command, held.path) } } : no(why);
+}
+
+/** Why `conversation` of reviewer `held` is not held to its checkout now; `undefined`: it is, and that is the commit. */
+async function loose(
+	gated: Gated,
+	held: Held,
+	conversation: ConversationId,
+	context: Context,
+): Promise<string | undefined> {
+	if (held.over) return "its review is over";
+	const stray = await astray(gated, held, conversation, context);
+	if (stray !== undefined) return stray;
+	const { harness } = gated;
+	const open = harness();
+	const at = await open?.location(conversationKey(conversation), context);
+	const env = at && (await open?.env(at, context));
+	if (env === undefined) return "its machine can't be used now";
+	try {
+		const look = await quickLook(env, held, context);
+		if (look.kind === "intact") return undefined;
+		return look.kind === "changed"
+			? `its checkout is not the commit any more: ${look.detail}. That can't be put right`
+			: `its checkout can't be read now: ${look.detail}`;
+	} catch {
+		context.abortSignal?.throwIfAborted();
+		return "its checkout can't be read now";
+	}
+}
+
+/** How many entries of a conversation are read at once. */
+const PAGE = 200;
+
+/**
+ * How `conversation` of reviewer `held` is not what its review says: it stands elsewhere, or did as its model was asked, or
+ * another model answered in it. `undefined`: it is, or its machine can't say now.
+ */
+async function astray(
+	{ harness, asked }: Gated,
+	held: Held,
+	conversation: ConversationId,
+	context: Context,
+): Promise<string | undefined> {
+	const open = harness();
+	const key = conversationKey(conversation);
+	const now = await open?.location(key, context);
+	if (open === undefined || now === undefined) return undefined;
+	const its = asked.get(key);
+	for (const at of [now, ...(its?.places.values() ?? [])]) if (!standsIn(held, at)) return elsewhere(held);
+	const own = modelOf(held);
+	for (const each of its?.models ?? []) if (each !== own) return other(held);
+	const said = await open.durable.conversation(conversation, context);
+	const next = await said?.agent(context);
+	if (
+		next?.model !== undefined &&
+		modelKey(next.model.provider, next.model.modelId, next.thinkingLevel ?? "off") !== own
+	)
+		return other(held);
+	// Each request was looked at before it went (`noting`); this is what the answers say of it.
+	type Cursor = Parameters<NonNullable<typeof said>["entries"]>[2];
+	for (let cursor: Cursor, more = said !== undefined; more; more = cursor !== undefined) {
+		const page = await said!.entries({}, PAGE, cursor, context);
+		const messages = page.items.flatMap((entry) => entry.model ?? []);
+		if (messages.some((each) => each.role === "assistant" && each.model !== held.model?.model)) return other(held);
+		cursor = page.next;
+	}
+	return undefined;
+}
+
+/** What a reviewer's gate says of its main conversation `key` now, by the checks a command of its goes through. */
+export async function reviewingNow(gated: Gated, key: ConversationKey, context: Context): Promise<ReviewGateAnswer> {
+	const held = await gated.reviewer(context, true);
+	if (held === null) return { kind: "not", why: "it is no reviewer" };
+	const stray = held.over ? undefined : await astray(gated, held, conversationId(key), context);
+	if (stray !== undefined) return { kind: "changed", why: stray.slice(0, 2000) };
+	const why = await loose(gated, held, conversationId(key), context);
+	const { review, model, folder, path } = held;
+	const said = await gated.harness()?.durable.conversation(conversationId(key), context);
+	const assigned = said !== undefined && (await isAssigned(said, path, context));
+	return why === undefined && model !== null
+		? { kind: "held", review, model, folder, assigned }
+		: { kind: "not", why: (why ?? "its run is gone").slice(0, 2000) };
+}
+
+/** `command` in checkout `path`, wherever its shell starts; then as in a worker's (`guarded`). */
+const within = (command: string, path: string): string =>
+	`cd ${quoted(path)} || { echo "worktrees: nothing was run: the checkout is gone" >&2; exit 97; }\n${guarded(command, path, path)}`;
 
 /** A block, in words the agent passes on: nothing ran. */
 function blocked(why: string): { readonly block: string } {

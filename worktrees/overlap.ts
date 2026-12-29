@@ -56,12 +56,23 @@ async function pathsApart(
 	return succeeded(asked) ? new Set(asked.stdout.split("\0").filter((each) => each !== "")) : undefined;
 }
 
-/** The commit origin's default branch is at, as the repository at `cwd` remembers both; `undefined`: it doesn't. */
-export async function originDefault(env: ExecutionEnv, cwd: string, context: Context): Promise<string | undefined> {
-	const asked = await reading(env, cwd, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], context);
+/** Origin's default branch and the commit it is at, as the repository at `cwd` remembers both; `undefined`: it doesn't. */
+export async function originBranch(
+	env: ExecutionEnv,
+	cwd: string,
+	context: Context,
+): Promise<{ readonly name: string; readonly commit: string } | undefined> {
+	const asked = await reading(env, cwd, ["symbolic-ref", "--quiet", ORIGIN_HEAD], context);
 	const ref = succeeded(asked) ? asked.stdout.trim() : "";
-	return ref.startsWith("refs/remotes/origin/") ? commitAt(env, cwd, ref, context) : undefined;
+	if (!ref.startsWith("refs/remotes/origin/")) return undefined;
+	const commit = await commitAt(env, cwd, ref, context);
+	return commit === undefined ? undefined : { name: ref.slice("refs/remotes/origin/".length), commit };
 }
+const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+
+/** The commit that branch is at. */
+export const originDefault = async (env: ExecutionEnv, cwd: string, context: Context): Promise<string | undefined> =>
+	(await originBranch(env, cwd, context))?.commit;
 
 /** What the commits of worktree `own` change against commit `base`; `undefined` when that can't be told. */
 export async function changesOf(

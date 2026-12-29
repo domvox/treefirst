@@ -1,0 +1,677 @@
+/* The reviewer's part of the Worktree pane, of one family with Metro: its signs (`metro-line.tsx`) and its yellow of what
+ * waits and red of what is to be fixed, at the same values (`test/reviewer-page.test.tsx` holds them against Metro's). Its
+ * ground, text and rules are Pi's own tokens, so a person's theme holds. It follows its own width. Nothing here moves but
+ * a chevron that turns. */
+
+.reviewer {
+	--sun: oklch(0.872 0.176 91);
+	--night: oklch(0.195 0.012 260);
+	--ticket: light-dark(oklch(0.968 0.059 94), oklch(0.279 0.038 89));
+	--error: light-dark(oklch(0.551 0.206 25), oklch(0.739 0.161 25));
+	--failing: var(--error);
+	--good: light-dark(oklch(0.533 0.135 157), oklch(0.744 0.155 159));
+	--under-way: light-dark(oklch(0.556 0.212 257), oklch(0.719 0.155 254));
+
+	--paper: var(--semantic-color-background-canvas);
+	--inset: var(--semantic-color-background-surface);
+	--ink: var(--semantic-color-text-primary);
+	--muted: var(--semantic-color-text-secondary);
+	--line: var(--semantic-color-border-secondary);
+	--hollow: var(--semantic-color-border-primary);
+	--focus: var(--semantic-color-focus-ring);
+	--track: color-mix(in oklch, var(--ink) 22%, var(--paper));
+	--seam: color-mix(in oklch, var(--ink) 15%, var(--ticket));
+	--words: color-mix(in oklch, var(--ink) 78%, var(--paper));
+	--surface: var(--paper);
+	--side: clamp(0.875rem, 2.4cqi, 1.5rem);
+
+	container: reviewer / inline-size;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.875rem;
+	min-inline-size: 0;
+	color: var(--ink);
+	font-family: var(--semantic-font-family-ui);
+	font-size: 0.90625rem;
+	line-height: 1.45;
+	text-wrap: pretty;
+	overflow-wrap: anywhere;
+}
+
+:where(.reviewer) :where(h3, h4, h5, h6, p, ul, ol, dl, dd) {
+	margin: 0;
+	padding: 0;
+}
+
+:where(.reviewer) :where(ul, ol) {
+	list-style: none;
+}
+
+:where(.reviewer) :where(h3, h4, h5, h6, b, strong) {
+	font-size: inherit;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.reviewer h3 {
+	font-size: 1.125rem;
+	font-weight: 690;
+	line-height: 1.3;
+	letter-spacing: -0.015em;
+}
+
+/* Metro's drawings and signs, as they are there. */
+:where(.reviewer) :where(.sign, .pill, .wait, summary) svg {
+	display: block;
+	flex: none;
+	inline-size: 1.05em;
+	block-size: 1.05em;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.sign {
+	--plate: 1.375rem;
+	--sign: 1.5rem;
+	--route: var(--muted);
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: 1.75rem;
+	block-size: 1.75rem;
+}
+
+.sign:is([data-worktrees-review-sign="approved"], [data-worktrees-review-sign="caveat"]) {
+	--route: var(--good);
+}
+
+.sign[data-worktrees-review-sign="reviewing"] {
+	--route: var(--under-way);
+}
+
+.sign[data-past] {
+	--error: var(--muted);
+	--plate: 1rem;
+	--sign: 1.125rem;
+	--route: color-mix(in oklch, var(--muted) 82%, var(--paper));
+	block-size: 1.375rem;
+}
+
+/* The same shape as an approval's but for its tick would be too near to it: no verdict is a ring with nothing decided. */
+.blank {
+	display: grid;
+	place-items: center;
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border: 0.1875rem solid var(--route);
+	border-radius: 50%;
+	background: var(--surface);
+}
+
+.blank::after {
+	inline-size: 42%;
+	block-size: 0.1875rem;
+	border-radius: 1px;
+	background: var(--route);
+	content: "";
+}
+
+/* An approval with a command that failed: not the calm of a full tick, and told from it without its colour. */
+.caveat {
+	position: relative;
+	display: grid;
+	place-items: center;
+	inline-size: var(--sign);
+	block-size: var(--sign);
+	border: 0.125rem solid var(--route);
+	border-radius: 50%;
+	background: var(--surface);
+	color: var(--route);
+}
+
+.caveat > svg {
+	inline-size: 62%;
+	block-size: 62%;
+	stroke-width: 3;
+}
+
+.caveat::after {
+	position: absolute;
+	inset-block-start: -0.25rem;
+	inset-inline-end: -0.25rem;
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	border: 0.125rem solid var(--surface);
+	border-radius: 50%;
+	background: var(--failing);
+	content: "";
+}
+
+/* What it is, and whether it is on */
+
+.head {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.625rem;
+}
+
+.title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0 1rem;
+}
+
+.title p,
+.note {
+	color: var(--muted);
+	font-size: 0.84375rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.setting {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.75rem;
+	max-inline-size: 46rem;
+}
+
+.costs {
+	display: grid;
+	gap: 0.375rem;
+}
+
+.costs > li {
+	position: relative;
+	padding-inline-start: 1.125rem;
+}
+
+.costs > li::before {
+	position: absolute;
+	inset-block-start: 0.5em;
+	inset-inline-start: 0.125rem;
+	inline-size: 0.4375rem;
+	block-size: 0.4375rem;
+	border: 2px solid var(--hollow);
+	border-radius: 50%;
+	content: "";
+}
+
+.reviewer summary {
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+	inline-size: fit-content;
+	min-block-size: 1.75rem;
+	border-radius: 0.375rem;
+	color: var(--muted);
+	font-weight: 560;
+	list-style: none;
+	cursor: pointer;
+}
+
+.reviewer summary::-webkit-details-marker {
+	display: none;
+}
+
+.reviewer details[open] > summary > svg,
+.pill[aria-expanded="true"] > svg {
+	rotate: 90deg;
+}
+
+.head details[open] > .setting {
+	padding-block-start: 0.5rem;
+}
+
+.warn {
+	border-inline-start: 0.1875rem solid var(--sun);
+	padding-inline-start: 0.625rem;
+}
+
+.fact {
+	color: var(--ink);
+}
+
+/* What waits for a person: the yellow of Metro, and nowhere else here. */
+
+.owner {
+	overflow: clip;
+	border-radius: 0.875rem;
+	background: var(--ticket);
+}
+
+.wait {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	inline-size: 100%;
+	min-block-size: 3rem;
+	border: 0;
+	padding: 0.625rem var(--side);
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.wait > span {
+	display: grid;
+	min-inline-size: 0;
+}
+
+.owner h4 {
+	display: flex;
+	align-items: center;
+	gap: 0.625rem;
+	padding: 0.5rem var(--side);
+	background: var(--sun);
+	color: var(--night);
+	font-weight: 700;
+}
+
+.owner h4 > span {
+	inline-size: 1.375rem;
+	block-size: 1.375rem;
+	background: var(--night);
+	color: var(--sun);
+	font-size: 0.875rem;
+}
+
+.owner li + li {
+	border-block-start: 1px solid var(--seam);
+}
+
+/* The workers, one under the other */
+
+.board {
+	border: 1px solid var(--line);
+	border-radius: 0.875rem;
+}
+
+.group {
+	padding-block-end: 0.5rem;
+}
+
+.worker {
+	display: grid;
+	grid-template-columns: 1.75rem minmax(0, 1fr);
+	gap: 0.75rem;
+	border-radius: inherit;
+	padding: 0.875rem var(--side);
+	scroll-margin-block: 1rem;
+}
+
+.worker + .worker {
+	border-block-start: 1px solid var(--line);
+	border-start-start-radius: 0;
+	border-start-end-radius: 0;
+}
+
+.stands {
+	min-inline-size: 0;
+	color: var(--muted);
+}
+
+.stands h4 {
+	color: var(--ink);
+	font-size: 1rem;
+	line-height: 1.75rem;
+}
+
+.word {
+	color: var(--ink);
+	font-weight: 560;
+}
+
+.worker[data-worktrees-mark="changes"] .word {
+	color: var(--error);
+}
+
+.missed {
+	color: var(--ink);
+}
+
+/* A worker's rounds, along a thin rail */
+
+.rounds {
+	grid-column: 1 / -1;
+	min-inline-size: 0;
+}
+
+.board > .rounds {
+	padding: 0.75rem var(--side);
+}
+
+.rounds summary {
+	padding-inline-start: 0.375rem;
+}
+
+.rounds summary > svg {
+	margin-inline-end: 0.75rem;
+}
+
+.round {
+	position: relative;
+	display: grid;
+	grid-template-columns: 1.75rem minmax(0, 1fr);
+	gap: 0.75rem;
+	padding-block: 0.375rem;
+}
+
+.round:not(:last-child)::before {
+	position: absolute;
+	inset-block: 1.875rem -0.125rem;
+	inset-inline-start: 0.8125rem;
+	inline-size: 0.125rem;
+	background: var(--track);
+	content: "";
+}
+
+.roundBody {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.25rem;
+	min-inline-size: 0;
+}
+
+.roundHead {
+	display: flex;
+	align-items: start;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.round h5 {
+	min-inline-size: 0;
+	font-weight: 560;
+}
+
+.round:is([data-counts="old"], [data-counts="unsure"]) h5 {
+	color: var(--muted);
+	font-weight: 500;
+}
+
+.failing {
+	color: var(--error);
+	font-weight: 560;
+}
+
+.pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.375rem;
+	min-block-size: 1.875rem;
+	border: 1px solid var(--track);
+	border-radius: 0.5625rem;
+	padding-inline: 0.6875rem 0.5625rem;
+	background: var(--paper);
+	color: var(--ink);
+	font: inherit;
+	font-size: 0.84375rem;
+	font-weight: 560;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.pill[aria-busy="true"] {
+	color: var(--muted);
+}
+
+.acts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.reviewer :is(.pill, .wait, .worker, summary):focus-visible {
+	outline: 3px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.reviewer :is(.wait, .worker):focus-visible {
+	outline-offset: -4px;
+}
+
+.reviewer :is(.pill, .wait):active {
+	opacity: 0.68;
+}
+
+.roundHead > .pill {
+	margin-block: -0.1875rem;
+}
+
+/* The report */
+
+.panel {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.875rem;
+	max-inline-size: 46rem;
+	padding-block: 0.5rem 0.375rem;
+}
+
+.report {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.625rem;
+}
+
+.whose {
+	color: var(--muted);
+}
+
+/* All that the reviewer wrote stands along this rail, to its last word. */
+.speech {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.125rem;
+	border-inline-start: 0.1875rem solid var(--track);
+	padding-inline-start: 0.875rem;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.reportPart {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.375rem;
+}
+
+/* What the reviewer wrote, letter for letter: its ground holds each text, whatever it says, and not a mark of the page's. */
+.quote,
+.verbatim {
+	quotes: none;
+	border: 1px solid transparent;
+	border-radius: 0.5rem;
+	padding: 0.375rem 0.625rem;
+	background: color-mix(in oklch, var(--ink) 6%, var(--paper));
+	color: color-mix(in oklch, var(--ink) 88%, var(--paper));
+	/* Two quotation marks of a command stay two, and two hyphens. */
+	font-kerning: none;
+	font-variant-ligatures: none;
+	white-space: pre-wrap;
+	tab-size: 2;
+}
+
+.quote,
+dd > .verbatim {
+	display: block;
+}
+
+.verbatim {
+	font-family: var(--semantic-font-family-code);
+	font-size: 0.8125rem;
+}
+
+/* Beside a word of the page's, on every line it takes. */
+.verbatim:not(dd > *) {
+	border-radius: 0.3125rem;
+	padding: 0.0625rem 0.3125rem;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* An option's hyphens stay together, and with its name. */
+.option {
+	white-space: nowrap;
+}
+
+/* For who hears the page: where what someone else wrote ends. */
+.heard {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: clip;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.reportPart > :is(ol, ul) {
+	display: grid;
+	gap: 0.75rem;
+}
+
+.problem {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.375rem;
+	border: 1px solid var(--line);
+	border-radius: 0.75rem;
+	padding: 0.75rem 0.875rem;
+}
+
+.problemHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.125rem 0.625rem;
+}
+
+.problemHead > code {
+	min-inline-size: 0;
+	font-family: var(--semantic-font-family-code);
+	font-size: 0.8125rem;
+}
+
+.problem[data-blocking] .kind {
+	color: var(--error);
+}
+
+.id {
+	margin-inline-start: auto;
+	color: var(--muted);
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.problem dl {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0 0.75rem;
+}
+
+.problem dt {
+	color: var(--muted);
+	font-size: 0.8125rem;
+	line-height: 1.6;
+}
+
+/* Sign by sign, so without quotation marks: a ground of its own says where it begins and ends. */
+.problem dd + dt {
+	margin-block-start: 0.375rem;
+}
+
+.what .quote {
+	color: var(--ink);
+	font-weight: 560;
+}
+
+/* Whatever the verdict: a person weighs it before the rest. */
+.failed {
+	border: 1px solid color-mix(in oklch, var(--error) 55%, var(--paper));
+	border-inline-start: 0.25rem solid var(--error);
+	border-radius: 0.75rem;
+	padding: 0.75rem 0.875rem;
+}
+
+.failed :is(h6, .kind) {
+	color: var(--error);
+}
+
+.check {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.125rem 0.75rem;
+}
+
+@container reviewer (inline-size >= 34rem) {
+	.check {
+		grid-template-columns: 7rem minmax(0, 1fr);
+		align-items: baseline;
+	}
+
+	.check > p {
+		grid-column: 2;
+	}
+}
+
+@container reviewer (inline-size >= 44rem) {
+	.worker {
+		grid-template-columns: 1.75rem minmax(8.5rem, 11rem) minmax(0, 1fr);
+	}
+
+	.rounds {
+		grid-column: 3;
+	}
+
+	.problem dl {
+		grid-template-columns: 6.5rem minmax(0, 1fr);
+		align-items: baseline;
+	}
+
+	.problem dd + dt,
+	.problem dd + dt + dd {
+		margin-block-start: 0.375rem;
+	}
+}
+
+@container reviewer (inline-size >= 64rem) {
+	.worker {
+		grid-template-columns: 1.75rem minmax(12rem, 17rem) minmax(0, 1fr);
+	}
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.pill:hover {
+		border-color: var(--hollow);
+	}
+
+	.wait:hover {
+		background: color-mix(in oklch, var(--sun) 19%, var(--ticket));
+	}
+
+	.reviewer summary:hover {
+		color: var(--ink);
+	}
+}
+
+@media (pointer: coarse) {
+	.pill,
+	.reviewer summary {
+		min-block-size: 2.75rem;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.reviewer summary > svg,
+	.pill > svg {
+		transition: rotate 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+	}
+}

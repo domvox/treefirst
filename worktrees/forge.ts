@@ -85,9 +85,11 @@ const known = <T>(value: T): Asked<T> => ({ kind: "known", value });
 /** What a person wrote of a pull request. */
 export type Words = { readonly title: string; readonly body: string };
 
-/** The commit a pull request is at, and its reviews. */
-export type Reviewed = { readonly commit: string; readonly reviews: Review[] };
+/** A pull request as it is when its reviews are asked for, its commit, and its reviews. */
+export type Reviewed = { readonly pull: PullRequest; readonly commit: string; readonly reviews: Review[] };
 
+/** Checks as a forge has them: `skipped` ones did not run, or ended without a verdict (neutral), and are none of `passed`. */
+export type Checked = Checks & { readonly skipped: number };
 /** A forge that can be asked for one repository. */
 export type Reached = {
 	readonly forge: Forge;
@@ -95,12 +97,16 @@ export type Reached = {
 	repository(ctx: Context): Promise<Asked<{ readonly isPrivate: boolean }>>;
 	/**
 	 * The pull requests from branch `branch` of the repository into itself, the open one first, then the newest; with
-	 * `words` only those with exactly that title and description.
+	 * `words` only those with exactly that title and description. One on the list that can't be read makes it not known:
+	 * unless another one is open, or, with `every`, always.
 	 */
-	pulls(branch: string, ctx: Context, words?: Words): Promise<Asked<readonly PullRequest[]>>;
-	/** Pull request `number`, asked for by itself; `null`: the forge has none of that number from branch `branch`. */
-	pull(number: number, branch: string, ctx: Context): Promise<Asked<PullRequest | null>>;
-	checks(commit: string, ctx: Context): Promise<Asked<Checks>>;
+	pulls(branch: string, ctx: Context, words?: Words, every?: boolean): Promise<Asked<readonly PullRequest[]>>;
+	/**
+	 * Pull request `number`, asked for by itself; `null`: the forge has none of that number from branch `branch`. With
+	 * `every`, one from a branch of that name whose repository the forge leaves out is not known, here and on a list.
+	 */
+	pull(number: number, branch: string, ctx: Context, every?: boolean): Promise<Asked<PullRequest | null>>;
+	checks(commit: string, ctx: Context): Promise<Asked<Checked>>;
 	/** What each account last said of pull request `number`, which has to be one from branch `branch`, and its commit now. */
 	reviews(number: number, branch: string, ctx: Context): Promise<Asked<Reviewed>>;
 	/**
@@ -163,13 +169,14 @@ function github(env: ExecutionEnv, cwd: string, repository: string): Reached {
 	return {
 		forge,
 		repository: async (ctx) => repositoryOf(await ask("", ["--jq", "{full_name,private}"], ctx), forge),
-		pulls: async (branch, ctx, words) => {
+		pulls: async (branch, ctx, words, every) => {
 			const head = `${repository.split("/")[0]}:${branch}`;
 			const query = ["--method", "GET", "-f", `head=${head}`, "-f", "state=all", "-f", `per_page=${PAGE}`];
 			const read = words === undefined ? PULL : `${PULL}+{body}`;
-			return pullsOf(await ask("/pulls", [...query, "--jq", `map(${read})`], ctx), forge, branch, words);
+			return pullsOf(await ask("/pulls", [...query, "--jq", `map(${read})`], ctx), forge, branch, words, every);
 		},
-		pull: async (number, branch, ctx) => singleOf(await ask(`/pulls/${number}`, ["--jq", PULL], ctx), forge, branch),
+		pull: async (number, branch, ctx, every) =>
+			singleOf(await ask(`/pulls/${number}`, ["--jq", PULL], ctx), forge, branch, every),
 		checks: async (commit, ctx) => {
 			const [runs, statuses] = await Promise.all([
 				ask(
@@ -218,12 +225,13 @@ function forgejo(
 	return {
 		forge,
 		repository: async (ctx) => repositoryOf(await ask("", [], ctx), forge),
-		pulls: async (branch, ctx, words) => {
+		pulls: async (branch, ctx, words, every) => {
 			// A server that does not know `head` answers with all of them: `pullsOf` picks, and knows a cut list.
 			const query = new URLSearchParams({ state: "all", sort: "recentupdate", limit: `${PAGE}`, head: branch });
-			return pullsOf(await ask(`/pulls?${query}`, [], ctx), forge, branch, words);
+			return pullsOf(await ask(`/pulls?${query}`, [], ctx), forge, branch, words, every);
 		},
-		pull: async (number, branch, ctx) => singleOf(await ask(`/pulls/${number}`, [], ctx), forge, branch),
+		pull: async (number, branch, ctx, every) =>
+			singleOf(await ask(`/pulls/${number}`, [], ctx), forge, branch, every),
 		checks: async (commit, ctx) => checksOf([await ask(`/commits/${commit}/status?limit=100`, [], ctx), "statuses"]),
 		reviews: async (number, branch, ctx) => {
 			const [pull, ran] = await Promise.all([
@@ -315,9 +323,10 @@ function repositoryOf(asked: Asked<unknown>, forge: Forge): Asked<{ isPrivate: b
 
 /**
  * One pull request into `forge`'s repository, whether it comes from branch `branch` there, and its words; `undefined`
- * when it can't be read, or that can't be told.
+ * when it can't be read, or that can't be told. Without its repository's name it comes from another one, as one whose fork
+ * is gone; with `every` that can't be told.
  */
-function readPull(value: unknown, forge: Forge, branch: string) {
+function readPull(value: unknown, forge: Forge, branch: string, every = false) {
 	const { number, title, body, state, draft, html_url: link, merged, merged_at: mergedAt, head, base } = fields(value);
 	const { sha: commit, ref, label, repo } = fields(head);
 	if (!Number.isSafeInteger(number) || (number as number) < 1) return undefined;
@@ -338,6 +347,10 @@ function readPull(value: unknown, forge: Forge, branch: string) {
 	const words = { title, body: body === null ? "" : body };
 	// Checks are asked of its commit, and held against the one here: with none that is one, it is not known.
 	const told = (its: boolean) => (its && !COMMIT.test(commit) ? undefined : { pull, words, its });
+	// Left empty is left out.
+	const { full_name: name } = fields(repo);
+	const isNamed = typeof name === "string" && name !== "";
+	if (every && (ref === "" || commit === "" || (!isNamed && (ref === branch || label === branch)))) return undefined;
 	if (!isIts(repo, forge)) return told(false);
 	if (forge.kind === "github") return told(ref === branch);
 	// Forgejo names the branch in `label`, and in `ref` as well while it is there. Once it is gone `ref` is the pull
@@ -349,15 +362,22 @@ function readPull(value: unknown, forge: Forge, branch: string) {
 
 export const isOpen = ({ state }: PullRequest) => state === "open" || state === "draft";
 
-function pullsOf(asked: Asked<unknown>, forge: Forge, branch: string, words?: Words): Asked<readonly PullRequest[]> {
+function pullsOf(
+	asked: Asked<unknown>,
+	forge: Forge,
+	branch: string,
+	words?: Words,
+	every = false,
+): Asked<readonly PullRequest[]> {
 	if (asked.kind === "unknown") return asked;
 	if (!Array.isArray(asked.value)) return unknown("unclear", "the pull requests");
-	const read = asked.value.map((each) => readPull(each, forge, branch));
+	const read = asked.value.map((each) => readPull(each, forge, branch, every));
 	const said = (theirs: { title: unknown; body: unknown }) =>
 		words === undefined || (theirs.title === words.title && theirs.body === words.body);
 	const found = read.flatMap((each) => (each?.its && said(each.words) ? [each.pull] : []));
 	// One it can't read, or more than it looked through, may be the one asked for.
-	if (!found.some(isOpen) && (read.includes(undefined) || read.length >= PAGE))
+	const isCut = read.includes(undefined);
+	if ((every && isCut) || (!found.some(isOpen) && (isCut || read.length >= PAGE)))
 		return unknown("unclear", "not every pull request could be read");
 	return known(openFirst(found));
 }
@@ -366,10 +386,10 @@ function pullsOf(asked: Asked<unknown>, forge: Forge, branch: string, words?: Wo
 export const openFirst = (pulls: readonly PullRequest[]): readonly PullRequest[] =>
 	[...pulls].sort((one, two) => Number(isOpen(two)) - Number(isOpen(one)) || two.number - one.number);
 
-function singleOf(asked: Asked<unknown>, forge: Forge, branch: string): Asked<PullRequest | null> {
+function singleOf(asked: Asked<unknown>, forge: Forge, branch: string, every = false): Asked<PullRequest | null> {
 	if (asked.kind === "unknown")
 		return asked.reason === "forgeRefused" && asked.detail.startsWith("HTTP 404") ? known(null) : asked;
-	const read = readPull(asked.value, forge, branch);
+	const read = readPull(asked.value, forge, branch, every);
 	return read === undefined ? unknown("unclear", "the pull request") : known(read.its ? read.pull : null);
 }
 
@@ -380,8 +400,8 @@ function pullOf(asked: Asked<unknown>, forge: Forge, branch: string): Asked<Pull
 }
 
 /** The checks in `lists`, each an answer and the name of its list; not known unless every one is, whole. */
-function checksOf(...lists: readonly (readonly [Asked<unknown>, string])[]): Asked<Checks> {
-	const checks = { passed: 0, failed: 0, pending: 0 };
+function checksOf(...lists: readonly (readonly [Asked<unknown>, string])[]): Asked<Checked> {
+	const checks = { passed: 0, skipped: 0, failed: 0, pending: 0 };
 	for (const [asked, name] of lists) {
 		if (asked.kind === "unknown") return asked;
 		const { total_count: total, [name]: rows } = fields(asked.value);
@@ -392,7 +412,8 @@ function checksOf(...lists: readonly (readonly [Asked<unknown>, string])[]): Ask
 		for (const row of read) {
 			const { status, conclusion } = fields(row);
 			const said = status === "completed" ? conclusion : status;
-			if (["success", "neutral", "skipped"].includes(String(said))) checks.passed += 1;
+			if (said === "success") checks.passed += 1;
+			else if (said === "neutral" || said === "skipped") checks.skipped += 1;
 			else if (["pending", "queued", "in_progress", "waiting", "requested"].includes(String(said)))
 				checks.pending += 1;
 			else checks.failed += 1;
@@ -453,5 +474,5 @@ function reviewsOf(
 		const stale = forge.kind === "forgejo" ? old !== false : old === true;
 		last.set(key, { by, said, commit: given, whose: whoseOf(by), stale });
 	}
-	return known({ commit: about.value.commit, reviews: [...last.values()] });
+	return known({ pull: about.value, commit: about.value.commit, reviews: [...last.values()] });
 }
