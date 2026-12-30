@@ -48,6 +48,8 @@ Cart and Discount both changed `lib/prices.mjs`. **Same files** compares [commit
   <img width="365" src="images/same-files.png" alt="Cart’s pane flags the file lib/prices.mjs on Discount’s branch.">
 </p>
 
+To check a declared dependency across branches, the orchestrator can use `read({ key: "page", needs: ["api"] })`. It reports exact commit ancestry without requiring workers to touch the same file. The result is advisory: run integration tests on the combined candidate and check the pull request before merging. [See how it works](worktrees/README.md#orchestrator).
+
 Workers can [ask you a question](worktrees/README.md#what-the-gate-does). It waits in Pi’s Inbox, and your answer goes back to the worker.
 
 ## Let another model review
@@ -82,6 +84,8 @@ In the pane, choose **Prepare pull request…** and fill in the draft. **Review 
 The pane flags a shared file and asks before opening a pull request. The same request stays open after a restart. The 0.4.0 film and images use a sample shop with a scripted model and forge.
 
 ## What was tested
+
+Version 0.6.0 adds optional dependency ancestry checks. On macOS with Pi Roam 1.12.0, 694 server tests and 253 Chromium page tests passed, with no skips. [Test details and limits](TESTED.md#version-060-declared-worker-dependencies).
 
 Version 0.5.1 fixes the location indicator for sessions with and without a worktree. It passed 674 server tests and 253 Chromium page tests on macOS, with a native Pi Roam 1.12.0 location-indicator check. [Patch test details](TESTED.md#version-051-location-indicator).
 

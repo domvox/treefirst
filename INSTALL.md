@@ -19,10 +19,10 @@ git clone https://github.com/domvox/treefirst
 cd treefirst
 ```
 
-Alternatively, download the source archive for **v0.5.1** from **Releases** and unpack it. Put the folder on the machine running Pi Roam. For either method, use the root folder containing both `package.json` and `worktrees/`.
+Alternatively, download the source archive for **v0.6.0** from **Releases** and unpack it. Put the folder on the machine running Pi Roam. For either method, use the root folder containing both `package.json` and `worktrees/`.
 
 1. Start Pi Roam. As the Pi owner, open **Plugins → Add plugin**.
-2. Enter the full path of the root folder. Choose **Look up** and look for **Worktrees** version **0.5.1**.
+2. Enter the full path of the root folder. Choose **Look up** and look for **Worktrees** version **0.6.0**.
 3. Choose **Install**. Keep the folder in place and use a separate clone for development. Pi runs the plugin from this folder.
 
 Pi Roam 1.12.0 also accepts a Git repository’s HTTPS address directly in **Add plugin**. Without a tag or commit, Pi follows the default branch. Use the release archive for a fixed version.

@@ -1,6 +1,6 @@
 {
 	"name": "treefirst",
-	"version": "0.5.1",
+	"version": "0.6.0",
 	"private": true,
 	"description": "Treefirst gives each worker its own Git worktree in Pi Roam and asks before it pushes.",
 	"license": "MIT",

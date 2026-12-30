@@ -2,6 +2,14 @@
 
 The [complete changelog](worktrees/CHANGELOG.md) is the canonical history, including earlier releases and changes before the fork.
 
+## 0.6.0
+
+- **Worker dependencies.** An orchestrator can opt in to an exact-commit ancestry check with `read({ key: "page", needs: ["api"] })`, including when the workers change different files.
+- The answer distinguishes included, missing, uncommitted, empty and unknown. It checks the current grant and worktree identities and does not treat replacement commits or grafts as ancestry. An unsent dependency remains unknown.
+- If Git shows the target worktree has strayed, the read withholds its answer and commit summary.
+
+This is an advisory snapshot, not an integration test or merge approval. Existing reads without `needs` need no changes. Requires Pi Roam 1.12.0.
+
 ## 0.5.1
 
 - Every session shows its chosen folder, including sessions without a worktree. Assigned sessions also show the recorded branch. The indicator follows changes to the chosen folder and distinguishes an empty location, a moved session and an unknown assignment.

@@ -6,6 +6,22 @@ Treefirst 0.5.0 on Pi Roam 1.12.0. The scripted suites ran on one Mac (macOS 27.
 
 The results apply to the code candidate `fba6b1efc8b7188f12f77325bd58d9f10ec07e64`, with Git tree `c92d9bd4bc58eb163593ab60ba22eae81b449c03` for `worktrees/`. This is a later documentation-only revision. The tested plugin tree is unchanged.
 
+## Version 0.6.0: declared worker dependencies
+
+Tested the code at `1138f774012ada62b01b1402c798cbfc1e1b9475` with the 0.6.0 version metadata on macOS 27.3.1 (Apple silicon), Pi Roam 1.12.0, Node.js 26.15.1 and Git 2.54.0.
+
+| Check | Result |
+| --- | --- |
+| TypeScript, Biome and Pi Roam plugin check | Passed |
+| Full server suite (real Pi Roam test server, Git and local SSH; scripted models and forge) | 694/694 |
+| Full component suite (Chromium headless shell 159.0.8154.6) | 253/253 |
+
+No tests were skipped or cancelled. The server tests include calls through the orchestrator's actual `read` tool with synthetic workers, disjoint worktree dependencies, changing commits and origin tip, revoked grants, branch changes during a read, replacement objects and grafts, and delivery of a previously unsent task. A separate two-theme Metro test passed 2/2; it is a subset of the component suite, not an extra count.
+
+An earlier run using regular Chrome on a Mac set to Dark appearance also failed the light Metro test at the previous release. Pi's test stage assumes an initial light scheme. Using the already-installed Chromium headless shell instead made the unchanged light and dark tests pass. No test assertion or host appearance setting was changed.
+
+This release does not add a combined-candidate test runner or any automatic merge gate. Commit ancestry is an advisory snapshot, not evidence that the combined code works. We did not repeat the real-model Forgejo pilot, cross-version upgrade pilot, or native desktop installation for 0.6.0. The results below are historical.
+
 ## Version 0.5.1: location indicator
 
 The location fix was tested on Pi Roam 1.12.0 at commit `ac076fd521235b2ced64112947971dfd1bdb2f6b`. The release adds only version metadata and documentation to that candidate. The server suite passed 674/674, the Chromium page suite 253/253, and a separate rerun of the focused page suite 25/25 (a subset, not an additional total). Type, format and plugin checks passed. Native Pi Roam verified the ordinary-folder and assigned-worktree states with the local candidate loaded. Five themes (Light, Dark, Baltic, Catppuccin Mocha and Linen) were checked at 1440, 1024 and 390 px in an isolated app. Windows paths and touch were synthetic/emulated; this is not a Windows or physical-phone test. Worktree verification remains in the pane.

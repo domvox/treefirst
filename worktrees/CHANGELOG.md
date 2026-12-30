@@ -1,18 +1,21 @@
-## [0.5.1]
+## [0.6.0]
 
 ### Added
 
-- An orchestrator's `read` takes `needs`, the keys of other workers, and says whether the worker's commit contains theirs.
-  Advice only: it merges, blocks and tests nothing.
+- An orchestrator’s `read` accepts optional `needs`, the keys of other workers. It reports whether the target worker’s exact commit contains the needed workers’ commits, including worktrees with disjoint files. It reports unknown when evidence is unavailable or changes during the read. Advisory only: no merges, blocks or tests.
 
 ### Fixed
 
-- `read` leaves out a worker's answer and commits also when git stops having its worktree as made during the read.
+- Withhold a worker’s answer and commit summary when Git shows its worktree is no longer the one assigned. Check worker scope and grant again, refresh rows after waiting, and do not count replacement objects or grafts as commit ancestry. Unsent dependencies report unknown.
+
+## [0.5.1]
+
+### Fixed
 
 - Show the chosen folder in every session, including sessions without a worktree. For an assigned worktree, show the recorded branch as well.
 - Follow location changes, distinguish an unknown or missing location, and show when the session moves outside the assigned worktree. The indicator is responsive, theme-aware and keyboard accessible.
 
-The worktree pane still verifies the assignment against Git and disk. No changes to worktree creation, reviews or push gates.
+The worktree pane still verifies the assignment against Git and disk. No changes to worktree creation, orchestration, reviews or push gates.
 
 ## [0.5.0]
 
