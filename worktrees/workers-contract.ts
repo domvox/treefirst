@@ -16,6 +16,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	PersonId,
 	Server,
 	Session,
@@ -139,10 +140,31 @@ export type StartAnswer = Static<typeof StartAnswer>;
 export const MessageAnswer = union([obj({ kind: lit("sent") }), No]);
 export type MessageAnswer = Static<typeof MessageAnswer>;
 
+/** How many other workers one `read` compares with. */
+export const MAX_NEEDS = MAX_WORKERS - 1;
+
+/**
+ * Whether the worker that was read has the work of worker `key`, which its orchestrator says it needs. `included`: its
+ * commit `within` contains `commit`, where the needed one is now, which left nothing uncommitted. `uncommitted`: it
+ * contains that commit, and the needed one has files that are in none. `missing`: it does not contain it, also when it has
+ * an earlier one of it, or the same change as another commit. `empty`: the needed one has no commit on top of origin's
+ * default branch. `notKnown`: that can't be told (`why`), and both commits are `""`. By commits alone, as they were at
+ * that moment: whether the two work together is for tests to say. It only tells, and holds nothing up.
+ */
+export const Need = obj({
+	key: Key,
+	state: oneOf("included", "uncommitted", "missing", "empty", "notKnown"),
+	commit: str({ max: 64 }),
+	within: str({ max: 64 }),
+	why: str({ max: 1000 }),
+});
+export type Need = Static<typeof Need>;
+
 /**
  * What `read` answered: what the worker does now, its newest final answer (`""`: none), and what git says of its
  * worktree: how many files are changed and not committed, its newest commits on top of the base (at most 20, newest
  * first), and what is wrong with it (`""`: nothing). While git does not have the worktree as it was made, `answer` is `""`.
+ * `needs`: one for each worker asked about, and there only when it was asked: an earlier version neither asks nor gets it.
  */
 export const ReadAnswer = union([
 	obj({
@@ -153,6 +175,7 @@ export const ReadAnswer = union([
 		uncommitted: int({ min: 0 }),
 		commits: str(),
 		amiss: str({ max: 1000 }),
+		needs: opt(arr(Need)),
 	}),
 	No,
 ]);
@@ -185,7 +208,14 @@ export const SessionWorkers = worktreesPlugin.remote("session-workers", {
 			MessageAnswer,
 		),
 		list: method(obj({}), obj({ role: union([Role, nul()]), why: str({ max: 2000 }), workers: arr(Worker) })),
-		read: method(obj({ key: Key, waitSeconds: int({ min: 0, max: MAX_WAIT_SECONDS }) }), ReadAnswer),
+		read: method(
+			obj({
+				key: Key,
+				waitSeconds: int({ min: 0, max: MAX_WAIT_SECONDS }),
+				needs: opt(arr(Key, { max: MAX_NEEDS })),
+			}),
+			ReadAnswer,
+		),
 	},
 });
 

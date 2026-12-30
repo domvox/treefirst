@@ -18,8 +18,10 @@ import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, type CodeModeTool, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	Key,
+	MAX_NEEDS,
 	MAX_WAIT_SECONDS,
 	MAX_WORKERS,
+	Need,
 	SessionWorkers,
 	type Worker,
 	WorkerState,
@@ -34,7 +36,8 @@ export const WORKERS_DESCRIPTION =
 export const WORKERS_INSTRUCTIONS =
 	"Refused unless a person made this session the project's orchestrator in its Worktree pane. `key` names a task: asked " +
 	"again with it, `start` answers the same worker. Turned off and on again it is a new role: earlier workers are out of " +
-	"reach, and their keys taken. Start independent tasks only: workers don't see each other's files. " +
+	"reach, and their keys taken. Start independent tasks only: workers don't see each other's files. Where one turns out " +
+	"to need another's work, also in other files, name that in `needs` of `read` before you rely on both. " +
 	"Nothing merges, pushes or removes their branches: a person decides that.";
 
 /** A worker as the tools answer it. */
@@ -101,8 +104,18 @@ export function workerTools(session: SessionId): readonly CodeModeTool[] {
 				'commits, amiss }`: `state` "working", "idle", "failed", "needs-you" (it waits for a person), "unstarted" or ' +
 				'"gone"; its newest answer; how many files it left uncommitted; its newest commits; what is wrong with its ' +
 				'worktree ("": nothing). Of a "gone" one (archived or moved by a person, or its worktree replaced) nothing is read, and while its worktree is not as it was made its answer is left out. With `waitSeconds` it waits that long for a working one to end its run, ' +
-				`${MAX_WAIT_SECONDS} at most: call it again to wait on.`,
-			parameters: obj({ key: Key, waitSeconds: opt(int({ min: 0, max: MAX_WAIT_SECONDS })) }),
+				`${MAX_WAIT_SECONDS} at most: call it again to wait on. With \`needs\` it also answers \`needs: [{ key, state, ` +
+				'commit, within, why }]`, whether its commit `within` contains the `commit` each of those is at now: "included", ' +
+				'"uncommitted" (it does, but that one has uncommitted files), "missing" (have it merge that branch, then test ' +
+				'both together), "empty" (that one has no commit) or "notKnown" (`why`). It holds nothing up, and "included" ' +
+				"is no test result: whether both work together only tests of the combined commit say.",
+			parameters: obj({
+				key: Key,
+				waitSeconds: opt(int({ min: 0, max: MAX_WAIT_SECONDS })),
+				needs: opt(
+					described(arr(Key, { max: MAX_NEEDS }), "The keys of your other workers whose work this one needs."),
+				),
+			}),
 			structuredOutputSchema: obj({
 				...SAID,
 				state: WorkerState,
@@ -110,17 +123,19 @@ export function workerTools(session: SessionId): readonly CodeModeTool[] {
 				uncommitted: int(),
 				commits: str(),
 				amiss: str(),
+				needs: opt(arr(Need)),
 			}),
 			scope: "main",
 			replay: "safe",
-			execute: async ({ key, waitSeconds = 0 }, _api, context) => {
-				const { worker, state, answer, uncommitted, commits, amiss } = granted(
-					await chord(
-						async (ctx) => (await ctx.get(SessionWorkers, { session })).read({ key, waitSeconds }, ctx),
-						context,
-					),
+			execute: async ({ key, waitSeconds = 0, needs }, _api, context) => {
+				const args = { key, waitSeconds, ...(needs === undefined ? {} : { needs }) };
+				const read = granted(
+					await chord(async (ctx) => (await ctx.get(SessionWorkers, { session })).read(args, ctx), context),
 				);
-				return answered({ ...said(worker), state, answer, uncommitted, commits, amiss });
+				const { worker, state, answer, uncommitted, commits, amiss } = read;
+				// No key at all unless it was asked: `undefined` is no JSON.
+				const compared: { needs?: Need[] } = read.needs === undefined ? {} : { needs: read.needs };
+				return answered({ ...said(worker), state, answer, uncommitted, commits, amiss, ...compared });
 			},
 		}),
 		defineTool({

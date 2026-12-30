@@ -217,7 +217,7 @@ workers"** in its Worktree pane. Its main agent can then, without a click per wo
 |---|---|
 | `start({ key, name, task })` | makes a session in the project, its worktree and branch, and then sends it the task |
 | `message({ key, message })` | sends that worker more words |
-| `read({ key, waitSeconds? })` | its state, newest answer, uncommitted files, newest commits, and what is wrong with its worktree |
+| `read({ key, waitSeconds?, needs? })` | its state, newest answer, uncommitted files, newest commits, and what is wrong with its worktree; with `needs`, whether its commit contains those of the workers named |
 | `list({})` | its workers, and why the session is no orchestrator if it is none |
 
 A `read` waits at most 120 seconds; ask again for longer tasks, and read the answer once more after the worker is idle.
@@ -287,6 +287,18 @@ What to know before turning it on:
   off waits for a message on its way.
 - Two workers' branches may change the same files. A worker's Worktree pane says so when a person opens it ("Other open
   worktrees"); no agent is told, and nothing is stopped or merged.
+- Work in different files can depend on each other all the same, and nothing here guesses that. The orchestrator can name
+  it: `read({ key: "page", needs: ["api"] })` says whether the commit of `page` contains the very commit `api` is at now.
+  A new commit of `api`, or a rebase, makes that "missing" again. It is advice: it blocks and merges nothing, is not
+  stored, and only tests of the commit that has both say whether they work together. Without a known default branch of
+  origin the answer is "notKnown".
+- **"included" is no test result and no leave to merge.** Each worker's own tests can pass, and git can merge both without
+  a conflict, while the two together fail. Before a person decides, have the project's whole acceptance tests run on the
+  exact combined candidate: a disposable checkout of the current base with every needed branch merged in, nothing
+  uncommitted. Note the full commit ids of the base, of each branch and of the candidate beside the result. Right before
+  the decision read them all again, the base from the remote: if one is another, the result is out of date, and the tests
+  run anew. The plugin does not run, store or check any of this. A worker's "tests pass" and the checks in a reviewer's
+  report are what a model says it ran, and a forge's checks are of one pushed commit, without the base they ran against.
 
 ## Reviewer
 

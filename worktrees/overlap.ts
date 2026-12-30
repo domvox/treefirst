@@ -95,13 +95,28 @@ export async function changesOf(
 export async function isStill(
 	env: ExecutionEnv,
 	own: Worktree,
-	{ commit }: Changes,
+	{ commit }: Pick<Changes, "commit">,
 	context: Context,
 ): Promise<boolean> {
 	return (
 		(await standing(env, own.path, own, context)) === undefined &&
 		(await commitAt(env, own.path, "HEAD", context)) === commit
 	);
+}
+
+/** Whether commit `within` contains commit `commit`; `undefined` when git can't say. */
+export async function contains(
+	env: ExecutionEnv,
+	cwd: string,
+	commit: string,
+	within: string,
+	context: Context,
+): Promise<boolean | undefined> {
+	const asked = await reading(env, cwd, ["merge-base", "--is-ancestor", commit, within], context);
+	if (asked.kind !== "ran") return undefined;
+	if (asked.exitCode === 0) return true;
+	// Git's word for no; any other code is a failure.
+	return asked.exitCode === 1 ? false : undefined;
 }
 
 /** The files `own` with `ours` and another worktree with `theirs` both change; `null`: none, `undefined`: not known. */

@@ -64,7 +64,9 @@ import type { Jobs } from "./jobs.ts";
 import { placed, type Reaching, reachedFor } from "./machine.ts";
 import { messages, refusalWords } from "./messages.ts";
 import { below, branchOf, joinPath, parentOf, slugOf, worktreesFolderOf } from "./names.ts";
+import { contains, isStill } from "./overlap.ts";
 import { mayMakeIn, sessionNow, switchAt } from "./places.ts";
+import { workOf } from "./review-checkout.ts";
 import { endReviews } from "./review-end.ts";
 import { type Host, mainLocation, sessionModel, ticksOn } from "./session.ts";
 import { admitPresent, type Make, makeAndMove, wordsOf } from "./session-worktree.ts";
@@ -73,6 +75,7 @@ import {
 	type GrantId,
 	MAX_WORKERS,
 	type MessageAnswer,
+	type Need,
 	type ReadAnswer,
 	type Role,
 	type RoleAnswer,
@@ -760,29 +763,107 @@ async function message(
 /** A worker that is not there, or not in the worktree made for it: nothing of it is read. */
 const GONE = { state: "gone", answer: "", uncommitted: 0, commits: "", amiss: "" } as const;
 
+/** What `read` is asked. */
+type Reading = {
+	readonly key: string;
+	readonly waitSeconds: number;
+	readonly needs?: readonly string[] | undefined;
+};
+
 /**
  * What the worker of task `key` does and did, once it is no longer working or `waitSeconds` are over. Whether the call
- * may still know it, and the worker is still there, is asked at every turn and last of all, after git was.
+ * may still know it, and the worker is still there, is asked at every turn and last of all, after git was. `needs`: the
+ * tasks whose work it is said to need; a key that is none of this role's other workers refuses the call before it waits.
  */
-async function read(
-	work: Work,
-	{ key, waitSeconds }: { readonly key: string; readonly waitSeconds: number },
-	root: Root,
-): Promise<ReadAnswer> {
+async function read(work: Work, { key, waitSeconds, needs }: Reading, root: Root): Promise<ReadAnswer> {
 	const found = await workerFor(work, key, root);
 	if ("why" in found) return found;
 	const { granted, row } = found;
+	const needed: WorkerRow[] = [];
+	for (const each of new Set(needs)) {
+		if (each === key) return no(`${key} can't need itself`);
+		const other = await workerFor(work, each, root);
+		if ("why" in other) return other;
+		needed.push(other.row);
+	}
 	const worker = publicWorker(row);
 	const going = goingUnder(work, granted, root.abortSignal);
 	const said = await saidBy(work, row, waitSeconds, going, root);
 	if ("why" in said) return said;
 	const done = said.state === "gone" ? undefined : await doneIn(work, row, root);
+	const compared = done === undefined ? [] : await comparedWith(work, row, needed, root);
 	const stopped = await going(root);
 	if (stopped !== undefined) return stopped;
-	if (done === undefined || !(await isOurs(work, row, root))) return { kind: "read", worker, ...GONE };
+	const isHere = done !== undefined && (await isOurs(work, row, root));
+	const told: Need[] = [];
+	for (const [at, each] of needed.entries()) {
+		const need = isHere ? compared[at] : undefined;
+		if (need === undefined) told.push(untold(each.key, away(key)));
+		else told.push((await isOurs(work, each, root)) ? need : untold(each.key, away(each.key)));
+	}
+	const asked = needs === undefined ? {} : { needs: told };
+	if (done === undefined || !isHere) return { kind: "read", worker, ...GONE, ...asked };
 	const { stands, ...facts } = done;
 	// Not in the worktree made for it, as git has it: what it says may be of other work.
-	return { kind: "read", worker, ...said, ...(stands ? {} : { answer: "" }), ...facts };
+	return { kind: "read", worker, ...said, ...(stands ? {} : { answer: "" }), ...facts, ...asked };
+}
+
+/** What is said of a needed worker `key` that can't be compared. */
+const untold = (key: string, why: string): Need => ({
+	key,
+	state: "notKnown",
+	commit: "",
+	within: "",
+	why: why.slice(0, 1000),
+});
+
+/**
+ * Whether the commit worker `row` is at contains those the workers `needed` are at, one answer for each in their order,
+ * read with the orchestrator's own access to the machine (see `Need`). Each pair is looked at once more after it was
+ * compared: of one that moved meanwhile nothing is said.
+ */
+async function comparedWith(
+	work: Work,
+	row: WorkerRow,
+	needed: readonly WorkerRow[],
+	root: Root,
+): Promise<readonly Need[]> {
+	if (needed.length === 0) return [];
+	const { session: orchestrator, reaching } = work;
+	const none = (why: string) => needed.map(({ key }) => untold(key, `the worker of ${row.key}: ${why}`));
+	try {
+		const own = await ownOf(work, row, root);
+		if (own === undefined) return none("it has no worktree yet");
+		const caller = { kind: "agent", session: orchestrator } as const;
+		const env = await reachedFor(reaching, orchestrator, row.machine as MachineId, caller, root);
+		const its = await workOf(env, own, root);
+		if (its.kind === "no") return none(its.why);
+		if (its.underWay !== "") return none(`${its.underWay} is under way in its worktree`);
+		const one = async (each: WorkerRow): Promise<Need> => {
+			const { key } = each;
+			if (!(await isOurs(work, each, root))) return untold(key, away(key));
+			const theirs = await ownOf(work, each, root);
+			if (theirs === undefined) return untold(key, "it has no worktree yet");
+			const at = await workOf(env, theirs, root);
+			if (at.kind === "no") return untold(key, at.why);
+			if (at.underWay !== "") return untold(key, `${at.underWay} is under way in its worktree`);
+			const has = await contains(env, own.path, at.commit, its.commit, root);
+			if (has === undefined) return untold(key, "git can't compare the two commits");
+			if (!(await isStill(env, theirs, at, root)) || !(await isStill(env, own, its, root)))
+				return untold(key, "one of the two worktrees moved while they were compared: read again");
+			const [commit, within] = [at.commit, its.commit];
+			// Every worker contains where it began: that is no work of the other one.
+			if (commit === at.base) return { key, state: "empty", commit, within, why: "" };
+			const state = !has ? "missing" : at.uncommitted > 0 ? "uncommitted" : "included";
+			return { key, state, commit, within, why: "" };
+		};
+		const found: Need[] = [];
+		for (const each of needed) found.push(await one(each));
+		return found;
+	} catch {
+		root.abortSignal?.throwIfAborted();
+		return none("the worktrees can't be read now");
+	}
 }
 
 /** What worker `row` does now and its newest answer, waiting for the end of its run as long as asked and `going`. */
