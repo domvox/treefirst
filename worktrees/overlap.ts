@@ -25,6 +25,23 @@ const ALONE = ["env", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "git", "--no
 const reading = (env: ExecutionEnv, cwd: string, args: readonly string[], context: Context): Promise<Ran> =>
 	run(env, [...ALONE, ...args], cwd, GIT_TIMEOUT_MS, context);
 
+/** Neither `git replace` nor the older `info/grafts` gives a commit other parents than its id stands for. */
+const AS_MADE = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+
+/** `env`, on which git takes every commit as it was made: for who tells what one contains. */
+export const asMade = (env: ExecutionEnv): ExecutionEnv =>
+	new Proxy(env, {
+		get: (target, name) => {
+			if (name === "exec") {
+				const exec: ExecutionEnv["exec"] = (argv, options, context) =>
+					target.exec(argv, { ...options, env: { ...options?.env, ...AS_MADE } }, context);
+				return exec;
+			}
+			const value = Reflect.get(target, name);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+
 /** `paths` and every folder they are in. */
 const withFolders = (paths: ReadonlySet<string>): ReadonlySet<string> => {
 	const all = new Set(paths);

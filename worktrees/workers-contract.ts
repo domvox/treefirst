@@ -149,7 +149,7 @@ export const MAX_NEEDS = MAX_WORKERS - 1;
  * contains that commit, and the needed one has files that are in none. `missing`: it does not contain it, also when it has
  * an earlier one of it, or the same change as another commit. `empty`: the needed one has no commit on top of origin's
  * default branch. `notKnown`: that can't be told, also when either worktree or that branch changed while they were
- * compared (`why`), and both commits are `""`. By commits alone, each read at its own moment and looked at again before
+ * compared, or the needed one did not get its task (`why`), and both commits are `""`. By commits alone, each read at its own moment and looked at again before
  * the answer, never all at one: whether the two work together is for tests to say. It only tells, and holds nothing up.
  */
 export const Need = obj({

@@ -64,7 +64,7 @@ import type { Jobs } from "./jobs.ts";
 import { placed, type Reaching, reachedFor } from "./machine.ts";
 import { messages, refusalWords } from "./messages.ts";
 import { below, branchOf, joinPath, parentOf, slugOf, worktreesFolderOf } from "./names.ts";
-import { contains, originDefault } from "./overlap.ts";
+import { asMade, contains, originDefault } from "./overlap.ts";
 import { mayMakeIn, sessionNow, switchAt } from "./places.ts";
 import { type NoAnswer, type Work as Stood, workOf } from "./review-checkout.ts";
 import { endReviews } from "./review-end.ts";
@@ -871,10 +871,14 @@ function since(then: Stood, now: Stood | NoAnswer, files: boolean): string | und
 	return undefined;
 }
 
-/** What `needed` came to; `of`: what the worker that needs them was held to, when any was compared. */
+/**
+ * What `needed` came to; `of`: what the worker that needs them was held to, when any was compared. `strayed`: why its own
+ * worktree was seen not to be its own, or could not be read: nothing of it may be told, also when it is its own again.
+ */
 type Compared = {
 	readonly needs: readonly Need[];
 	readonly of?: { readonly tip: string; readonly its: Stood };
+	readonly strayed?: string;
 };
 
 /**
@@ -893,11 +897,12 @@ async function comparedWith(
 ): Promise<Compared | No> {
 	if (needed.length === 0) return { needs: [] };
 	const none = (why: string): Compared => ({ needs: noneTold(row, needed, why) });
+	// What fails here is of its own worktree, and the caller's to tell: only what is compared after may fail alone.
+	const tip = await originDefault(env, own.path, root);
+	if (tip === undefined) return none("the repository does not know origin's default branch");
+	const its = await workOf(env, own, root, tip);
+	if (its.kind === "no") return { ...none(its.why), ...(its.unsure === true ? { strayed: its.why } : {}) };
 	try {
-		const tip = await originDefault(env, own.path, root);
-		if (tip === undefined) return none("the repository does not know origin's default branch");
-		const its = await workOf(env, own, root, tip);
-		if (its.kind === "no") return none(its.why);
 		if (its.underWay !== "") return none(`${its.underWay} is under way in its worktree`);
 		type One = { readonly need: Need; readonly seen?: { readonly theirs: WorktreeRecord; readonly at: Stood } };
 		const one = async (each: WorkerRow): Promise<One> => {
@@ -906,6 +911,8 @@ async function comparedWith(
 			if (!(await isOurs(work, each, root))) return not(lost(each));
 			const theirs = await ownOf(work, each, root);
 			if (theirs === undefined) return not("it has no worktree yet");
+			// Whatever is committed there is not the work it was asked for.
+			if (!each.started) return not("its task was not sent");
 			const at = await workOf(env, theirs, root, tip);
 			if (at.kind === "no") return not(at.why);
 			if (at.underWay !== "") return not(`${at.underWay} is under way in its worktree`);
@@ -1015,9 +1022,13 @@ async function doneIn(
 		const env = await reachedFor(reaching, orchestrator, row.machine as MachineId, caller, root);
 		const amiss = await standing(env, own.path, own, root);
 		if (amiss !== undefined) return none(amiss);
-		const compared = await comparedWith(work, env, { row, own }, needed, going, root);
+		const made = asMade(env);
+		const compared = await comparedWith(work, made, { row, own }, needed, going, root);
 		if ("why" in compared) return compared;
-		const { needs, of } = compared;
+		const { needs, of, strayed } = compared;
+		// Comparing takes a while: what it did is read only of a worktree that is still its own.
+		const other = strayed ?? (needed.length === 0 ? undefined : await standing(env, own.path, own, root));
+		if (other !== undefined) return none(other);
 		const done = await workIn(env, own, root);
 		const facts =
 			done.kind === "refused"
@@ -1027,8 +1038,8 @@ async function doneIn(
 			const moved = await standing(env, own.path, own, root);
 			return moved === undefined ? { ...facts, needs } : none(moved);
 		}
-		const tip = await originDefault(env, own.path, root);
-		const now = await workOf(env, own, root, of.tip);
+		const tip = await originDefault(made, own.path, root);
+		const now = await workOf(made, own, root, of.tip);
 		if (now.kind === "no") return none(now.why);
 		const why = since(of.its, now, false);
 		if (why !== undefined) {

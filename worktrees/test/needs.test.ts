@@ -171,6 +171,111 @@ describe("what can't be told is not known, never included", () => {
 		assert.equal((await need(p)).state, "included");
 	});
 
+	it("while the one that needs it is on another branch for a moment: nothing of that branch, nor its answer", async () => {
+		const p = await pair("Strayed");
+		const { page } = p;
+		git(page.path, "switch", "--quiet", "-c", "foreign");
+		await commit(page.path, "not-its-own");
+		git(page.path, "switch", "--quiet", page.branch);
+		const [away, back] = [join(w.at.dir, "strayed-away"), join(w.at.dir, "strayed-back")];
+		const to = (branch: string) => `"$real" -C '${page.path}' switch --quiet '${branch}' >&2`;
+		const [origin, look, log] = [
+			"--no-pager --no-optional-locks symbolic-ref --quiet refs/remotes/origin/HEAD",
+			"symbolic-ref --quiet HEAD",
+			"log --oneline",
+		];
+		// It leaves right before the one command, and is back right after the other: before the last look at it.
+		for (const [leaves, returns] of [
+			[origin, look],
+			[origin, log],
+			[COMPARE, log],
+		] as const) {
+			const script = `case "$*" in "${leaves}"*) [ -e '${away}' ] || { ${to("foreign")} && : > '${away}'; };; esac
+case "$*" in "${returns}"*) [ ! -e '${away}' ] || [ -e '${back}' ] || {
+"$real" "$@"; code=$?; ${to(page.branch)} && : > '${back}'; exit $code; };; esac`;
+			try {
+				const read = () => ask(p.h, "page", ["api"]);
+				const { answer, commands } = await withGit(w.at.dir, script, read);
+				assert.equal(existsSync(away), true, "it was on the other branch");
+				if (returns === look) assert.equal(existsSync(back), true, "and back before the answer");
+				const said = readOf(answer);
+				assert.deepEqual([said.answer, said.uncommitted, said.commits], ["", 0, ""]);
+				assert.match(said.amiss, /is on foreign/);
+				assert.equal(said.needs?.length, 1);
+				unknown(said.needs?.[0], /^the worker of page: .* is on foreign/);
+				assert.doesNotMatch(JSON.stringify(answer), /not-its-own/);
+				assert.deepEqual(
+					commands.filter((line) => line.startsWith(log)),
+					[],
+					"what was done there is not even read",
+				);
+			} finally {
+				git(page.path, "switch", "--quiet", page.branch);
+				for (const each of [away, back]) await rm(each, { force: true });
+			}
+		}
+		const after = readOf(await ask(p.h, "page", ["api"]));
+		assert.deepEqual([after.answer, after.needs?.[0]?.state], ["Done.", "missing"]);
+		assert.match(after.commits, /^\w+ Add own$/);
+	});
+
+	it("nor by parents a commit was given later, by a replacement or a graft: only its own count", async () => {
+		const p = await pair("Grafted");
+		const { api, page } = p;
+		const [ours, theirs, parent] = [head(page), head(api), git(page.path, "rev-parse", "HEAD^")];
+		const grafts = join(w.at.shop, ".git", "info", "grafts");
+		const missing = { key: "api", state: "missing", commit: theirs, within: ours, why: "" };
+		const isTaken = () => git(page.path, "merge-base", "--is-ancestor", theirs, ours);
+		const isCutOff = () => assert.throws(() => git(api.path, "merge-base", "origin/main", theirs));
+		const replaced = (of: string) => () => git(w.at.shop, "replace", "-d", of);
+		for (const [give, isFooled, undo] of [
+			[() => git(w.at.shop, "replace", "--graft", ours, parent, theirs), isTaken, replaced(ours)],
+			[() => writeFile(grafts, `${ours} ${parent} ${theirs}\n`), isTaken, () => rm(grafts)],
+			// Without a parent it would never have left origin's default branch.
+			[() => git(w.at.shop, "replace", "--graft", theirs), isCutOff, replaced(theirs)],
+		] as const) {
+			await give();
+			try {
+				isFooled();
+				assert.deepEqual(await need(p), missing);
+			} finally {
+				await undo();
+			}
+		}
+		merge(p);
+		assert.equal((await need(p)).state, "included");
+	});
+
+	it("of one with a worktree that did not get its task, whatever is committed there", async () => {
+		const p = await pair("Unsent");
+		const { h, page } = p;
+		const paths = () =>
+			git(w.at.shop, "worktree", "list", "--porcelain")
+				.split("\n")
+				.filter((line) => line.startsWith("worktree "))
+				.map((line) => line.slice("worktree ".length));
+		const before = paths();
+		// Rules the orchestrator has not, there once git made the worktree: the last look before the task refuses them.
+		const act = () => writeFile(join(paths().find((path) => !before.includes(path))!, "AGENTS.md"), "x");
+		const { answer } = await amid(w.at.dir, "after", "worktree add", act, () => o.start(h, "raw"));
+		refused(answer, /reads otherwise/);
+		const raw = (await o.rowsOf(h)).find(({ key }) => key === "raw")!;
+		assert.deepEqual([raw.worktree !== "", raw.started], [true, false]);
+		await rm(join(raw.path, "AGENTS.md"));
+		const theirs = await commit(raw.path, "early");
+		git(page.path, "merge", "--quiet", "--no-edit", raw.branch);
+		git(page.path, "merge-base", "--is-ancestor", theirs, head(page));
+		const told = readOf(await ask(h, "page", ["raw", "api"]));
+		unknown(told.needs?.[0], /^its task was not sent$/);
+		assert.deepEqual([told.answer, told.needs?.[1]?.state], ["Done.", "missing"], "the others are told as before");
+		const sent = started(await o.start(h, "raw"));
+		assert.equal(sent.path, raw.path);
+		await o.read(h, "raw");
+		git(page.path, "merge", "--quiet", "--no-edit", raw.branch);
+		const [now] = readOf(await ask(h, "page", ["raw"])).needs!;
+		assert.deepEqual(now, { key: "raw", state: "included", commit: head(sent), within: head(page), why: "" });
+	});
+
 	it("once a person archived one of them: nothing of it is told", async () => {
 		const p = await pair("Archived");
 		merge(p);

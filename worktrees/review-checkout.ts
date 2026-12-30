@@ -42,7 +42,8 @@ export type Checkout = {
 	readonly commit: string;
 };
 
-export type NoAnswer = { readonly kind: "no"; readonly why: string };
+/** `unsure`: git has the worktree for other work, or can't read what it is at, so nothing read of it may be told. */
+export type NoAnswer = { readonly kind: "no"; readonly why: string; readonly unsure?: true };
 const no = (why: string): NoAnswer => ({ kind: "no", why });
 
 const id = (ran: Ran): string | undefined =>
@@ -102,12 +103,12 @@ export async function workOf(
 ): Promise<Work | NoAnswer> {
 	const { path } = own;
 	const amiss = await standing(env, path, own, context);
-	if (amiss !== undefined) return no(amiss);
+	if (amiss !== undefined) return { ...no(amiss), unsure: true };
 	const folder = await gitFolderOf(env, path, context);
 	const files = await filesOf(env, path, context);
 	const commit = id(await git(env, path, ["rev-parse", "--verify", "HEAD^{commit}"], context));
 	if (folder === undefined || files === undefined || commit === undefined)
-		return no("git can't read its worktree now");
+		return { ...no("git can't read its worktree now"), unsure: true };
 	const main = tip ?? (await originDefault(env, path, context));
 	if (main === undefined) return no("the repository does not know origin's default branch");
 	const base = id(await git(env, path, ["merge-base", main, commit], context));

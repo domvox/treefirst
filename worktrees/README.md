@@ -291,7 +291,8 @@ What to know before turning it on:
   it: `read({ key: "page", needs: ["api"] })` says whether the commit of `page` contains the very commit `api` is at now.
   A new commit of `api`, or a rebase, makes that "missing" again. It is advice: it blocks and merges nothing, is not
   stored, and only tests of the commit that has both say whether they work together. Without a known default branch of
-  origin the answer is "notKnown".
+  origin the answer is "notKnown", and so it is for a worker that did not get its task, whatever is committed there.
+  Parents that `git replace` or a graft gives a commit don't count.
 - The worktrees are read one after the other and looked at again before the answer; nothing holds them still. One that
   changed meanwhile is "notKnown": the needed one alone, or all when `page` or origin's default branch moved. A change
   after that last look is not seen, so read again right before a decision.
