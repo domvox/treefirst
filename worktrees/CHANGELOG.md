@@ -1,3 +1,12 @@
+## [0.5.1]
+
+### Fixed
+
+- Show the chosen folder in every session, including sessions without a worktree. For an assigned worktree, show the recorded branch as well.
+- Follow location changes, distinguish an unknown or missing location, and show when the session moves outside the assigned worktree. The indicator is responsive, theme-aware and keyboard accessible.
+
+The worktree pane still verifies the assignment against Git and disk. No changes to worktree creation, orchestration, reviews or push gates.
+
 ## [0.5.0]
 
 Needs Pi Roam 1.12.0. What 0.4.0 stored stays and is read as before; going back to 0.4.0 works, with the limits named in

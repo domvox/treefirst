@@ -2,6 +2,13 @@
 
 The [complete changelog](worktrees/CHANGELOG.md) is the canonical history, including earlier releases and changes before the fork.
 
+## 0.5.1
+
+- Every session shows its chosen folder, including sessions without a worktree. Assigned sessions also show the recorded branch. The indicator follows changes to the chosen folder and distinguishes an empty location, a moved session and an unknown assignment.
+- The indicator adapts to narrow displays and uses the active theme. The existing Worktree pane remains the place to verify the recorded worktree on disk.
+
+Requires Pi Roam 1.12.0. No worktree, orchestration, review, or push-gate changes.
+
 ## 0.5.0
 
 Requires Pi Roam 1.12.0.

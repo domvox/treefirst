@@ -83,6 +83,8 @@ The pane flags a shared file and asks before opening a pull request. The same re
 
 ## What was tested
 
+Version 0.5.1 fixes the location indicator for sessions with and without a worktree. It passed 674 server tests and 253 Chromium page tests on macOS, with a native Pi Roam 1.12.0 location-indicator check. [Patch test details](TESTED.md#version-051-location-indicator).
+
 On one Mac, version 0.5.0 passed 1,172 scripted checks: 674 server tests, 246 Chromium page tests, 80 checks in a project from start to merge, and 172 checks in the upgrade from 0.4.0 and back.
 
 In a separate [native macOS smoke test](TESTED.md#native-macos-smoke-test-for-050), Pi Roam 1.12.0 loaded the local candidate. Treefirst blocked a write in the primary checkout. The same command succeeded in the session’s new worktree, the only place the file appeared.

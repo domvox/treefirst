@@ -6,6 +6,12 @@ Treefirst 0.5.0 on Pi Roam 1.12.0. The scripted suites ran on one Mac (macOS 27.
 
 The results apply to the code candidate `fba6b1efc8b7188f12f77325bd58d9f10ec07e64`, with Git tree `c92d9bd4bc58eb163593ab60ba22eae81b449c03` for `worktrees/`. This is a later documentation-only revision. The tested plugin tree is unchanged.
 
+## Version 0.5.1: location indicator
+
+The location fix was tested on Pi Roam 1.12.0 at commit `ac076fd521235b2ced64112947971dfd1bdb2f6b`. The release adds only version metadata and documentation to that candidate. The server suite passed 674/674, the Chromium page suite 253/253, and a separate rerun of the focused page suite 25/25 (a subset, not an additional total). Type, format and plugin checks passed. Native Pi Roam verified the ordinary-folder and assigned-worktree states with the local candidate loaded. Five themes (Light, Dark, Baltic, Catppuccin Mocha and Linen) were checked at 1440, 1024 and 390 px in an isolated app. Windows paths and touch were synthetic/emulated; this is not a Windows or physical-phone test. Worktree verification remains in the pane.
+
+The version 0.5.0 results that follow are historical, not repeated live-Forgejo or upgrade runs for 0.5.1.
+
 ## Version 0.5.0: scripted checks
 
 1,172/1,172 checks passed across the four counted suites below. The type, format and plugin checks are separate.
