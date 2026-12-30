@@ -5,16 +5,30 @@
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { allow, constant, type IdOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { DESKTOP, ids, PHONE, type Viewport } from "@earendil-works/pi-roam/v1/testing";
+import {
+	allow,
+	constant,
+	BACKGROUND_CONTEXT as context,
+	deny,
+	type IdOf,
+	invalid,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { Machine } from "@earendil-works/pi-roam/v1/environments";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { DESKTOP, ids, PHONE, ROOT_CONVERSATION, type Viewport } from "@earendil-works/pi-roam/v1/testing";
 import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { SessionSideProvider } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { type MakeAnswer, PlaceKind, SessionWorktree, type Worktree } from "../contract.ts";
+import { WorktreePane } from "../contract.web.ts";
 import { SessionLifecycle } from "../lifecycle-contract.ts";
 import { SessionOverlap } from "../overlap-contract.ts";
 import { PlaceSettings } from "../place-settings.tsx";
+import { chosenFolder } from "../use-session-worktree.ts";
 import { type Role, type RoleAnswer, SessionWorkers, type Worker } from "../workers-contract.ts";
-import { WorktreeChip } from "../worktree-chip.tsx";
+import { ComposerChip, HeaderChip, WorktreeChip } from "../worktree-chip.tsx";
 import { SessionWorktreePane } from "../worktree-pane.tsx";
 import { folderAtHome } from "./page-folders.node.ts";
 import { closeWorld, machineOf, pageWith, sessionIn } from "./page-world.tsx";
@@ -121,7 +135,7 @@ async function open(says: Says = {}) {
 	rows.push(
 		...(says.worktrees ?? []).map((each) => ({ ...each, session, machine, path: each.path.replace(ANN, home) })),
 	);
-	return { p: page, asked };
+	return { p: page, asked, folder: `${home}${folder}`, machine: ids.thing(machine, Machine) };
 }
 
 const textOf = (selector: string) => document.querySelector(selector)?.textContent ?? "";
@@ -322,24 +336,218 @@ describe("the orchestrator's part", () => {
 });
 
 describe("the chip", () => {
-	it("is the branch the session works on", async () => {
-		const { p } = await open({ worktrees: [MADE], folder: MADE.path });
-		p.render(<WorktreeChip session={session} />);
-		await reads("[data-worktrees-chip]", /^pi\/1a2b3c4d$/);
+	const selector = "[data-worktrees-chip]";
+	const chip = () => document.querySelector<HTMLElement>(selector)!;
+	const controls = { insert: () => {}, focus: () => {} };
+
+	it("shows a plain folder as a note without a pane, and nothing outside a session", async () => {
+		const { p, folder } = await open();
+		p.render(<ComposerChip {...controls} where={{ workspace: session, session }} />);
+		await reads(selector, /^shop·No worktree$/);
+		const note = p.screen.getByRole("note", { name: /No worktree assigned here by Treefirst/ });
+		assert.ok(note.title.includes(folder));
+		assert.equal(note.getAttribute("aria-label"), note.title);
+		assert.doesNotMatch(note.title, /branch|Open/);
+		assert.equal(note.tabIndex, -1);
+		assert.equal(p.screen.queryByRole("button"), null);
+		assert.equal(p.screen.queryByRole("link"), null);
+		p.setLanguage("de");
+		await reads(selector, /^shop·Kein Worktree$/);
+		p.setLanguage("pl");
+		await reads(selector, /^shop·Bez kopii$/);
+		assert.match(chip().title, /Treefirst nie przypisał/);
+		p.render(<ComposerChip {...controls} where={{ workspace: p.team }} />);
+		await p.loaded();
+		assert.equal(chip(), null);
 		assert.deepEqual(p.errors, []);
 	});
 
-	it("is none for a session in no worktree of its own", async () => {
-		const { p: other } = await open({ worktrees: [MADE] });
-		other.render(
+	it("follows each conversation’s chosen subfolder, a move outside and a cleared location", async () => {
+		const { p, folder, machine } = await open({ worktrees: [MADE], folder: MADE.path });
+		const second = ids.conversation("2");
+		const row = (await p.things.placesIn(session)).find(({ kind }) => kind === AgentKind.name)!;
+		const params = { workspace: session, thing: ids.thing(row.thing, AgentKind) };
+		const nested = `${folder}/src/pages`;
+		await folderAtHome(`${MADE.path.slice(ANN.length)}/src/pages`);
+		await p.host.root(async (ctx) => {
+			const agent = withTicks(await ctx.get(AgentKind.contract, params), "configure")!;
+			// Give each conversation its own choice. setMain registers the second conversation with the agent.
+			await agent.moveLocation(
+				{ conversation: ROOT_CONVERSATION, location: { machine, folder: ids.folder(folder) } },
+				ctx,
+			);
+			await agent.setMain({ conversation: second }, ctx);
+			await agent.moveLocation({ conversation: second, location: { machine, folder: ids.folder(nested) } }, ctx);
+			await agent.setMain({ conversation: ROOT_CONVERSATION }, ctx);
+		}, context);
+		p.render(
 			<>
-				<WorktreeChip session={session} />
+				<HeaderChip session={session} conversation={ROOT_CONVERSATION} />
+				<ComposerChip {...controls} where={{ workspace: session, session, conversation: second }} />
+			</>,
+		);
+		await reads(selector, /^1a2b3c4dpi\/1a2b3c4d$/);
+		const footer = await p.screen.findByText("pages");
+		assert.ok(chip().title.includes(folder));
+		assert.ok(!chip().title.includes(nested));
+		assert.ok(footer.closest(selector)!.getAttribute("aria-label")!.includes(nested));
+		assert.equal(footer.closest(selector)!.textContent, "pagespi/1a2b3c4d");
+
+		p.render(<ComposerChip {...controls} where={{ workspace: session, session, conversation: ROOT_CONVERSATION }} />);
+		await reads(selector, /^1a2b3c4dpi\/1a2b3c4d$/);
+		const home = await folderAtHome("/other");
+		await p.host.root(async (ctx) => {
+			const agent = withTicks(await ctx.get(AgentKind.contract, params), "configure")!;
+			const location = { machine, folder: ids.folder(`${home}/other`) };
+			await agent.moveLocation({ conversation: ROOT_CONVERSATION, location }, ctx);
+			await reads(selector, /^other·No worktree$/);
+			assert.match(chip().title, /elsewhere/);
+			assert.doesNotMatch(chip().title, /1a2b3c4d|pages/);
+			await agent.moveLocation({ conversation: ROOT_CONVERSATION, location: null }, ctx);
+		}, context);
+		await reads(selector, /^No folder chosen$/);
+		assert.equal(chip().getAttribute("aria-label"), "No folder chosen");
+		assert.deepEqual(p.errors, []);
+	});
+
+	it("drops both names while the next session loads, then drops its folder if unavailable", async () => {
+		const { p } = await open({ worktrees: [MADE], folder: MADE.path });
+		const home = await folderAtHome("/second");
+		const next = await sessionIn(p, "Next", `${home}/second`);
+		p.render(<WorktreeChip session={session} />);
+		await reads(selector, /pi\/1a2b3c4d/);
+		p.frames.gate("");
+		p.render(<WorktreeChip session={next} />);
+		await reads(selector, /^Loading…$/);
+		assert.equal(chip().title, "Loading…");
+		p.frames.release();
+		await reads(selector, /^second·No worktree$/);
+		assert.doesNotMatch(chip().title, /1a2b3c4d/);
+		await p.setRole("none");
+		await reads(selector, /^Folder unknown$/);
+		assert.equal(chip().title, "Folder unknown");
+		assert.deepEqual(p.errors, []);
+	});
+
+	it("does not mistake a failed location read for a choice of no folder", async () => {
+		const { p } = await open({ worktrees: [MADE], folder: MADE.path });
+		p.calls.refuseHolds(AgentKind.contract, "location read failed");
+		p.render(<WorktreeChip session={session} />);
+		await reads(selector, /^Folder unknown$/);
+		assert.equal(chip().getAttribute("aria-label"), "Folder unknown");
+		assert.deepEqual(p.errors, []);
+	});
+
+	for (const state of ["unavailable", "failed"] as const)
+		it(`keeps a known folder and says the assignment is unknown when its hold is ${state}`, async () => {
+			const p = await pageWith(
+				{
+					names: [SessionWorktree],
+					serve: (host) =>
+						host.serve(
+							SessionWorktree,
+							() => {
+								throw invalid("args", "worktrees: test failure");
+							},
+							{ admit: () => constant(state === "failed" ? allow({}) : deny("not here")) },
+						),
+				},
+				state === "failed" ? { expectErrors: "broken assignment hold" } : {},
+			);
+			const home = await folderAtHome("/ledger");
+			session = await sessionIn(p, "Ledger", `${home}/ledger`);
+			p.render(<WorktreeChip session={session} />);
+			await reads(selector, /^ledger·Unknown$/);
+			assert.match(chip().title, /Treefirst assignment unknown/);
+			assert.doesNotMatch(chip().title, /No worktree|test failure/);
+		});
+
+	it("opens the main Worktree pane from the keyboard and pointer, leaving checks to the pane", async () => {
+		let checks = 0;
+		const { p, folder, asked } = await open({
+			folder: `${MADE.path}/app`,
+			worktrees: [MADE],
+			amiss: () => {
+				checks++;
+				return "the folder is not on disk";
+			},
+		});
+		const opened: unknown[] = [];
+		const button = (
+			<SessionSideProvider value={{ area: "test", open: (entry: unknown) => opened.push(entry) }}>
+				<ComposerChip {...controls} where={{ workspace: session, session, conversation: ROOT_CONVERSATION }} />
+			</SessionSideProvider>
+		);
+		p.render(button);
+		const action = await p.screen.findByRole("button", {
+			name: /assigned branch .*pi\/1a2b3c4d.*Open the Worktree panel for the main conversation/s,
+		});
+		assert.equal(action.getAttribute("type"), "button");
+		assert.ok(action.title.includes(folder));
+		assert.equal(action.title, action.getAttribute("aria-label"));
+		assert.match(action.title, /doesn’t verify the working directory or Git checkout/);
+		await p.user.tab();
+		assert.equal(document.activeElement, action);
+		assert.equal(getComputedStyle(action).outlineStyle, "solid");
+		await p.user.keyboard("{Enter}");
+		await p.user.click(action);
+		assert.deepEqual(opened, [WorktreePane, WorktreePane]);
+		assert.equal(checks, 0);
+		p.render(
+			<>
+				{button}
+				<HeaderChip session={session} conversation={ROOT_CONVERSATION} />
 				<SessionWorktreePane session={session} />
 			</>,
 		);
-		await reads("[data-worktrees-none]", /no worktree/);
-		assert.equal(document.querySelector("[data-worktrees-chip]"), null);
-		assert.deepEqual(other.errors, []);
+		await reads("[data-worktrees-amiss]", /not on disk/);
+		assert.equal(checks, 1);
+		assert.match(chip().title, /doesn’t verify/);
+		assert.deepEqual(asked, []);
+		assert.deepEqual(p.errors, []);
+	});
+
+	it("ellipsizes long names independently and keeps the full text literal at every width", async () => {
+		const name = `Łódź <em> "Folder with spaces" ${"長".repeat(36)}`;
+		const branch = `feature/<img>${"x".repeat(120)}`;
+		const { p, folder } = await open({ folder: `${MADE.path}/${name}`, worktrees: [{ ...MADE, branch }] });
+		p.render(<WorktreeChip session={session} />);
+		await reads(selector, /feature\/<img>/);
+		assert.equal(chip().querySelector("img,em"), null);
+		assert.ok(chip().title.includes(folder));
+		assert.ok(chip().title.includes(branch));
+		assert.equal(chip().getAttribute("aria-label"), chip().title);
+		for (const width of [1440, 1024, 390]) {
+			await p.setViewport({ width, height: 844, phone: width === 390 });
+			assert.ok(chip().offsetWidth <= width * 0.52);
+			const parts = [...chip().querySelectorAll("bdi")];
+			assert.deepEqual(
+				parts.map((part) => part.textContent),
+				[name, branch],
+			);
+			for (const part of parts) {
+				assert.equal(getComputedStyle(part).textOverflow, "ellipsis");
+				assert.ok(part.clientWidth > 24 && part.clientWidth < part.scrollWidth);
+			}
+		}
+		assert.deepEqual(p.errors, []);
+	});
+
+	it("matches by session, machine and whole path components using the chosen machine’s path rules", () => {
+		const machine = ids.thing("m1", Machine);
+		const choice = (folder: string, row = MADE) =>
+			chosenFolder(MADE.session, { machine, folder: ids.folder(folder) }, [row]);
+		assert.equal(choice("/").name, "/");
+		assert.equal(choice("C:\\").name, "C:\\");
+		assert.equal(choice("C:\\Demo\\ledger").name, "ledger");
+		assert.equal(choice("/home/demo/a\\b").name, "a\\b");
+		const drive = { ...MADE, path: "C:/Demo/ledger" };
+		assert.equal(choice("C:\\Demo\\ledger\\src", drive).current, drive);
+		assert.equal(choice("C:\\Demo\\ledger2", drive).current, undefined);
+		const share = { ...MADE, path: "//server/share/ledger" };
+		assert.equal(choice("\\\\server\\share\\ledger", share).current, share);
+		assert.equal(choice(MADE.path, { ...MADE, machine: "m2" }).current, undefined);
+		assert.equal(choice(MADE.path, { ...MADE, session: ids.session("other") }).current, undefined);
 	});
 });
 

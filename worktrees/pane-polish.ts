@@ -6,7 +6,7 @@
 import type { Messages, Translation } from "@earendil-works/pi-roam/v1";
 import type { messages } from "./messages.ts";
 import { type metroEn, metroPl } from "./metro-messages.ts";
-import { pl } from "./polish.ts";
+import { chipPolish, pl } from "./polish.ts";
 import { type reviewerEn, reviewerPl } from "./reviewer-messages.ts";
 
 type Words = typeof messages extends Messages<infer _Name, infer W> ? W : never;
@@ -29,7 +29,7 @@ export const panePolish: Omit<Words, keyof typeof metroEn | keyof typeof reviewe
 	folder: "Folder",
 	localBase: (branch, why) =>
 		`Nie udało się odczytać origin, więc gałąź zaczyna się od lokalnej gałęzi ${branch}. ${why}`,
-	chipLabel: (text) => `Kopia robocza: ${text}. Otwórz panel.`,
+	...chipPolish,
 	needsUse: "Potrzebujesz prawa „Use” na tej maszynie.",
 	needsConfigure: "Potrzebujesz prawa „Configure” do agentów tej sesji.",
 	unreachableMachine: "Maszyna teraz nie odpowiada.",

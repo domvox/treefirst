@@ -5,6 +5,7 @@
 // the rules of a branch are not read.
 
 import type { Translation } from "@earendil-works/pi-roam/v1";
+import { chipPolish } from "./polish.ts";
 
 /** "1 line", "3 lines". */
 const en = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -602,7 +603,7 @@ const metroPolish: { readonly [K in keyof typeof metroEn]: (typeof metroEn)[K] }
 export const besidePolish = {
 	kindTitle: "Kopie robocze",
 	paneTitle: "Kopia robocza",
-	chipLabel: (text: string) => `Kopia robocza: ${text}. Otwórz panel.`,
+	...chipPolish,
 };
 
 /** Metro in Polish, for `Translations`: of the plugin's one namespace, Metro's keys and `besidePolish`. The rest falls back. */

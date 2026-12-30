@@ -14,8 +14,11 @@ A fork of `atlas.worktrees` 0.1.1 by Pepijn Senders (MIT, see [`LICENSE`](LICENS
   it runs on: the main agent's, subagents', and each call a code mode script makes.
 - **Worktree pane** (a side entry of a session, in the session's "+" menu): the session's worktree, or **Create
   worktree** and **Attach** for a person with Configure on the session's agents.
-- **Chip** in the composer's footer with the branch, while the session works in its own worktree. It says where the
-  session points; only the gate asks git.
+- **Location chip** in each session’s composer footer and in views with a session header. It shows the conversation’s
+  chosen folder and the branch Treefirst assigned there. **No worktree** means there’s no Treefirst assignment in
+  that folder. **Unknown** means Treefirst couldn’t read the assignment. Hover for the full path. The chip doesn’t
+  check the running process’s working directory, the files on disk or the checked-out branch. Where a side panel is
+  available, select the chip to open **Worktree** for the main conversation and check for problems.
 - **One tool for agents**, `domko__worktrees__tools__info({})`: the repository, folder and branch it works in, and the
   session's worktree there.
 - **An orchestrator**, off by default: one session of a project that a person lets start workers, each a session with

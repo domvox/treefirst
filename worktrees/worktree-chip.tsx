@@ -1,8 +1,8 @@
-// The worktree's chip: the branch of the session's own worktree it works in. It opens the Worktree pane. Nothing for a
-// session in none: whether one is needed is the gate's to say, in the blocked call's result.
+// The conversation's chosen folder and Treefirst assignment. Only the Worktree pane asks about the checkout.
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { CallSplitIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { CallSplitIcon, FolderIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
 	type ComposerButtonProps,
 	type SessionPartProps,
@@ -13,45 +13,87 @@ import { messages } from "./messages.ts";
 import { useSessionWorktree } from "./use-session-worktree.ts";
 import styles from "./worktrees.module.css";
 
-/** The chip in a session's header. */
-export function HeaderChip({ session }: SessionPartProps) {
-	return <WorktreeChip session={session} />;
+export function HeaderChip({ session, conversation }: SessionPartProps) {
+	return <WorktreeChip conversation={conversation} session={session} />;
 }
 
-/** The chip in a session's composer footer; nothing outside a session. */
 export function ComposerChip({ where }: ComposerButtonProps) {
-	return where.session === undefined ? null : <WorktreeChip session={where.session} />;
+	return where.session === undefined ? null : (
+		<WorktreeChip conversation={where.conversation} session={where.session} />
+	);
 }
 
-/** Session `session`'s chip (see the file's head). */
-export function WorktreeChip({ session }: { readonly session: SessionId }) {
+type ChipProps = { readonly session: SessionId; readonly conversation?: ConversationKey | undefined };
+
+/** Read both holds on this render. A known folder can be shown even while its assignment is unknown. */
+function chipOf(
+	{ hold, location, at, current, name }: ReturnType<typeof useSessionWorktree>,
+	t: ReturnType<typeof messages.in>,
+) {
+	if (at === null) {
+		const text = t(location === "ready" ? "chipNoFolder" : location === "loading" ? "loading" : "chipFolderUnknown");
+		return { name: text, title: text };
+	}
+	const chosen = t("chipChosen", at.folder);
+	if (current !== undefined)
+		return { name, branch: current.branch, title: `${chosen}\n${t("chipAssigned", current.branch)}` };
+
+	if (hold.kind !== "ready" || hold.held.data.worktrees.moreAfter) {
+		const pending = hold.kind === "loading";
+		return {
+			name,
+			status: t(pending ? "loading" : "chipUnknown"),
+			title: `${chosen}\n${t(pending ? "chipLoading" : "chipAssignmentUnknown")}`,
+		};
+	}
+	const elsewhere = hold.held.data.worktrees.rows.length > 0;
+	return {
+		name,
+		status: t("chipNone"),
+		title: `${chosen}\n${t(elsewhere ? "chipElsewhere" : "chipUnassigned")}`,
+	};
+}
+
+export function WorktreeChip({ session, conversation }: ChipProps) {
 	const { t } = useMessages(messages);
 	const side = useSessionSide();
-	const { placed, current } = useSessionWorktree(session);
-	if (!placed || current === undefined) return null;
-	const { branch, path } = current;
+	const { name, branch, status, title } = chipOf(useSessionWorktree(session, conversation), t);
 	const content = (
 		<>
-			<span aria-hidden="true" className={styles.icon}>
-				<CallSplitIcon />
+			<span className={styles.chipPart}>
+				<span aria-hidden="true" className={styles.icon}>
+					<FolderIcon />
+				</span>
+				<bdi className={styles.chipText}>{name}</bdi>
 			</span>
-			<span className={styles.chipText}>{branch}</span>
+			{branch !== undefined || status !== undefined ? (
+				<span className={styles.chipPart}>
+					{branch === undefined ? (
+						<span aria-hidden="true">·</span>
+					) : (
+						<span aria-hidden="true" className={styles.icon}>
+							<CallSplitIcon />
+						</span>
+					)}
+					<bdi className={styles.chipText}>{branch ?? status}</bdi>
+				</span>
+			) : null}
 		</>
 	);
-	// Where the session shows without an area (its own view) there is no pane to open: the chip only says.
 	if (side === undefined)
 		return (
-			<span className={styles.chip} data-worktrees-chip="" title={path}>
+			<span aria-label={title} className={styles.chip} data-worktrees-chip="" role="note" title={title}>
 				{content}
 			</span>
 		);
+	const label = `${title}\n${t("chipOpen")}`;
 	return (
 		<button
-			aria-label={t("chipLabel", branch)}
+			aria-label={label}
 			className={styles.chip}
 			data-worktrees-chip=""
 			onClick={() => side.open(WorktreePane)}
-			title={path}
+			title={label}
 			type="button"
 		>
 			{content}
