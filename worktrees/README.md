@@ -292,6 +292,9 @@ What to know before turning it on:
   A new commit of `api`, or a rebase, makes that "missing" again. It is advice: it blocks and merges nothing, is not
   stored, and only tests of the commit that has both say whether they work together. Without a known default branch of
   origin the answer is "notKnown".
+- The worktrees are read one after the other and looked at again before the answer; nothing holds them still. One that
+  changed meanwhile is "notKnown": the needed one alone, or all when `page` or origin's default branch moved. A change
+  after that last look is not seen, so read again right before a decision.
 - **"included" is no test result and no leave to merge.** Each worker's own tests can pass, and git can merge both without
   a conflict, while the two together fail. Before a person decides, have the project's whole acceptance tests run on the
   exact combined candidate: a disposable checkout of the current base with every needed branch merged in, nothing

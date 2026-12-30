@@ -148,8 +148,9 @@ export const MAX_NEEDS = MAX_WORKERS - 1;
  * commit `within` contains `commit`, where the needed one is now, which left nothing uncommitted. `uncommitted`: it
  * contains that commit, and the needed one has files that are in none. `missing`: it does not contain it, also when it has
  * an earlier one of it, or the same change as another commit. `empty`: the needed one has no commit on top of origin's
- * default branch. `notKnown`: that can't be told (`why`), and both commits are `""`. By commits alone, as they were at
- * that moment: whether the two work together is for tests to say. It only tells, and holds nothing up.
+ * default branch. `notKnown`: that can't be told, also when either worktree or that branch changed while they were
+ * compared (`why`), and both commits are `""`. By commits alone, each read at its own moment and looked at again before
+ * the answer, never all at one: whether the two work together is for tests to say. It only tells, and holds nothing up.
  */
 export const Need = obj({
 	key: Key,
@@ -163,7 +164,8 @@ export type Need = Static<typeof Need>;
 /**
  * What `read` answered: what the worker does now, its newest final answer (`""`: none), and what git says of its
  * worktree: how many files are changed and not committed, its newest commits on top of the base (at most 20, newest
- * first), and what is wrong with it (`""`: nothing). While git does not have the worktree as it was made, `answer` is `""`.
+ * first), and what is wrong with it (`""`: nothing). While git does not have the worktree as it was made, `answer` is `""`,
+ * also when that became so during the read.
  * `needs`: one for each worker asked about, and there only when it was asked: an earlier version neither asks nor gets it.
  */
 export const ReadAnswer = union([

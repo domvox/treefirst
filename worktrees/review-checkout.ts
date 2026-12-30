@@ -90,8 +90,16 @@ export type Work = {
 	readonly underWay: string;
 };
 
-/** What `own` stands at now; or, in words without what git printed, why that can't be said. */
-export async function workOf(env: ExecutionEnv, own: Worktree, context: Context): Promise<Work | NoAnswer> {
+/**
+ * What `own` stands at now; or, in words without what git printed, why that can't be said. `tip`: the commit to take for
+ * origin's default branch, for who holds several worktrees to the same one; without it, where that branch is now.
+ */
+export async function workOf(
+	env: ExecutionEnv,
+	own: Worktree,
+	context: Context,
+	tip?: string,
+): Promise<Work | NoAnswer> {
 	const { path } = own;
 	const amiss = await standing(env, path, own, context);
 	if (amiss !== undefined) return no(amiss);
@@ -100,7 +108,7 @@ export async function workOf(env: ExecutionEnv, own: Worktree, context: Context)
 	const commit = id(await git(env, path, ["rev-parse", "--verify", "HEAD^{commit}"], context));
 	if (folder === undefined || files === undefined || commit === undefined)
 		return no("git can't read its worktree now");
-	const main = await originDefault(env, path, context);
+	const main = tip ?? (await originDefault(env, path, context));
 	if (main === undefined) return no("the repository does not know origin's default branch");
 	const base = id(await git(env, path, ["merge-base", main, commit], context));
 	const tree = id(await git(env, path, ["rev-parse", "--verify", `${commit}^{tree}`], context));

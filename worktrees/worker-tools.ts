@@ -106,9 +106,10 @@ export function workerTools(session: SessionId): readonly CodeModeTool[] {
 				'worktree ("": nothing). Of a "gone" one (archived or moved by a person, or its worktree replaced) nothing is read, and while its worktree is not as it was made its answer is left out. With `waitSeconds` it waits that long for a working one to end its run, ' +
 				`${MAX_WAIT_SECONDS} at most: call it again to wait on. With \`needs\` it also answers \`needs: [{ key, state, ` +
 				'commit, within, why }]`, whether its commit `within` contains the `commit` each of those is at now: "included", ' +
-				'"uncommitted" (it does, but that one has uncommitted files), "missing" (have it merge that branch, then test ' +
-				'both together), "empty" (that one has no commit) or "notKnown" (`why`). It holds nothing up, and "included" ' +
-				"is no test result: whether both work together only tests of the combined commit say.",
+				'"uncommitted" (it does, but that one has uncommitted files), "missing" (it lacks that commit: both need an ' +
+				'authorized integration and acceptance tests of the combined commit), "empty" (that one has no commit) or ' +
+				'"notKnown" (`why`). It holds nothing up and permits nothing. "included" is no test result, nor is a worker\'s ' +
+				"word that its tests pass. Only the owner approves a merge: read again right before they decide.",
 			parameters: obj({
 				key: Key,
 				waitSeconds: opt(int({ min: 0, max: MAX_WAIT_SECONDS })),
